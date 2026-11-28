@@ -1,5 +1,6 @@
 namespace iMobileDevice.Managed.Services;
 
+using System.Text;
 using iMobileDevice.Managed.Afc;
 using iMobileDevice.Managed.Lockdown;
 
@@ -75,6 +76,55 @@ public sealed class CrashReportsClient : IAsyncDisposable
         IProgress<AfcTransferProgress>? progress = null,
         CancellationToken cancellationToken = default) =>
         afc.PullAsync(remotePath, localDestinationPath, options, progress, cancellationToken);
+
+    /// <summary>
+    /// Reads a crash report file from the device and decodes it as UTF-8 text.
+    /// </summary>
+    public async Task<string> ReadReportTextAsync(string remotePath, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(remotePath);
+        byte[] bytes = await afc.ReadAllBytesAsync(remotePath, cancellationToken).ConfigureAwait(false);
+        return Encoding.UTF8.GetString(bytes);
+    }
+
+    /// <summary>
+    /// Downloads and parses a specific crash report (<c>.ips</c> or legacy text log) from the device.
+    /// </summary>
+    public async Task<IpsCrashReport> ParseReportAsync(string remotePath, CancellationToken cancellationToken = default)
+    {
+        string text = await ReadReportTextAsync(remotePath, cancellationToken).ConfigureAwait(false);
+        return IpsCrashReport.Parse(text, Path.GetFileName(remotePath));
+    }
+
+    /// <summary>
+    /// Finds and parses the most recently modified crash report (<c>.ips</c> / <c>.crash</c>), optionally filtering by file name substring.
+    /// Returns <c>null</c> when no matching crash reports exist.
+    /// </summary>
+    public async Task<IpsCrashReport?> ParseLatestAsync(
+        string? nameFilter = null,
+        string rootPath = "/",
+        CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<AfcDirectoryEntry> entries = await ListAsync(rootPath, recursive: true, cancellationToken).ConfigureAwait(false);
+        AfcDirectoryEntry? latest = entries
+            .Where(e => e.IsRegularFile && IsCrashReportFile(e.Path))
+            .Where(e => string.IsNullOrEmpty(nameFilter) || e.Name.Contains(nameFilter, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(e => e.Info.ModifyTime ?? DateTimeOffset.MinValue)
+            .ThenByDescending(e => e.Path, StringComparer.Ordinal)
+            .FirstOrDefault();
+
+        if (latest is null)
+        {
+            return null;
+        }
+
+        return await ParseReportAsync(latest.Path, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static bool IsCrashReportFile(string path) =>
+        path.EndsWith(".ips", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".crash", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".ips.synced", StringComparison.OrdinalIgnoreCase);
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {

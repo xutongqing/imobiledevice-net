@@ -46,6 +46,74 @@ public sealed record AppInfo(string BundleIdentifier, PlistDictionary Properties
 }
 
 /// <summary>
+/// Progress update emitted during Installation Proxy <c>Install</c>, <c>Upgrade</c>, <c>Uninstall</c>,
+/// <c>Archive</c>, <c>Restore</c>, and <c>RemoveArchive</c> operations.
+/// </summary>
+public sealed record AppOperationProgress(
+    string Status,
+    int? PercentComplete,
+    PlistDictionary RawReply);
+
+/// <summary>
+/// Options sent in <c>ClientOptions</c> for <c>Install</c> and <c>Upgrade</c> commands.
+/// </summary>
+public sealed class AppInstallOptions
+{
+    /// <summary>
+    /// Optional <c>PackageType</c> value (for example <c>"Developer"</c> when installing an unpacked <c>.app</c> bundle directory).
+    /// </summary>
+    public string? PackageType { get; set; }
+
+    /// <summary>Optional <c>iTunesMetadata</c> blob.</summary>
+    public byte[]? ITunesMetadata { get; set; }
+
+    /// <summary>Optional <c>ApplicationSINF</c> blob.</summary>
+    public byte[]? ApplicationSinf { get; set; }
+
+    /// <summary>Optional additional key/value pairs merged into <c>ClientOptions</c>.</summary>
+    public PlistDictionary? AdditionalOptions { get; set; }
+
+    internal PlistDictionary? ToPlistDictionary()
+    {
+        bool hasAny = !string.IsNullOrEmpty(PackageType)
+            || ITunesMetadata is { Length: > 0 }
+            || ApplicationSinf is { Length: > 0 }
+            || AdditionalOptions is { Count: > 0 };
+
+        if (!hasAny)
+        {
+            return null;
+        }
+
+        var dict = new PlistDictionary();
+        if (AdditionalOptions is not null)
+        {
+            foreach ((string key, PlistNode value) in AdditionalOptions)
+            {
+                dict[key] = value;
+            }
+        }
+
+        if (!string.IsNullOrEmpty(PackageType))
+        {
+            dict["PackageType"] = PackageType;
+        }
+
+        if (ITunesMetadata is { Length: > 0 })
+        {
+            dict["iTunesMetadata"] = ITunesMetadata;
+        }
+
+        if (ApplicationSinf is { Length: > 0 })
+        {
+            dict["ApplicationSINF"] = ApplicationSinf;
+        }
+
+        return dict;
+    }
+}
+
+/// <summary>
 /// The device answered an application request with <c>Error</c>. The service stream is left unusable,
 /// so the client that produced this exception is disposed.
 /// </summary>

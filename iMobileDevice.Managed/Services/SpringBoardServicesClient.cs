@@ -22,7 +22,7 @@ public sealed class SpringBoardServicesClient : IAsyncDisposable
     private readonly Stream stream;
     private readonly PlistServiceWire wire;
     private readonly SemaphoreSlim ioLock = new(1, 1);
-    private bool disposed;
+    private int closed;
 
     public SpringBoardServicesClient(Stream stream)
     {
@@ -71,6 +71,36 @@ public sealed class SpringBoardServicesClient : IAsyncDisposable
         return data;
     }
 
+    /// <summary>
+    /// Retrieves a wallpaper preview image PNG (<c>getWallpaperPreviewImage</c>) for <c>"homescreen"</c> or <c>"lockscreen"</c>.
+    /// </summary>
+    public async Task<byte[]> GetWallpaperPreviewImageAsync(string wallpaperName = "homescreen", CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(wallpaperName);
+        PlistDictionary reply = await ExchangeAsync(new PlistDictionary
+        {
+            ["command"] = "getWallpaperPreviewImage",
+            ["wallpaperName"] = wallpaperName,
+        }, cancellationToken).ConfigureAwait(false);
+
+        byte[]? data = reply.GetData("pngData");
+        if (data == null || data.Length == 0)
+        {
+            throw new InvalidDataException($"SpringBoard did not return wallpaper preview PNG data for '{wallpaperName}'.");
+        }
+
+        return data;
+    }
+
+    /// <summary>
+    /// Queries home screen icon grid metrics (<c>getHomeScreenIconMetrics</c>).
+    /// </summary>
+    public Task<PlistDictionary> GetHomeScreenIconMetricsAsync(CancellationToken cancellationToken = default) =>
+        ExchangeAsync(new PlistDictionary
+        {
+            ["command"] = "getHomeScreenIconMetrics",
+        }, cancellationToken);
+
     public async Task<SpringBoardInterfaceOrientation> GetInterfaceOrientationAsync(CancellationToken cancellationToken = default)
     {
         PlistDictionary reply = await ExchangeAsync(new PlistDictionary
@@ -92,10 +122,10 @@ public sealed class SpringBoardServicesClient : IAsyncDisposable
             req["formatVersion"] = formatVersion;
         }
 
-        ObjectDisposedException.ThrowIf(disposed, this);
         await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref closed) != 0, this);
             await wire.SendAsync(req, cancellationToken).ConfigureAwait(false);
             PlistNode reply = await wire.ReceiveAsync(cancellationToken).ConfigureAwait(false);
             if (reply is not PlistArray arr)
@@ -111,12 +141,36 @@ public sealed class SpringBoardServicesClient : IAsyncDisposable
         }
     }
 
-    private async Task<PlistDictionary> ExchangeAsync(PlistDictionary request, CancellationToken cancellationToken)
+    /// <summary>
+    /// Applies a new SpringBoard icon layout (<c>setIconState</c>).
+    /// </summary>
+    public async Task SetIconStateAsync(PlistArray newIconState, CancellationToken cancellationToken = default)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(newIconState);
+        var req = new PlistDictionary
+        {
+            ["command"] = "setIconState",
+            ["iconState"] = newIconState,
+        };
+
         await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref closed) != 0, this);
+            await wire.SendAsync(req, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            ioLock.Release();
+        }
+    }
+
+    private async Task<PlistDictionary> ExchangeAsync(PlistDictionary request, CancellationToken cancellationToken)
+    {
+        await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(Volatile.Read(ref closed) != 0, this);
             return await wire.ExchangeDictionaryAsync(request, cancellationToken).ConfigureAwait(false);
         }
         finally
@@ -127,13 +181,9 @@ public sealed class SpringBoardServicesClient : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
-        if (disposed)
+        if (Interlocked.Exchange(ref closed, 1) == 0)
         {
-            return;
+            await stream.DisposeAsync().ConfigureAwait(false);
         }
-
-        disposed = true;
-        await stream.DisposeAsync().ConfigureAwait(false);
-        ioLock.Dispose();
     }
 }

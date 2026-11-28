@@ -1,5 +1,6 @@
 namespace iMobileDevice.Managed.Apps;
 
+using iMobileDevice.Managed.Afc;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 
@@ -120,6 +121,365 @@ public sealed class InstallationProxyClient : IAsyncDisposable
             return ToResult(apps);
         }, cancellationToken);
     }
+
+    /// <summary>
+    /// Browses installed applications via the paged <c>Browse</c> command.
+    /// </summary>
+    public Task<IReadOnlyList<AppInfo>> BrowseAsync(
+        AppListType type = AppListType.Any,
+        IEnumerable<string>? returnAttributes = null,
+        CancellationToken cancellationToken = default)
+    {
+        var options = new PlistDictionary { ["ApplicationType"] = OptionName(type) };
+        if (returnAttributes is not null)
+        {
+            var attrs = new PlistArray();
+            foreach (string attr in returnAttributes)
+            {
+                if (!string.IsNullOrWhiteSpace(attr))
+                {
+                    attrs.Add(attr);
+                }
+            }
+
+            if (attrs.Count > 0)
+            {
+                options["ReturnAttributes"] = attrs;
+            }
+        }
+
+        return ExchangeAsync(async token =>
+        {
+            await SendAsync(new PlistDictionary
+            {
+                ["Command"] = "Browse",
+                ["ClientOptions"] = options,
+            }, token).ConfigureAwait(false);
+
+            var apps = new Dictionary<string, PlistDictionary>(StringComparer.Ordinal);
+            while (true)
+            {
+                PlistDictionary reply = await ReceiveReplyAsync("Browse", token).ConfigureAwait(false);
+                if (reply.GetArray("CurrentList") is { } page)
+                {
+                    foreach (PlistNode node in page)
+                    {
+                        if (node is PlistDictionary app &&
+                            app.GetString("CFBundleIdentifier") is { Length: > 0 } bundleId)
+                        {
+                            apps[bundleId] = app;
+                        }
+                    }
+                }
+
+                string? status = reply.GetString("Status");
+                if (string.Equals(status, "Complete", StringComparison.Ordinal))
+                {
+                    break;
+                }
+            }
+
+            return ToResult(apps);
+        }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Installs an application package that has already been staged inside the AFC jail (for example under <c>/PublicStaging</c>).
+    /// </summary>
+    public Task InstallStagedAsync(
+        string remotePackagePath,
+        AppInstallOptions? options = null,
+        IProgress<AppOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        RunPackageCommandAsync("Install", remotePackagePath, options, progress, cancellationToken);
+
+    /// <summary>
+    /// Upgrades an already-installed application using a package staged inside the AFC jail.
+    /// </summary>
+    public Task UpgradeStagedAsync(
+        string remotePackagePath,
+        AppInstallOptions? options = null,
+        IProgress<AppOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        RunPackageCommandAsync("Upgrade", remotePackagePath, options, progress, cancellationToken);
+
+    /// <summary>
+    /// Stages a local <c>.ipa</c> file or unpacked <c>.app</c> directory over AFC into <c>/PublicStaging</c> and installs or upgrades it.
+    /// </summary>
+    public static async Task InstallAsync(
+        LockdownClient lockdown,
+        string localPackagePath,
+        bool upgrade = false,
+        AppInstallOptions? options = null,
+        IProgress<AppOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(lockdown);
+        ArgumentException.ThrowIfNullOrWhiteSpace(localPackagePath);
+
+        bool isDirectory = Directory.Exists(localPackagePath);
+        if (!isDirectory && !File.Exists(localPackagePath))
+        {
+            throw new FileNotFoundException($"Application package '{localPackagePath}' was not found.", localPackagePath);
+        }
+
+        string fileName = Path.GetFileName(localPackagePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        if (string.IsNullOrWhiteSpace(fileName))
+        {
+            fileName = isDirectory ? "app.app" : "app.ipa";
+        }
+
+        string stagedName = $"{Guid.NewGuid():N}_{fileName}";
+        string stagedPath = $"/PublicStaging/{stagedName}";
+
+        AppInstallOptions? effectiveOptions = options;
+        if (isDirectory && string.IsNullOrEmpty(effectiveOptions?.PackageType))
+        {
+            effectiveOptions = new AppInstallOptions
+            {
+                PackageType = "Developer",
+                ITunesMetadata = options?.ITunesMetadata,
+                ApplicationSinf = options?.ApplicationSinf,
+                AdditionalOptions = options?.AdditionalOptions,
+            };
+        }
+
+        await using AfcClient afc = await AfcClient.ConnectAsync(lockdown, cancellationToken).ConfigureAwait(false);
+        if (!await afc.ExistsAsync("/PublicStaging", cancellationToken).ConfigureAwait(false))
+        {
+            await afc.MakeDirectoryAsync("/PublicStaging", cancellationToken).ConfigureAwait(false);
+        }
+
+        try
+        {
+            await afc.PushAsync(localPackagePath, stagedPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            await using InstallationProxyClient instProxy = await ConnectAsync(lockdown, cancellationToken).ConfigureAwait(false);
+            if (upgrade)
+            {
+                await instProxy.UpgradeStagedAsync(stagedPath, effectiveOptions, progress, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await instProxy.InstallStagedAsync(stagedPath, effectiveOptions, progress, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (await afc.ExistsAsync(stagedPath, CancellationToken.None).ConfigureAwait(false))
+                {
+                    await afc.RemovePathAndContentsAsync(stagedPath, CancellationToken.None).ConfigureAwait(false);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup of /PublicStaging; installd often moves/removes the staged package itself.
+            }
+        }
+    }
+
+    /// <summary>
+    /// Uninstalls an application by bundle identifier. Equivalent to <c>apps uninstall</c>.
+    /// </summary>
+    public Task UninstallAsync(
+        string bundleIdentifier,
+        PlistDictionary? clientOptions = null,
+        IProgress<AppOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bundleIdentifier);
+        var command = new PlistDictionary
+        {
+            ["Command"] = "Uninstall",
+            ["ApplicationIdentifier"] = bundleIdentifier,
+        };
+        if (clientOptions is { Count: > 0 })
+        {
+            command["ClientOptions"] = clientOptions;
+        }
+
+        return RunStatusCommandAsync("Uninstall", command, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Archives an application on the device (<c>Archive</c>).
+    /// </summary>
+    public Task ArchiveAsync(
+        string bundleIdentifier,
+        bool skipUninstall = false,
+        string? archiveType = null,
+        IProgress<AppOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bundleIdentifier);
+        var command = new PlistDictionary
+        {
+            ["Command"] = "Archive",
+            ["ApplicationIdentifier"] = bundleIdentifier,
+        };
+
+        var opts = new PlistDictionary();
+        if (skipUninstall)
+        {
+            opts["SkipUninstall"] = true;
+        }
+
+        if (!string.IsNullOrEmpty(archiveType))
+        {
+            opts["ArchiveType"] = archiveType;
+        }
+
+        if (opts.Count > 0)
+        {
+            command["ClientOptions"] = opts;
+        }
+
+        return RunStatusCommandAsync("Archive", command, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Restores a previously archived application (<c>Restore</c>).
+    /// </summary>
+    public Task RestoreArchiveAsync(
+        string bundleIdentifier,
+        string? archiveType = null,
+        IProgress<AppOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bundleIdentifier);
+        var command = new PlistDictionary
+        {
+            ["Command"] = "Restore",
+            ["ApplicationIdentifier"] = bundleIdentifier,
+        };
+
+        if (!string.IsNullOrEmpty(archiveType))
+        {
+            command["ClientOptions"] = new PlistDictionary { ["ArchiveType"] = archiveType };
+        }
+
+        return RunStatusCommandAsync("Restore", command, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Removes a previously archived application from <c>ApplicationArchives</c> (<c>RemoveArchive</c>).
+    /// </summary>
+    public Task RemoveArchiveAsync(
+        string bundleIdentifier,
+        IProgress<AppOperationProgress>? progress = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(bundleIdentifier);
+        var command = new PlistDictionary
+        {
+            ["Command"] = "RemoveArchive",
+            ["ApplicationIdentifier"] = bundleIdentifier,
+        };
+
+        return RunStatusCommandAsync("RemoveArchive", command, progress, cancellationToken);
+    }
+
+    /// <summary>
+    /// Lists archived applications on the device (<c>LookupArchives</c>).
+    /// </summary>
+    public Task<IReadOnlyDictionary<string, PlistDictionary>> LookupArchivesAsync(CancellationToken cancellationToken = default) =>
+        ExchangeAsync<IReadOnlyDictionary<string, PlistDictionary>>(async token =>
+        {
+            await SendAsync(new PlistDictionary { ["Command"] = "LookupArchives" }, token).ConfigureAwait(false);
+            PlistDictionary reply = await ReceiveReplyAsync("LookupArchives", token).ConfigureAwait(false);
+            var archives = new Dictionary<string, PlistDictionary>(StringComparer.Ordinal);
+            if (reply.GetDictionary("LookupResult") is { } result)
+            {
+                foreach ((string bundle, PlistNode info) in result)
+                {
+                    if (info is PlistDictionary dict)
+                    {
+                        archives[bundle] = dict;
+                    }
+                }
+            }
+
+            return archives;
+        }, cancellationToken);
+
+    /// <summary>
+    /// Checks whether the device satisfies the given required device capabilities (<c>CheckCapabilitiesMatch</c>).
+    /// </summary>
+    public Task<bool> CheckCapabilitiesMatchAsync(IEnumerable<string> capabilities, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(capabilities);
+        var capArray = new PlistArray();
+        foreach (string cap in capabilities)
+        {
+            if (!string.IsNullOrWhiteSpace(cap))
+            {
+                capArray.Add(cap);
+            }
+        }
+
+        if (capArray.Count == 0)
+        {
+            throw new ArgumentException("At least one capability name is required.", nameof(capabilities));
+        }
+
+        return ExchangeAsync(async token =>
+        {
+            await SendAsync(new PlistDictionary
+            {
+                ["Command"] = "CheckCapabilitiesMatch",
+                ["Capabilities"] = capArray,
+            }, token).ConfigureAwait(false);
+
+            PlistDictionary reply = await ReceiveReplyAsync("CheckCapabilitiesMatch", token).ConfigureAwait(false);
+            return reply.GetBoolean("LookupResult") ?? false;
+        }, cancellationToken);
+    }
+
+    private Task RunPackageCommandAsync(
+        string commandName,
+        string remotePackagePath,
+        AppInstallOptions? options,
+        IProgress<AppOperationProgress>? progress,
+        CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(remotePackagePath);
+        var command = new PlistDictionary
+        {
+            ["Command"] = commandName,
+            ["PackagePath"] = remotePackagePath,
+        };
+
+        if (options?.ToPlistDictionary() is { } opts)
+        {
+            command["ClientOptions"] = opts;
+        }
+
+        return RunStatusCommandAsync(commandName, command, progress, cancellationToken);
+    }
+
+    private Task RunStatusCommandAsync(
+        string commandName,
+        PlistDictionary command,
+        IProgress<AppOperationProgress>? progress,
+        CancellationToken cancellationToken) =>
+        ExchangeAsync<bool>(async token =>
+        {
+            await SendAsync(command, token).ConfigureAwait(false);
+            while (true)
+            {
+                PlistDictionary reply = await ReceiveReplyAsync(commandName, token).ConfigureAwait(false);
+                string status = reply.GetString("Status") ?? string.Empty;
+                int? percent = reply.GetInt64("PercentComplete") is long p ? (int)p : null;
+                progress?.Report(new AppOperationProgress(status, percent, reply));
+
+                if (string.Equals(status, "Complete", StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }, cancellationToken);
 
     public async ValueTask DisposeAsync()
     {
