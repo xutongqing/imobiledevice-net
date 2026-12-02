@@ -196,6 +196,27 @@ public sealed class MobileBackupTests : IDisposable
     [Fact]
     public async Task UnlocksManifestKeyAndListsAgainstAPrivateMetadataOnlyCopy()
     {
+        var manifest = EncryptedTestManifest();
+        Assert.Equal(Enumerable.Repeat((byte)4, 32), BackupManifest.UnlockManifestKey(manifest, "test-only"));
+        Assert.Throws<CryptographicException>(() => BackupManifest.UnlockManifestKey(manifest, "incorrect"));
+        using var store = new BackupStorage(root, "phone");
+        MakeSnapshot(store.Snapshot);
+        File.WriteAllBytes(Path.Combine(store.Snapshot, "Manifest.plist"), PlistSerializer.WriteBinary(manifest));
+        File.WriteAllText(Path.Combine(store.Snapshot, "payload"), "omit from manifest listing");
+        using var aes = Aes.Create();
+        aes.Key = Enumerable.Repeat((byte)4, 32).ToArray();
+        byte[] plain = RandomNumberGenerator.GetBytes(512);
+        byte[] encrypted = aes.EncryptCbc(plain, new byte[16], PaddingMode.None);
+        File.WriteAllBytes(Path.Combine(store.Snapshot, "Manifest.db"), encrypted);
+        await BackupManifest.PrepareListAsync(store, "test-only", default);
+        Assert.Equal(plain, File.ReadAllBytes(Path.Combine(store.WorkingSnapshot, "Manifest.db")));
+        Assert.False(BackupStorage.ReadMetadata(store.WorkingSnapshot, "Manifest.plist").GetBoolean("IsEncrypted"));
+        Assert.False(File.Exists(Path.Combine(store.WorkingSnapshot, "payload")));
+        Assert.Equal(encrypted, File.ReadAllBytes(Path.Combine(store.Snapshot, "Manifest.db")));
+    }
+
+    internal static PlistDictionary EncryptedTestManifest()
+    {
         using var bag = new MemoryStream();
         void Tag(string name, byte[] value)
         {
@@ -212,25 +233,8 @@ public sealed class MobileBackupTests : IDisposable
         Tag("CLAS", [0, 0, 0, 4]);
         Tag("WRAP", [0, 0, 0, 2]);
         Tag("WPKY", Convert.FromHexString("08bedabe8a44b15b4339b31ba2af0b9e90ab1c2bd0077a89ab2fee1306834213ac8ca54def8f2e1f"));
-        var manifest = new PlistDictionary { ["BackupKeyBag"] = bag.ToArray(),
+        return new PlistDictionary { ["IsEncrypted"] = true, ["BackupKeyBag"] = bag.ToArray(),
             ["ManifestKey"] = Convert.FromHexString("040000007110096028c88fef02a272bb688962295f2d4579069d7cbcb9e8bc5143bbe330ba69c0f968eaccb4") };
-        Assert.Equal(Enumerable.Repeat((byte)4, 32), BackupManifest.UnlockManifestKey(manifest, "test-only"));
-        Assert.Throws<CryptographicException>(() => BackupManifest.UnlockManifestKey(manifest, "incorrect"));
-        manifest["IsEncrypted"] = true;
-        using var store = new BackupStorage(root, "phone");
-        MakeSnapshot(store.Snapshot);
-        File.WriteAllBytes(Path.Combine(store.Snapshot, "Manifest.plist"), PlistSerializer.WriteBinary(manifest));
-        File.WriteAllText(Path.Combine(store.Snapshot, "payload"), "omit from manifest listing");
-        using var aes = Aes.Create();
-        aes.Key = Enumerable.Repeat((byte)4, 32).ToArray();
-        byte[] plain = RandomNumberGenerator.GetBytes(512);
-        byte[] encrypted = aes.EncryptCbc(plain, new byte[16], PaddingMode.None);
-        File.WriteAllBytes(Path.Combine(store.Snapshot, "Manifest.db"), encrypted);
-        await BackupManifest.PrepareListAsync(store, "test-only", default);
-        Assert.Equal(plain, File.ReadAllBytes(Path.Combine(store.WorkingSnapshot, "Manifest.db")));
-        Assert.False(BackupStorage.ReadMetadata(store.WorkingSnapshot, "Manifest.plist").GetBoolean("IsEncrypted"));
-        Assert.False(File.Exists(Path.Combine(store.WorkingSnapshot, "payload")));
-        Assert.Equal(encrypted, File.ReadAllBytes(Path.Combine(store.Snapshot, "Manifest.db")));
     }
 
     [Fact]

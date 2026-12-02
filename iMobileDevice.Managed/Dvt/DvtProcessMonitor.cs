@@ -2,12 +2,36 @@ namespace iMobileDevice.Managed.Dvt;
 
 using System.Globalization;
 using System.Runtime.CompilerServices;
+using iMobileDevice.Managed.Plist;
 
 /// <summary>A process reported by Instruments deviceinfo.</summary>
 public sealed record DeviceProcess(int ProcessId, string Name)
 {
     /// <summary>Application bundle identifier when supplied by Instruments.</summary>
     public string? BundleIdentifier { get; init; }
+    public DateTimeOffset? StartDate { get; init; }
+    public IReadOnlyDictionary<string, object?>? Attributes { get; init; }
+
+    internal static DeviceProcess FromFields(Dictionary<string, object?> fields)
+    {
+        if (fields.GetValueOrDefault("pid") is not long pid || fields.GetValueOrDefault("name") is not string name)
+            throw new InvalidDataException("Instruments returned an invalid process entry.");
+        DateTimeOffset? start = fields.GetValueOrDefault("startDate") switch
+        {
+            DateTimeOffset date => date,
+            Dictionary<string, object?> archive when archive.GetValueOrDefault("NS.time") is double seconds =>
+                PlistDate.AppleEpoch.AddSeconds(seconds),
+            double seconds => DateTimeOffset.UnixEpoch.AddSeconds(seconds),
+            long seconds => DateTimeOffset.FromUnixTimeSeconds(seconds),
+            _ => null,
+        };
+        return new(checked((int)pid), name)
+        {
+            BundleIdentifier = fields.GetValueOrDefault("bundleIdentifier") as string,
+            StartDate = start,
+            Attributes = fields,
+        };
+    }
 }
 
 /// <summary>CPU usage in percent of one core and physical footprint in bytes. Missing measurements are null.</summary>
@@ -15,6 +39,11 @@ public sealed record ProcessMeasurement(int ProcessId, string? Name, double? Cpu
 
 public sealed partial class DvtClient
 {
+    private long droppedProcessMessages;
+
+    /// <summary>Number of sysmontap messages evicted from full local queues on this client.</summary>
+    public long DroppedProcessMessages => Interlocked.Read(ref droppedProcessMessages);
+
     /// <summary>Lists the processes currently reported by the selected device.</summary>
     public async Task<IReadOnlyList<DeviceProcess>> ListProcessesAsync(CancellationToken cancellationToken = default)
     {
@@ -30,15 +59,9 @@ public sealed partial class DvtClient
             var processes = new List<DeviceProcess>(rows.Count);
             foreach (var row in rows)
             {
-                if (row is not Dictionary<string, object?> fields || fields.GetValueOrDefault("pid") is not long pid ||
-                    fields.GetValueOrDefault("name") is not string name)
-                {
+                if (row is not Dictionary<string, object?> fields)
                     throw new InvalidDataException("Instruments returned an invalid process entry.");
-                }
-                processes.Add(new DeviceProcess(checked((int)pid), name)
-                {
-                    BundleIdentifier = fields.GetValueOrDefault("bundleIdentifier") as string,
-                });
+                processes.Add(DeviceProcess.FromFields(fields));
             }
             return processes;
         }
@@ -56,7 +79,7 @@ public sealed partial class DvtClient
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(intervalMilliseconds, 1);
         uint channel = await OpenChannelAsync("com.apple.instruments.server.services.sysmontap", cancellationToken).ConfigureAwait(false);
-        var inbox = dtx.Subscribe(channel);
+        var inbox = dtx.Subscribe(channel, _ => Interlocked.Increment(ref droppedProcessMessages));
         try
         {
             var config = new Dictionary<string, object?>

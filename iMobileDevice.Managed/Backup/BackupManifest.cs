@@ -22,20 +22,9 @@ internal static class BackupManifest
         {
             if (string.IsNullOrEmpty(password)) throw new ArgumentException("The encrypted backup requires its password.", nameof(password));
             if (database != "Manifest.db") throw new NotSupportedException("Listing encrypted legacy MBDB backups is unsupported.");
-            byte[] key = UnlockManifestKey(manifest, password);
-            try
-            {
-                using var aes = Aes.Create();
-                aes.Key = key;
-                aes.IV = new byte[16];
-                aes.Padding = PaddingMode.None;
-                using var decrypt = aes.CreateDecryptor();
-                await using var input = File.OpenRead(source);
-                using var plaintext = new CryptoStream(input, decrypt, CryptoStreamMode.Read);
-                await using var output = File.Create(dest);
-                await plaintext.CopyToAsync(output, token).ConfigureAwait(false);
-            }
-            finally { CryptographicOperations.ZeroMemory(key); }
+            await using var input = File.OpenRead(source);
+            await using var output = File.Create(dest);
+            await MobileBackupClient.CopyManifestDatabaseAsync(input, output, manifest, password, token).ConfigureAwait(false);
             manifest["IsEncrypted"] = false;
             manifest.Remove("ManifestKey");
         }

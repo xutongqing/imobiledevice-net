@@ -15,6 +15,7 @@ public enum OsTraceLogLevel : byte
     Notice = 0x00,
     Info = 0x01,
     Debug = 0x02,
+    UserAction = 0x03,
     Error = 0x10,
     Fault = 0x11,
 }
@@ -46,7 +47,12 @@ public sealed record OsTraceLogEntry(
     string ImageName,
     string Message,
     string Subsystem,
-    string Category);
+    string Category)
+{
+    public ulong ThreadId64 { get; init; } = ThreadId;
+    public ulong MachTimestamp { get; init; }
+    public uint ImageOffset { get; init; }
+}
 
 /// <summary>
 /// Filtering and stream options for <see cref="OsTraceClient.WatchSyslogAsync"/>.
@@ -191,7 +197,7 @@ public sealed class OsTraceClient : IAsyncDisposable
         try
         {
             EnsureRequestReady();
-            ulong pidValue = options.Pid.HasValue ? unchecked((uint)options.Pid.Value) : 0xFFFFFFFFUL;
+            long pidValue = options.Pid ?? -1;
             var request = new PlistDictionary
             {
                 ["Request"] = "StartActivity",
@@ -201,7 +207,7 @@ public sealed class OsTraceClient : IAsyncDisposable
             };
 
             await SendPlistAsync(request, cancellationToken).ConfigureAwait(false);
-            PlistDictionary reply = await ReceivePlistDictionaryAsync(cancellationToken).ConfigureAwait(false);
+            PlistDictionary reply = await ReadActivityReplyAsync(cancellationToken).ConfigureAwait(false);
             EnsureSuccess(reply, "StartActivity");
             Volatile.Write(ref streamingStarted, 1);
         }
@@ -218,6 +224,7 @@ public sealed class OsTraceClient : IAsyncDisposable
                 yield break;
             }
 
+            if (msgType != 2) throw new InvalidDataException($"Unexpected syslog marker {msgType}.");
             uint length = await ReadFrameLengthAsync((byte)msgType, cancellationToken).ConfigureAwait(false);
             if (length == 0 || length > MaxPacketLength)
             {
@@ -227,10 +234,7 @@ public sealed class OsTraceClient : IAsyncDisposable
             byte[] payload = new byte[length];
             await stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
 
-            if (payload.Length >= MinHeaderSize)
-            {
-                yield return ParseLogPacket(payload);
-            }
+            yield return ParseLogPacket(payload);
         }
     }
 
@@ -349,38 +353,40 @@ public sealed class OsTraceClient : IAsyncDisposable
             throw new InvalidDataException($"os_trace_relay packet too short ({packet.Length} bytes, expected at least {MinHeaderSize}).");
         }
 
-        uint headerSize = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(5, 4));
-        if (headerSize < MinHeaderSize || headerSize > packet.Length)
-        {
-            throw new InvalidDataException($"Invalid os_trace_relay packet header size {headerSize} for packet length {packet.Length}.");
-        }
-
         uint pid = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(9, 4));
         ulong procId = BinaryPrimitives.ReadUInt64LittleEndian(packet.Slice(13, 8));
         Guid procUuid = new(packet.Slice(21, 16), bigEndian: true);
-        ushort procPathLen = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(37, 2));
         ulong activityId = BinaryPrimitives.ReadUInt64LittleEndian(packet.Slice(39, 8));
         ulong parentActivityId = BinaryPrimitives.ReadUInt64LittleEndian(packet.Slice(47, 8));
-        long timeSec = BinaryPrimitives.ReadInt64LittleEndian(packet.Slice(55, 8));
+        uint timeSec = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(55, 4));
         uint timeUsec = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(63, 4));
         var level = (OsTraceLogLevel)packet[68];
-        uint threadId = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(83, 4));
+        ulong threadId = BinaryPrimitives.ReadUInt64LittleEndian(packet.Slice(83, 8));
         Guid imageUuid = new(packet.Slice(91, 16), bigEndian: true);
         ushort imagePathLen = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(107, 2));
-        uint messageLen = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(109, 4));
-        ushort subsystemLen = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(117, 2));
-        ushort categoryLen = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(121, 2));
+        ushort messageLen = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(109, 2));
+        uint subsystemLen = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(117, 4));
+        uint categoryLen = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(121, 4));
 
         DateTimeOffset timestamp = DateTimeOffset.UnixEpoch
             .AddSeconds(timeSec)
             .AddTicks((long)timeUsec * 10L);
 
-        int cursor = checked((int)headerSize);
+        int cursor = MinHeaderSize;
+        int procPathLen = packet[cursor..].IndexOf((byte)0) + 1;
+        if (procPathLen == 0 || (long)procPathLen + imagePathLen + messageLen > packet.Length - cursor)
+            throw new InvalidDataException("Truncated os_trace_relay record fields.");
         string processPath = ReadNullTrimmedUtf8(packet, ref cursor, procPathLen);
         string imagePath = ReadNullTrimmedUtf8(packet, ref cursor, imagePathLen);
-        string message = ReadNullTrimmedUtf8(packet, ref cursor, (int)Math.Min(messageLen, (uint)Math.Max(0, packet.Length - cursor)));
-        string subsystem = ReadNullTrimmedUtf8(packet, ref cursor, subsystemLen);
-        string category = ReadNullTrimmedUtf8(packet, ref cursor, categoryLen);
+        string message = ReadNullTrimmedUtf8(packet, ref cursor, messageLen);
+        // Some iOS records carry stale label lengths and end immediately after the message.
+        // The reference decoder slices optional labels to the available bytes.
+        string subsystem = string.Empty, category = string.Empty;
+        if (subsystemLen > 0 && categoryLen > 0)
+        {
+            subsystem = ReadNullTrimmedUtf8(packet, ref cursor, (int)Math.Min(subsystemLen, (uint)(packet.Length - cursor)));
+            category = ReadNullTrimmedUtf8(packet, ref cursor, (int)Math.Min(categoryLen, (uint)(packet.Length - cursor)));
+        }
 
         return new OsTraceLogEntry(
             Pid: pid,
@@ -392,13 +398,18 @@ public sealed class OsTraceClient : IAsyncDisposable
             ParentActivityId: parentActivityId,
             Timestamp: timestamp,
             Level: level,
-            ThreadId: threadId,
+            ThreadId: (uint)threadId,
             ImageUuid: imageUuid,
             ImagePath: imagePath,
             ImageName: ExtractBasename(imagePath),
             Message: message,
             Subsystem: subsystem,
-            Category: category);
+            Category: category)
+        {
+            ThreadId64 = threadId,
+            MachTimestamp = BinaryPrimitives.ReadUInt64LittleEndian(packet.Slice(75, 8)),
+            ImageOffset = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(113, 4)),
+        };
     }
 
     private void EnsureRequestReady()
@@ -418,6 +429,22 @@ public sealed class OsTraceClient : IAsyncDisposable
         body.CopyTo(frame.AsSpan(4));
         await stream.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    // StartActivity prefixes its plist with the width of the little-endian length field.
+    private async Task<PlistDictionary> ReadActivityReplyAsync(CancellationToken token)
+    {
+        byte[] header = new byte[4];
+        await stream.ReadExactlyAsync(header, token).ConfigureAwait(false);
+        uint width = BinaryPrimitives.ReadUInt32LittleEndian(header);
+        if (width is < 1 or > 8) throw new InvalidDataException($"Invalid StartActivity length width {width}.");
+        byte[] length = new byte[8];
+        await stream.ReadExactlyAsync(length.AsMemory(0, (int)width), token).ConfigureAwait(false);
+        ulong size = BinaryPrimitives.ReadUInt64LittleEndian(length);
+        if (size is 0 or > MaxPacketLength) throw new InvalidDataException($"Invalid StartActivity reply length {size}.");
+        byte[] body = new byte[(int)size];
+        await stream.ReadExactlyAsync(body, token).ConfigureAwait(false);
+        return PlistSerializer.Parse(body) as PlistDictionary ?? throw new InvalidDataException("Invalid StartActivity reply plist.");
     }
 
     private async Task<PlistDictionary> ReceivePlistDictionaryAsync(CancellationToken cancellationToken)

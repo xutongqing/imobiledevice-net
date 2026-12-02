@@ -203,29 +203,30 @@ public sealed partial class AfcClient : IAsyncDisposable
 
     public async Task<byte[]> ReadAllBytesAsync(string path, CancellationToken cancellationToken = default)
     {
+        using var output = new MemoryStream();
+        await CopyFileToAsync(path, output, cancellationToken).ConfigureAwait(false);
+        return output.ToArray();
+    }
+
+    /// <summary>Copies one AFC file to a caller-owned stream in bounded chunks.</summary>
+    public async Task CopyFileToAsync(string path, Stream destination, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
         ulong handle = await OpenFileHandleAsync(path, AfcFileOpenMode.ReadOnly, cancellationToken).ConfigureAwait(false);
+        bool reachedEnd = false;
         try
         {
-            using var ms = new MemoryStream();
             while (true)
             {
                 byte[] chunk = await ReadFileChunkAsync(handle, DefaultChunkSize, cancellationToken).ConfigureAwait(false);
-                if (chunk.Length == 0)
-                {
-                    break;
-                }
-
-                ms.Write(chunk, 0, chunk.Length);
+                if (chunk.Length == 0) break;
+                await destination.WriteAsync(chunk, cancellationToken).ConfigureAwait(false);
             }
-
-            return ms.ToArray();
+            reachedEnd = true;
         }
         finally
         {
-            if (Volatile.Read(ref closed) == 0)
-            {
-                await CloseFileHandleAsync(handle, CancellationToken.None).ConfigureAwait(false);
-            }
+            await CloseHandleBestEffortAsync(handle, throwOnError: reachedEnd, cancellationToken).ConfigureAwait(false);
         }
     }
 

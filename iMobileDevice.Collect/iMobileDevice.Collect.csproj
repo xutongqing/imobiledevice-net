@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>imobile-collect</ToolCommandName>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <RepositoryUrl>https://github.com/xutongqing/imobiledevice-net</RepositoryUrl>
+    <Description>Collect and verify paired iOS device data and generate offline timelines.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="../LICENSE.txt" Pack="true" PackagePath="/" />
+    <None Include="../docs/managed-collection.md" Pack="true" PackagePath="/README.md" />
+    <ProjectReference Include="../iMobileDevice.Managed/iMobileDevice.Managed.csproj" />
+    <PackageReference Include="MetadataExtractor" Version="2.9.3" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <InternalsVisibleTo Include="iMobileDevice.Managed.Tests" />
+  </ItemGroup>
+</Project>

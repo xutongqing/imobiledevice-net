@@ -18,5 +18,7 @@
   href: managed-apps-afc.md
 - name: P3 完整备份与恢复
   href: managed-backup.md
+- name: 逻辑采集与离线复核
+  href: managed-collection.md
 - name: API Documentation
   href: api/

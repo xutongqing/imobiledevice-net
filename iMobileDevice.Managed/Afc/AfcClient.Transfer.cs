@@ -882,7 +882,7 @@ public sealed partial class AfcClient
         }
     }
 
-    private async Task<ResolvedRemoteEntry> ResolveRemoteEntryAsync(string remotePath, CancellationToken cancellationToken)
+    internal async Task<ResolvedRemoteEntry> ResolveRemoteEntryAsync(string remotePath, CancellationToken cancellationToken)
     {
         string currentPath = NormalizeRemotePath(remotePath);
         var seenLinks = new HashSet<string>(StringComparer.Ordinal);
@@ -923,7 +923,7 @@ public sealed partial class AfcClient
         throw new InvalidDataException($"Too many symbolic link hops while resolving '{remotePath}'.");
     }
 
-    private async Task CloseHandleBestEffortAsync(ulong handle, bool throwOnError)
+    private async Task CloseHandleBestEffortAsync(ulong handle, bool throwOnError, CancellationToken cancellationToken = default)
     {
         if (IsClosed)
         {
@@ -932,7 +932,7 @@ public sealed partial class AfcClient
 
         if (throwOnError)
         {
-            await CloseFileHandleAsync(handle, CancellationToken.None).ConfigureAwait(false);
+            await CloseFileHandleAsync(handle, cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -1007,7 +1007,7 @@ public sealed partial class AfcClient
         }
     }
 
-    private struct DirectoryEntryValidator
+    internal struct DirectoryEntryValidator
     {
         private readonly string remoteDir;
         private readonly bool hasDotAnywhere;
@@ -1293,7 +1293,7 @@ public sealed partial class AfcClient
     private static StringComparison PathComparison =>
         OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
-    private readonly record struct ResolvedRemoteEntry(string Path, AfcFileInfo Info);
+    internal readonly record struct ResolvedRemoteEntry(string Path, AfcFileInfo Info);
 
     private sealed class TransferState
     {

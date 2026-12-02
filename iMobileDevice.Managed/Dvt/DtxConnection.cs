@@ -61,14 +61,14 @@ public sealed class DtxConnection : IAsyncDisposable
         readerTask = Task.Run(() => ReadLoopAsync(readerCts.Token));
     }
 
-    internal ChannelReader<DtxMessage> Subscribe(uint channelCode)
+    internal ChannelReader<DtxMessage> Subscribe(uint channelCode, Action<DtxMessage>? onDropped = null)
     {
         // A slow consumer needs the latest samples. Never block unrelated DTX replies.
         var queue = Channel.CreateBounded<DtxMessage>(new BoundedChannelOptions(4)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
-        });
+        }, onDropped);
         if (!subscribers.TryAdd(channelCode, queue))
         {
             throw new InvalidOperationException($"DTX channel {channelCode} already has a subscriber.");

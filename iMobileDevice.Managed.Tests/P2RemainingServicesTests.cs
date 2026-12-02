@@ -60,7 +60,8 @@ public class P2RemainingServicesTests
         Guid imgUuid = Guid.Parse("aabbccdd-eeff-0011-2233-445566778899");
         DateTimeOffset expectedTime = DateTimeOffset.UnixEpoch.AddSeconds(1_700_000_123).AddTicks(456_789 * 10L);
 
-        byte[] ack = FrameOsTracePlist(1, new PlistDictionary { ["Status"] = "RequestSuccessful" });
+        byte[] status = PlistSerializer.WriteBinary(new PlistDictionary { ["Status"] = "RequestSuccessful", ["Padding"] = new byte[512] });
+        byte[] ack = [2, 0, 0, 0, (byte)status.Length, (byte)(status.Length >> 8), .. status];
         byte[] packet1 = BuildOsTracePacket(
             pid: 512,
             procUuid: procUuid,
@@ -100,6 +101,25 @@ public class P2RemainingServicesTests
 
         // Once streaming mode started, further request methods must reject reuse
         await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetPidListAsync());
+    }
+
+    [Fact]
+    public void DecodesTheIos27RecordUsedByPymobiledevice3()
+    {
+        // Device record from tests/services/test_os_trace_syslog_entry.py at 9d54c30.
+        byte[] record = Convert.FromHexString(
+            "020200000081000000f5000000f5000000000000001479ae4d23f432da85f682c2a31afb7f1700aa070100000000807308010000000080" +
+            "fe73cc6a00000000cef5030002011302fc06ed01c4af6d1b0a00000084500000000000001479ae4d23f432da85f682c2a31afb7f170015" +
+            "000000000000000000685c08000000000000002f7573722f6c6962657865632f6c6f636174696f6e64002f7573722f6c6962657865632f" +
+            "6c6f636174696f6e6400434c3a20496e636f6d696e67206d65737361676500");
+        var entry = OsTraceClient.ParseLogPacket(record);
+        Assert.Equal(245u, entry.Pid);
+        Assert.Equal(0x5084UL, entry.ThreadId64);
+        Assert.Equal(0xa1b6dafc4UL, entry.MachTimestamp);
+        Assert.Equal("/usr/libexec/locationd", entry.ImagePath);
+        Assert.Equal("CL: Incoming message", entry.Message);
+        BinaryPrimitives.WriteUInt64LittleEndian(record.AsSpan(83), 0x100005084UL);
+        Assert.Equal(0x100005084UL, OsTraceClient.ParseLogPacket(record).ThreadId64);
     }
 
     [Fact]

@@ -138,6 +138,16 @@ await foreach (var app in dvt.WatchApplicationAsync(args[1], intervalMillisecond
 
 采样可以在 App 打开前开始。每个收到的批次都会向 Instruments 重新查询一次 PID。观察到 PID 变化时先返回新 PID，后续批次再报告它的 CPU 和内存。App 在两次查询之间的短暂启动和退出可能观察不到。
 
+### 5. 逻辑采集、离线校验和时间线
+
+```bash
+dotnet run -c Release --project iMobileDevice.Collect -- collect "$UDID" ./case-001 --afc /Downloads
+dotnet run -c Release --project iMobileDevice.Collect -- verify ./case-001
+dotnet run -c Release --project iMobileDevice.Collect -- timeline ./case-001 > ./timeline.jsonl
+```
+
+可选采集项包括全量和增量备份、App 文档、崩溃报告、进程采样和实时系统日志。[选项、退出码与五阶段验收计划](docs/managed-collection.md)
+
 ### `iMobileDevice.Managed` 模块清单
 
 - **`Plist/`**：纯 C# XML 1.0 与二进制 `bplist00` 编解码（支持有符号/无符号 64 位整数、UTF-16BE、Apple 2001 纪元日期、UID）
@@ -254,6 +264,7 @@ dotnet add package iMobileDevice.Managed --version <包版本> --source <本地�
 
 每次推送到 `master` 或打 `v*` 标签都会触发 GitHub Actions [Build Native Libraries & NuGet Package](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml)，自动产出以下 Artifact：
 
+- `imobiledevice-collect-nupkg` 提供 .NET 8 命令行工具 `imobile-collect`，支持采集、校验及离线时间线。
 - `imobiledevice-managed-nupkg`：零原生依赖的纯 C# `iMobileDevice.Managed` NuGet 包
 - `imobiledevice-net-nupkg`：内嵌 `win-x64`、`linux-x64`、`osx-arm64` 原生库与 CLI 工具的 `iMobileDevice-net` 包
 - `native-win-x64` / `native-linux-x64` / `native-osx-arm64`：各平台独立动态库与命令行工具

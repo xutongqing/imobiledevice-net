@@ -30,12 +30,8 @@ public sealed partial class DvtClient : IAsyncDisposable
     public static async Task<DvtClient> ConnectUsbAsync(string udid, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(udid);
-        var mux = new UsbmuxdClient();
-        var devices = await mux.ListDevicesAsync(cancellationToken).ConfigureAwait(false);
-        var device = devices.FirstOrDefault(d => d.ConnectionType == UsbmuxdConnectionType.Usb &&
-            string.Equals(d.SerialNumber, udid, StringComparison.OrdinalIgnoreCase))
-            ?? throw new LockdownException("The specified USB device is not connected.");
-        await using var lockdown = await LockdownClient.ConnectAsync(mux, device, cancellationToken: cancellationToken).ConfigureAwait(false);
+        await using var lockdown = await LockdownClient.ConnectByUdidAsync(udid,
+            connectionType: UsbmuxdConnectionType.Usb, cancellationToken: cancellationToken).ConfigureAwait(false);
         var proxy = await CoreDeviceProxyClient.ConnectAsync(lockdown, cancellationToken).ConfigureAwait(false);
         UserspaceTcpTunnel? tunnel = null;
         RemoteServiceDiscoveryClient? rsd = null;

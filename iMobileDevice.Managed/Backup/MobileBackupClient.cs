@@ -1,5 +1,6 @@
 namespace iMobileDevice.Managed.Backup;
 
+using System.Security.Cryptography;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 
@@ -29,16 +30,46 @@ public sealed class MobileBackupClient
     public MobileBackupClient(LockdownClient lockdown) => this.lockdown = lockdown ?? throw new ArgumentNullException(nameof(lockdown));
     private string Target => lockdown.Device.SerialNumber;
 
+    /// <summary>Copies a modern Manifest.db to a working stream, decrypting with the backup password if needed.</summary>
+    public static async Task CopyManifestDatabaseAsync(Stream database, Stream workingCopy, PlistDictionary manifest,
+        string? password = null, CancellationToken cancellationToken = default)
+    {
+        if (manifest.GetBoolean("IsEncrypted") != true)
+        {
+            await database.CopyToAsync(workingCopy, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(password)) throw new ArgumentException("The encrypted backup requires its password.");
+        byte[] key = BackupManifest.UnlockManifestKey(manifest, password);
+        try
+        {
+            using var aes = Aes.Create();
+            aes.Key = key;
+            aes.IV = new byte[16];
+            aes.Padding = PaddingMode.None;
+            using var decrypt = aes.CreateDecryptor();
+            using var plaintext = new CryptoStream(database, decrypt, CryptoStreamMode.Read, leaveOpen: true);
+            await plaintext.CopyToAsync(workingCopy, cancellationToken).ConfigureAwait(false);
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
     public async Task<bool> GetWillEncryptAsync(CancellationToken cancellationToken = default) =>
         (await lockdown.GetValueAsync("com.apple.mobile.backup", "WillEncrypt", cancellationToken).ConfigureAwait(false))?.AsBoolean()
         ?? throw new InvalidDataException("The device did not report its backup encryption setting.");
 
     /// <summary>Creates a full or incremental backup and returns the published device directory.
     /// An incremental request with no existing snapshot starts a full backup.</summary>
-    public async Task<string> BackupAsync(string directory, bool full = true, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    public Task<string> BackupAsync(string directory, bool full = true, IProgress<double>? progress = null, CancellationToken cancellationToken = default) =>
+        BackupCoreAsync(directory, full, null, progress, cancellationToken);
+
+    internal async Task<string> BackupCoreAsync(string directory, bool full, Func<string, CancellationToken, Task>? seed,
+        IProgress<double>? progress, CancellationToken cancellationToken)
     {
         using var store = new BackupStorage(directory, Target);
-        if (!full && Directory.Exists(store.Snapshot))
+        if (seed != null) await seed(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
+        else if (!full && Directory.Exists(store.Snapshot))
         {
             BackupStorage.ValidateSnapshot(store.Snapshot);
             await BackupStorage.CopyAsync(store.Snapshot, store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);

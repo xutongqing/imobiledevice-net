@@ -577,7 +577,7 @@ public sealed class AfcTransferTests : IDisposable
     /// Full-duplex in-memory AFC server speaking the real binary AFC wire protocol over a Stream,
     /// allowing end-to-end testing of AfcClient without hardware.
     /// </summary>
-    private sealed class SimulatedAfcServer : IAsyncDisposable
+    internal sealed class SimulatedAfcServer : IAsyncDisposable
     {
         private const int HeaderSize = 40;
         private static ReadOnlySpan<byte> Magic => "CFA6LPAA"u8;

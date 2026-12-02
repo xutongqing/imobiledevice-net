@@ -17,6 +17,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="../iMobileDevice.Collect/iMobileDevice.Collect.csproj" />
     <ProjectReference Include="..\iMobileDevice.Managed\iMobileDevice.Managed.csproj" />
     <ProjectReference Include="..\iMobileDevice-net\iMobileDevice-net.csproj" />
   </ItemGroup>
