@@ -21,24 +21,48 @@ internal static class BackupManifest
         if (encrypted)
         {
             if (string.IsNullOrEmpty(password)) throw new ArgumentException("The encrypted backup requires its password.", nameof(password));
-            if (database != "Manifest.db") throw new NotSupportedException("Listing encrypted legacy MBDB backups is unsupported.");
-            await using var input = File.OpenRead(source);
-            await using var output = File.Create(dest);
-            await MobileBackupClient.CopyManifestDatabaseAsync(input, output, manifest, password, token).ConfigureAwait(false);
+            if (database == "Manifest.mbdb")
+            {
+                // Older backups encrypt file contents. Their MBDB directory is readable after verifying the keybag password.
+                byte[] verified = UnlockClassKey(manifest, password, null);
+                CryptographicOperations.ZeroMemory(verified);
+                using var mbdb = File.OpenRead(source);
+                byte[] signature = new byte[6];
+                mbdb.ReadExactly(signature);
+                if (!signature.SequenceEqual(new byte[] { 109, 98, 100, 98, 5, 0 }))
+                    throw new InvalidDataException("Invalid legacy MBDB header.");
+                await BackupStorage.CopyAsync(source, dest, token).ConfigureAwait(false);
+            }
+            else
+            {
+                await using var input = File.OpenRead(source);
+                await using var output = File.Create(dest);
+                await MobileBackupClient.CopyManifestDatabaseAsync(input, output, manifest, password, token).ConfigureAwait(false);
+            }
             manifest["IsEncrypted"] = false;
             manifest.Remove("ManifestKey");
         }
         else await BackupStorage.CopyAsync(source, dest, token).ConfigureAwait(false);
+        string index = BackupStorage.Resolve(store.Snapshot, "Manifest.mbdx");
+        if (database == "Manifest.mbdb" && File.Exists(index))
+            await BackupStorage.CopyAsync(index, BackupStorage.Resolve(store.WorkingSnapshot, "Manifest.mbdx"), token).ConfigureAwait(false);
         await File.WriteAllBytesAsync(BackupStorage.Resolve(store.WorkingSnapshot, "Manifest.plist"),
             PlistSerializer.WriteBinary(manifest), token).ConfigureAwait(false);
     }
 
     internal static byte[] UnlockManifestKey(PlistDictionary manifest, string password)
     {
-        byte[] bag = manifest.GetData("BackupKeyBag") ?? throw new InvalidDataException("Missing backup keybag.");
         byte[] wrapped = manifest.GetData("ManifestKey") ?? throw new InvalidDataException("Missing manifest key.");
         if (wrapped.Length != 44) throw new InvalidDataException("Invalid manifest key length.");
         uint requiredClass = BinaryPrimitives.ReadUInt32LittleEndian(wrapped);
+        byte[] key = UnlockClassKey(manifest, password, requiredClass);
+        try { return Unwrap(key, wrapped.AsSpan(4)); }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    internal static byte[] UnlockClassKey(PlistDictionary manifest, string password, uint? requiredClass)
+    {
+        byte[] bag = manifest.GetData("BackupKeyBag") ?? throw new InvalidDataException("Missing backup keybag.");
         byte[]? salt = null, doubleSalt = null, classKey = null;
         int iterations = 0, doubleIterations = 0;
         uint? currentClass = null;
@@ -60,7 +84,7 @@ internal static class BackupManifest
                 case "UUID": currentClass = null; passwordWrapped = false; break;
                 case "CLAS": currentClass = BinaryPrimitives.ReadUInt32BigEndian(data); break;
                 case "WRAP": passwordWrapped = (BinaryPrimitives.ReadUInt32BigEndian(data) & 2) != 0; break;
-                case "WPKY" when currentClass == requiredClass && passwordWrapped: classKey = data.ToArray(); break;
+                case "WPKY" when currentClass.HasValue && (requiredClass == null || currentClass == requiredClass) && passwordWrapped && data.Length == 40: classKey = data.ToArray(); break;
             }
             pos += length;
         }
@@ -78,9 +102,7 @@ internal static class BackupManifest
             byte[] wrapping = Rfc2898DeriveBytes.Pbkdf2(secret, salt, iterations, HashAlgorithmName.SHA1, 32);
             try
             {
-                byte[] key = Unwrap(wrapping, classKey);
-                try { return Unwrap(key, wrapped.AsSpan(4)); }
-                finally { CryptographicOperations.ZeroMemory(key); }
+                return Unwrap(wrapping, classKey);
             }
             finally { CryptographicOperations.ZeroMemory(wrapping); }
         }
@@ -88,7 +110,7 @@ internal static class BackupManifest
     }
 
     // RFC 3394 AES key unwrap, including the integrity check for an incorrect password.
-    private static byte[] Unwrap(byte[] kek, ReadOnlySpan<byte> wrapped)
+    internal static byte[] Unwrap(byte[] kek, ReadOnlySpan<byte> wrapped)
     {
         if (wrapped.Length != 40) throw new InvalidDataException("Expected a wrapped 256-bit key.");
         using var aes = Aes.Create();

@@ -15,6 +15,13 @@ public sealed record RemotePairingEndpoint(string Hostname, ushort Port, string?
 
 public sealed partial class BonjourClient
 {
+    public static async Task<int> ProbeMulticastAsync(CancellationToken cancellationToken = default)
+    {
+        await using var transport = new UdpMdnsTransport();
+        await transport.SendQueryAsync(DnsWireCodec.EncodePtrQuery(BonjourServiceTypes.Mobdev2), cancellationToken).ConfigureAwait(false);
+        return transport.SuccessfulSends;
+    }
+
     public async Task<IReadOnlyList<RemotePairingEndpoint>> FindRemotePairingAsync(bool manual = false,
         TimeSpan? timeout = null, CancellationToken cancellationToken = default)
     {

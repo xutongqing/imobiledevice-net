@@ -19,6 +19,8 @@ Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "iMobileDevice.Managed.Tests
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "iMobileDevice.Collect", "iMobileDevice.Collect\iMobileDevice.Collect.csproj", "{B32F3BBA-BB3D-4CD7-A4B6-116A7F948311}"
 EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "iMobileDevice.Tools", "iMobileDevice.Tools\iMobileDevice.Tools.csproj", "{D5FB2980-34AA-4D8E-AB52-AE2742508F72}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -121,6 +123,18 @@ Global
 		{B32F3BBA-BB3D-4CD7-A4B6-116A7F948311}.Release|x64.Build.0 = Release|Any CPU
 		{B32F3BBA-BB3D-4CD7-A4B6-116A7F948311}.Release|x86.ActiveCfg = Release|Any CPU
 		{B32F3BBA-BB3D-4CD7-A4B6-116A7F948311}.Release|x86.Build.0 = Release|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Debug|x64.Build.0 = Debug|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Debug|x86.Build.0 = Debug|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Release|Any CPU.Build.0 = Release|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Release|x64.ActiveCfg = Release|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Release|x64.Build.0 = Release|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Release|x86.ActiveCfg = Release|Any CPU
+		{D5FB2980-34AA-4D8E-AB52-AE2742508F72}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE

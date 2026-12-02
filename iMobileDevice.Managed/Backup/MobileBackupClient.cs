@@ -17,6 +17,8 @@ public sealed class BackupRestoreOptions
     public bool RestoreSystemFiles { get; init; }
     /// <summary>Ask MobileBackup2 to make its restore copy in addition to host-side snapshot isolation.</summary>
     public bool Copy { get; init; }
+    /// <summary>Serve restore requests directly from the source and target directories. The device can modify these folders.</summary>
+    public bool UseSourceInPlace { get; init; }
     public bool Reboot { get; init; } = true;
     public bool PreserveSettings { get; init; } = true;
     public bool RemoveItemsNotRestored { get; init; }
@@ -57,6 +59,30 @@ public sealed class MobileBackupClient
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
+    public static async Task WriteManifestDatabaseAsync(Stream plaintext, Stream destination, PlistDictionary manifest,
+        string? password, CancellationToken cancellationToken = default)
+    {
+        if (manifest.GetBoolean("IsEncrypted") != true)
+        {
+            await plaintext.CopyToAsync(destination, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+        ArgumentException.ThrowIfNullOrEmpty(password);
+        byte[] key = BackupManifest.UnlockManifestKey(manifest, password);
+        try
+        {
+            using var aes = Aes.Create();
+            aes.Key = key;
+            aes.IV = new byte[16];
+            aes.Padding = PaddingMode.None;
+            using var transform = aes.CreateEncryptor();
+            using var encrypted = new CryptoStream(destination, transform, CryptoStreamMode.Write, leaveOpen: true);
+            await plaintext.CopyToAsync(encrypted, cancellationToken).ConfigureAwait(false);
+            await encrypted.FlushFinalBlockAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
     public async Task<bool> GetWillEncryptAsync(CancellationToken cancellationToken = default) =>
         (await lockdown.GetValueAsync("com.apple.mobile.backup", "WillEncrypt", cancellationToken).ConfigureAwait(false))?.AsBoolean()
         ?? throw new InvalidDataException("The device did not report its backup encryption setting.");
@@ -80,7 +106,9 @@ public sealed class MobileBackupClient
     {
         using var store = new BackupStorage(directory, Target);
         if (seed != null) await seed(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
-        else if (!full && Directory.Exists(store.Snapshot))
+        else if (!full && Directory.Exists(store.Snapshot) && new[] { "Info.plist", "Manifest.plist", "Status.plist" }.All(name =>
+            new FileInfo(BackupStorage.Resolve(store.Snapshot, name)) is { Exists: true, Length: > 0 }) &&
+            new[] { "Manifest.db", "Manifest.mbdb" }.Any(name => new FileInfo(BackupStorage.Resolve(store.Snapshot, name)) is { Exists: true, Length: > 0 }))
         {
             BackupStorage.ValidateSnapshot(store.Snapshot);
             await BackupStorage.CopyAsync(store.Snapshot, store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
@@ -111,6 +139,7 @@ public sealed class MobileBackupClient
         await link.ProcessAsync(request, cancellationToken).ConfigureAwait(false);
         await link.RunAsync(progress, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
+        link.CleanDiscardedFiles();
         if (editManifest != null) await editManifest(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         store.Publish();
@@ -127,14 +156,19 @@ public sealed class MobileBackupClient
         using var store = new BackupStorage(directory, source);
         var manifest = BackupStorage.ValidateSnapshot(store.Snapshot);
         var request = RestoreRequest(Target, source, manifest, options);
-        await BackupStorage.CopyAsync(store.Snapshot, store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
         BackupStorage.ValidateIdentifier(Target);
-        Directory.CreateDirectory(BackupStorage.Resolve(store.WorkRoot, Target));
+        using var targetLease = options.UseSourceInPlace && !string.Equals(source, Target, StringComparison.OrdinalIgnoreCase)
+            ? new BackupStorage(directory, Target) : null;
+        string root = options.UseSourceInPlace ? Path.GetFullPath(directory) : store.WorkRoot;
+        string sourcePath = options.UseSourceInPlace ? store.Snapshot : store.WorkingSnapshot;
+        if (!options.UseSourceInPlace)
+            await BackupStorage.CopyAsync(store.Snapshot, sourcePath, cancellationToken).ConfigureAwait(false);
+        Directory.CreateDirectory(BackupStorage.Resolve(root, Target));
         await using var stream = await lockdown.ConnectToServiceAsync(ServiceName, withEscrowBag: true, cancellationToken).ConfigureAwait(false);
-        var link = new DeviceLink(stream, store.WorkRoot);
+        var link = new DeviceLink(stream, root, accessibleSnapshots: options.UseSourceInPlace ? [source, Target] : null);
         await link.HandshakeAsync(cancellationToken).ConfigureAwait(false);
         await using var sync = await BackupSync.AcquireAsync(lockdown, cancellationToken).ConfigureAwait(false);
-        var apps = options.ReinstallApplications ? BackupStorage.ReadMetadata(store.WorkingSnapshot, "Info.plist").GetDictionary("Applications") : null;
+        var apps = options.ReinstallApplications ? BackupStorage.ReadMetadata(sourcePath, "Info.plist").GetDictionary("Applications") : null;
         await link.ProcessAsync(request, cancellationToken).ConfigureAwait(false);
         await BackupInfo.SetRestoreAppsAsync(sync.Afc, apps, cancellationToken).ConfigureAwait(false);
         await link.RunAsync(progress, cancellationToken).ConfigureAwait(false);

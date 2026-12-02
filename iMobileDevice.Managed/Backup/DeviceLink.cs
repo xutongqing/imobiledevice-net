@@ -3,10 +3,34 @@ namespace iMobileDevice.Managed.Backup;
 using System.Text;
 using iMobileDevice.Managed.Plist;
 
-internal sealed class DeviceLink(Stream stream, string root, BackupSelection? selection = null)
+internal sealed class DeviceLink(Stream stream, string root, BackupSelection? selection = null, string[]? accessibleSnapshots = null)
 {
     private const string Empty = "___EmptyParameterString___";
     private const byte Data = 0x0c, RemoteError = 0x0b, LocalError = 0x06;
+    private string Resolve(string relative, bool allowRoot = false)
+    {
+        string path = BackupStorage.Resolve(root, relative, allowRoot);
+        if (accessibleSnapshots != null && path != Path.GetFullPath(root) &&
+            !accessibleSnapshots.Any(id => BackupStorage.ContainsPath(Path.Combine(root, id), path)))
+            throw new UnauthorizedAccessException("Restore path is outside the selected source and target.");
+        return path;
+    }
+
+    private readonly HashSet<string> discarded = [];
+    internal void CleanDiscardedFiles()
+    {
+        foreach (var path in discarded) File.Delete(path);
+        discarded.Clear();
+    }
+
+    private void TrackTransfer(string source, string dest, bool move)
+    {
+        var affected = discarded.Where(path => BackupStorage.ContainsPath(source, path)).ToArray();
+        if (move) discarded.ExceptWith(affected);
+        discarded.RemoveWhere(path => BackupStorage.ContainsPath(dest, path));
+        foreach (var path in affected) discarded.Add(Path.GetFullPath(Path.Combine(dest, Path.GetRelativePath(source, path))));
+    }
+
     private readonly BackupWire wire = new(stream);
     private readonly byte[] buffer = new byte[32 * 1024];
     private readonly byte[] codeByte = new byte[1];
@@ -108,14 +132,16 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
                     result = drive.AvailableFreeSpace;
                     break;
                 case "DLMessageCreateDirectory":
-                    Directory.CreateDirectory(BackupStorage.Resolve(root, msg[1].AsString(), true));
+                    Directory.CreateDirectory(Resolve(msg[1].AsString(), true));
                     break;
                 case "DLContentsOfDirectory":
                     var entries = new PlistDictionary();
-                    foreach (var path in Directory.EnumerateFileSystemEntries(BackupStorage.Resolve(root, msg[1].AsString(), true)))
+                    foreach (var path in Directory.EnumerateFileSystemEntries(Resolve(msg[1].AsString(), true)))
                     {
                         token.ThrowIfCancellationRequested();
-                        BackupStorage.Resolve(root, Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'));
+                        if (accessibleSnapshots != null && Path.GetDirectoryName(path) == Path.GetFullPath(root) &&
+                            !accessibleSnapshots.Contains(Path.GetFileName(path))) continue;
+                        Resolve(Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'));
                         var entry = new FileInfo(path);
                         bool directory = entry.Attributes.HasFlag(FileAttributes.Directory);
                         entries[entry.Name] = new PlistDictionary
@@ -132,9 +158,10 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
                     foreach (var item in msg[1].AsArray())
                     {
                         token.ThrowIfCancellationRequested();
-                        string path = BackupStorage.Resolve(root, item.AsString());
+                        string path = Resolve(item.AsString());
                         if (Directory.Exists(path)) Directory.Delete(path, true);
                         else if (File.Exists(path)) File.Delete(path);
+                        discarded.RemoveWhere(p => BackupStorage.ContainsPath(path, p));
                     }
                     break;
                 case "DLMessageMoveItems":
@@ -142,8 +169,8 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
                     foreach (var (from, to) in msg[1].AsDictionary())
                     {
                         token.ThrowIfCancellationRequested();
-                        string source = BackupStorage.Resolve(root, from);
-                        string dest = BackupStorage.Resolve(root, to.AsString());
+                        string source = Resolve(from);
+                        string dest = Resolve(to.AsString());
                         Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                         if (Path.GetRelativePath(source, dest) == ".") continue;
                         if (BackupStorage.ContainsPath(source, dest) || BackupStorage.ContainsPath(dest, source))
@@ -157,11 +184,14 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
                             Directory.Move(source, dest);
                         }
                         else File.Move(source, dest, true);
+                        TrackTransfer(source, dest, true);
                     }
                     break;
                 case "DLMessageCopyItem":
-                    await BackupStorage.CopyAsync(BackupStorage.Resolve(root, msg[1].AsString()),
-                        BackupStorage.Resolve(root, msg[2].AsString()), token).ConfigureAwait(false);
+                    string copyFrom = Resolve(msg[1].AsString());
+                    string copyTo = Resolve(msg[2].AsString());
+                    await BackupStorage.CopyAsync(copyFrom, copyTo, token).ConfigureAwait(false);
+                    TrackTransfer(copyFrom, copyTo, false);
                     break;
                 default:
                     throw new InvalidDataException("Unsupported DeviceLink command: " + command);
@@ -194,10 +224,15 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
         while ((deviceName = await ReadNameAsync(token).ConfigureAwait(false)).Length != 0)
         {
             string fileName = await ReadNameAsync(token).ConfigureAwait(false);
-            string dest = BackupStorage.Resolve(root, fileName);
+            string dest = Resolve(fileName);
             bool keep = selection?.KeepUpload(fileName, deviceName) != false;
-            if (keep) Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-            else if (File.Exists(dest)) File.Delete(dest);
+            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            if (keep) discarded.Remove(dest);
+            else
+            {
+                File.Create(dest).Dispose(); // DeviceLink can move/copy the placeholder before the final snapshot.
+                discarded.Add(dest);
+            }
             // All transfers are inside an unpublished working snapshot.
             await using Stream output = keep ? File.Create(dest) : Stream.Null;
             bool receivedData = false;
@@ -240,7 +275,7 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
         foreach (var item in files)
         {
             string name = item.AsString();
-            string path = BackupStorage.Resolve(root, name);
+            string path = Resolve(name);
             await wire.WriteBlockAsync(Utf8.GetBytes(name), null, token).ConfigureAwait(false);
             FileStream? input = null;
             Exception? error = null;

@@ -212,6 +212,82 @@ public class DeviceDiscoveryTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => DeviceConnectionDiagnostics.InspectAsync(mux, cancellationToken: cancel.Token));
     }
 
+    [Fact]
+    public async Task DeviceSettingsUseTypedValuesAndExactLockdownDomains()
+    {
+        await WithDaemonAsync(async (listener, ct) =>
+        {
+            using var peer = await listener.AcceptTcpClientAsync(ct);
+            await ExchangeAsync(peer, true, "Connect", Result(0), ct);
+            foreach (var (domain, key, value) in new (string?,string,PlistNode)[] {
+                ("com.apple.international","Language","fr"), ("com.apple.international","Locale","fr_FR"),
+                (null,"DeviceName","test"), ("com.apple.Accessibility","AssistiveTouchEnabledByiTunes",1),
+                ("com.apple.mobile.wireless_lockdown","EnableWifiConnections",true) })
+            {
+                var set = await ExchangeAsync(peer, false, "SetValue", new(), ct);
+                Assert.Equal(domain, set.GetString("Domain"));
+                Assert.Equal(key, set.GetString("Key"));
+                Assert.Equal(value.Kind, set["Value"].Kind);
+                Assert.Equal(value.ToString(), set["Value"].ToString());
+                var get = await ExchangeAsync(peer, false, "GetValue", new() { ["Value"] = value }, ct);
+                Assert.Equal(domain, get.GetString("Domain"));
+                Assert.Equal(key, get.GetString("Key"));
+            }
+            await ExchangeAsync(peer, false, "GetValue", new() { ["Value"] = 123.25 }, ct);
+            await ExchangeAsync(peer, false, "GetValue", new() { ["Error"] = "MissingValue" }, ct);
+        }, async (mux, ct) =>
+        {
+            await using var client = await LockdownClient.ConnectAsync(mux, new(44,"test",0,UsbmuxdConnectionType.Usb), handshake: false, cancellationToken: ct);
+            await client.SetLanguageAsync("fr", ct); Assert.Equal("fr", await client.GetLanguageAsync(ct));
+            await client.SetLocaleAsync("fr_FR", ct); Assert.Equal("fr_FR", await client.GetLocaleAsync(ct));
+            await client.SetDeviceNameAsync("test", ct); Assert.Equal("test", await client.GetDeviceNameAsync(ct));
+            await client.SetAssistiveTouchAsync(true, ct); Assert.True(await client.GetAssistiveTouchAsync(ct));
+            await client.SetWifiConnectionsAsync(true, ct); Assert.True(await client.GetWifiConnectionsAsync(ct));
+            Assert.Equal(123250L, (await client.GetDateAsync(ct)).ToUnixTimeMilliseconds());
+            Assert.False(await client.GetWifiConnectionsAsync(ct));
+        });
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData("other", null, false)]
+    [InlineData(null, "InvalidHostID", false)]
+    public async Task UnpairDeletesOnlyAcceptedLocalIdentity(string? host, string? error, bool delete)
+    {
+        var record = new PlistDictionary { ["HostID"] = "own", ["SystemBUID"] = "test",
+            ["UnmodeledExtension"] = "opaque" };
+        foreach (string field in new[] { "HostCertificate","HostPrivateKey","DeviceCertificate","RootCertificate","RootPrivateKey" })
+            record[field] = new byte[] { 7 };
+        byte[] raw = PlistSerializer.WriteBinary(record);
+        await WithDaemonAsync(async (listener, ct) =>
+        {
+            using (var read = await listener.AcceptTcpClientAsync(ct))
+                await ExchangeAsync(read, true, "ReadPairRecord", new() { ["PairRecordData"] = raw }, ct);
+            using var peer = await listener.AcceptTcpClientAsync(ct);
+            await ExchangeAsync(peer, true, "Connect", Result(0), ct);
+            using (var read = await listener.AcceptTcpClientAsync(ct))
+                await ExchangeAsync(read, true, "ReadPairRecord", new() { ["PairRecordData"] = raw }, ct);
+            var unpair = await ExchangeAsync(peer, false, "Unpair", error == null ? new() : new() { ["Error"] = error }, ct);
+            Assert.Equal(host ?? "own", unpair.GetDictionary("PairRecord")!.GetString("HostID"));
+            Assert.False(unpair.GetDictionary("PairRecord")!.ContainsKey("HostPrivateKey"));
+            Assert.Equal("2", unpair.GetString("ProtocolVersion"));
+            if (delete)
+            {
+                using (var read = await listener.AcceptTcpClientAsync(ct))
+                    await ExchangeAsync(read, true, "ReadPairRecord", new() { ["PairRecordData"] = raw }, ct);
+                using var remove = await listener.AcceptTcpClientAsync(ct);
+                var request = await ExchangeAsync(remove, true, "DeletePairRecord", Result(0), ct);
+                Assert.Equal("test", request.GetString("PairRecordID"));
+            }
+        }, async (mux, ct) =>
+        {
+            Assert.Equal(raw, await mux.ReadPairRecordDataAsync("test", ct));
+            await using var client = await LockdownClient.ConnectAsync(mux, new(1,"test",0,UsbmuxdConnectionType.Usb), handshake: false, cancellationToken: ct);
+            if (error == null) await client.UnpairAsync(host, ct);
+            else Assert.Equal(error, (await Assert.ThrowsAsync<LockdownException>(() => client.UnpairAsync(host, ct))).ErrorCode);
+        });
+    }
+
     private static async Task WithDaemonAsync(Func<TcpListener, CancellationToken, Task> serve, Func<UsbmuxdClient, CancellationToken, Task> run)
     {
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(10));

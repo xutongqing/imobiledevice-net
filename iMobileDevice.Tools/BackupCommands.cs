@@ -1,0 +1,104 @@
+using Microsoft.Data.Sqlite;
+using iMobileDevice.Managed.Backup;
+using iMobileDevice.Managed.Plist;
+
+namespace iMobileDevice.Tools;
+
+internal static class BackupCommands
+{
+    internal static async Task RunAsync(Arguments args, MobileBackupClient client, CancellationToken token)
+    {
+        string? password = args.Value("--password"), source = args.Value("--source");
+        if (args.Command == "backup2 restore")
+        {
+            await client.RestoreAsync(args[0], new BackupRestoreOptions
+            {
+                Password = password, SourceIdentifier = source, Copy = args.Has("--copy"), UseSourceInPlace = !args.Has("--copy"), RestoreSystemFiles = args.Has("--system"),
+                Reboot = !args.Has("--no-reboot"), PreserveSettings = !args.Has("--no-settings"),
+                RemoveItemsNotRestored = args.Has("--remove"), ReinstallApplications = !args.Has("--skip-apps"),
+            }, cancellationToken: token);
+            return;
+        }
+        if (args.Command == "backup2 list") { Console.WriteLine(await client.ListAsync(args[0], source, password, token)); return; }
+        var selection = new BackupSelection(args.Values("--only"), args.Values("--only-regex"));
+        bool patch = args.Has("--patch-manifest"), unpack = args.Has("--unback");
+        if (patch && selection.IsEmpty) throw new ArgumentException("--patch-manifest requires a selection.");
+        if (unpack && !selection.IsEmpty && !patch) throw new ArgumentException("Filtered --unback requires --patch-manifest.");
+        if (patch && string.IsNullOrEmpty(password) && await client.GetWillEncryptAsync(token))
+            throw new ArgumentException("The encrypted manifest requires --password.");
+        var snapshot = await client.BackupSelectedAsync(args[0], selection, args.Has("--full"),
+            patch ? (folder, ct) => PruneAsync(folder, selection, password, ct) : null, cancellationToken: token);
+        if (unpack) Console.WriteLine(await BackupUnpack.RunAsync(snapshot, password, token));
+    }
+
+    internal static async Task PruneAsync(string folder, BackupSelection selection, string? password, CancellationToken token)
+    {
+        string rootManifest = Path.Combine(folder, "Manifest.plist");
+        foreach (string directory in new[] { folder, Path.Combine(folder, "Snapshot") })
+        {
+            string database = Path.Combine(directory, "Manifest.db");
+            if (!File.Exists(database))
+            {
+                if (directory == folder) throw new InvalidDataException("A SQLite Manifest.db is required for --patch-manifest.");
+                continue;
+            }
+            string metadata = Path.Combine(directory, "Manifest.plist");
+            if (!File.Exists(metadata) || new FileInfo(metadata).Length == 0)
+                metadata = directory == folder ? Path.Combine(folder, "Snapshot", "Manifest.plist") : rootManifest;
+            var manifest = PlistSerializer.Parse(await File.ReadAllBytesAsync(metadata, token)).AsDictionary();
+            bool encrypted = manifest.GetBoolean("IsEncrypted") == true;
+            string plain = encrypted ? Path.Combine(directory, Path.GetRandomFileName()) : database;
+            try
+            {
+                if (encrypted)
+                {
+                    await using var input = File.OpenRead(database);
+                    await using var output = new FileStream(plain, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                    await MobileBackupClient.CopyManifestDatabaseAsync(input, output, manifest, password, token);
+                }
+                HashSet<string> allowed = PruneDatabase(plain, selection, token);
+                if (encrypted)
+                {
+                    await using var input = File.OpenRead(plain);
+                    await using var output = File.Create(database);
+                    await MobileBackupClient.WriteManifestDatabaseAsync(input, output, manifest, password, token);
+                }
+                foreach (var entry in Directory.EnumerateFileSystemEntries(directory))
+                {
+                    string name = Path.GetFileName(entry);
+                    if (name.Length == 2 && name.All(Uri.IsHexDigit) && Directory.Exists(entry))
+                    {
+                        foreach (var file in Directory.EnumerateFiles(entry))
+                        {
+                            token.ThrowIfCancellationRequested();
+                            if (!allowed.Contains(Path.GetFileName(file))) File.Delete(file);
+                        }
+                        if (!Directory.EnumerateFileSystemEntries(entry).Any()) Directory.Delete(entry);
+                    }
+                    else if (name.Length == 40 && name.All(Uri.IsHexDigit) && !allowed.Contains(name)) File.Delete(entry);
+                }
+            }
+            finally { if (encrypted) File.Delete(plain); }
+        }
+    }
+
+    private static HashSet<string> PruneDatabase(string database, BackupSelection selection, CancellationToken token)
+    {
+        using var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
+            DataSource = database, Mode = SqliteOpenMode.ReadWrite, Pooling = false
+        }.ToString());
+        connection.Open();
+        using (var setup = connection.CreateCommand()) { setup.CommandText = "PRAGMA trusted_schema=OFF"; setup.ExecuteNonQuery(); }
+        using var tx = connection.BeginTransaction();
+        using var command = connection.CreateCommand();
+        command.Transaction = tx;
+        connection.CreateFunction<string,string,bool>("keep_entry", (domain, path) => { token.ThrowIfCancellationRequested(); return selection.KeepEntry(domain, path); });
+        command.CommandText = "DELETE FROM Files WHERE NOT keep_entry(domain,relativePath)";
+        command.ExecuteNonQuery();
+        command.CommandText = "SELECT fileID FROM Files";
+        var allowed = new HashSet<string>(StringComparer.Ordinal);
+        using (var rows = command.ExecuteReader()) while (rows.Read()) { token.ThrowIfCancellationRequested(); allowed.Add(rows.GetString(0)); }
+        tx.Commit();
+        return allowed;
+    }
+}

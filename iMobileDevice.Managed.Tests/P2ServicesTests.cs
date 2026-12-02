@@ -186,6 +186,21 @@ public class P2ServicesTests
         }
     }
 
+    [Fact]
+    public async Task BatteryMonitorReturnsTheFirstSampleImmediatelyAndCancelsDuringTheInterval()
+    {
+        using var stream = new ScriptedStream(FramePlist(new PlistDictionary { ["Status"] = "Success",
+            ["Diagnostics"] = new PlistDictionary { ["IORegistry"] = new PlistDictionary { ["Voltage"] = 4200 } } }));
+        await using var client = new DiagnosticsRelayClient(stream);
+        using var stop = new CancellationTokenSource();
+        await using var samples = client.MonitorBatteryAsync(stop.Token).GetAsyncEnumerator();
+        Assert.True(await samples.MoveNextAsync());
+        Assert.Equal(4200, samples.Current.Voltage);
+        Assert.Null(samples.Current.InstantAmperage);
+        stop.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await samples.MoveNextAsync());
+    }
+
     private static byte[] FramePlist(PlistNode node)
     {
         byte[] body = PlistSerializer.WriteXml(node);

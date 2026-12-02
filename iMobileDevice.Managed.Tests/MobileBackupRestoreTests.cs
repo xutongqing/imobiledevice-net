@@ -13,9 +13,11 @@ using Xunit;
 public class MobileBackupRestoreTests
 {
     [Theory]
-    [InlineData(0)]
-    [InlineData(205)]
-    public async Task RestoreServesBackupToPairedTargetAndPreservesTheOriginal(int error)
+    [InlineData(0, false, false)]
+    [InlineData(205, false, false)]
+    [InlineData(0, true, false)]
+    [InlineData(0, false, true)]
+    public async Task RestoreServesOnlyTheSelectedSnapshotAndHonorsTheCopyOptions(int error, bool copy, bool useSource)
     {
         var root = Directory.CreateTempSubdirectory("managed-restore-test-");
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -34,7 +36,7 @@ public class MobileBackupRestoreTests
             await using var lockdown = await LockdownClient.ConnectAsync(mux, new(1, "target", 1, UsbmuxdConnectionType.Usb),
                 pairRecord: record, cancellationToken: token);
             var client = new MobileBackupClient(lockdown);
-            Task restore = client.RestoreAsync(root.FullName, new() { SourceIdentifier = "source", Reboot = false }, cancellationToken: token);
+            Task restore = client.RestoreAsync(root.FullName, new() { SourceIdentifier = "source", Reboot = false, Copy = copy, UseSourceInPlace = useSource }, cancellationToken: token);
             if (error == 0) await restore;
             else Assert.Equal(error, (await Assert.ThrowsAsync<MobileBackupException>(() => restore)).ErrorCode);
         }
@@ -70,7 +72,16 @@ public class MobileBackupRestoreTests
             Assert.Equal("source", restore.GetString("SourceIdentifier"));
             Assert.Equal("target", restore.GetString("TargetIdentifier"));
             Assert.False(restore.GetDictionary("Options")!.GetBoolean("RestoreShouldReboot"));
+            Assert.Equal(!copy, restore.GetDictionary("Options")!.GetBoolean("RestoreDontCopyBackup"));
             await AfcReplyAsync(afc.GetStream(), AfcOperation.RemovePath, AfcOperation.Status, (ulong)AfcErrorCode.ObjectNotFound, token);
+            if (useSource)
+            {
+                string unrelated = Path.Combine(root.FullName, "unrelated");
+                File.WriteAllText(unrelated, "keep");
+                await link.SendAsync(new PlistArray { "DLMessageRemoveItems", new PlistArray { "unrelated" } }, token);
+                Assert.NotEqual(0, (await link.ReceiveAsync(token)).AsArray()[1].AsInt64());
+                Assert.True(File.Exists(unrelated));
+            }
 
             await link.SendAsync(new PlistArray { "DLMessageDownloadFiles", new PlistArray { "source/file" } }, token);
             Assert.Equal("source/file"u8.ToArray(), await MobileBackupTests.ReadBlock(link));
@@ -106,7 +117,8 @@ public class MobileBackupRestoreTests
         try
         {
             await Task.WhenAll(Device(), Client()).WaitAsync(token);
-            Assert.Equal(expected, File.ReadAllBytes(Path.Combine(source.FullName, "file")));
+            if (useSource) Assert.False(File.Exists(Path.Combine(source.FullName, "file")));
+            else Assert.Equal(expected, File.ReadAllBytes(Path.Combine(source.FullName, "file")));
         }
         finally { root.Delete(true); }
     }

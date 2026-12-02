@@ -21,6 +21,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Services/*.plist" />
+    <InternalsVisibleTo Include="iMobileDevice.Tools" />
     <InternalsVisibleTo Include="iMobileDevice.Managed.Tests" />
     <None Include="../LICENSE.txt" Pack="true" PackagePath="/" />
     <None Update="README.md" Pack="true" PackagePath="/" />

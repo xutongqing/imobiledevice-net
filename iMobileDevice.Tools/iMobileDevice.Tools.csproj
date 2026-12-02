@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <PackAsTool>true</PackAsTool>
+    <ToolCommandName>imobiledevice</ToolCommandName>
+    <VersionPrefix>0.1.0</VersionPrefix>
+    <Description>Interactive .NET device management commands for iMobileDevice.Managed.</Description>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="iMobileDevice.Managed.Tests" />
+    <ProjectReference Include="../iMobileDevice.Managed/iMobileDevice.Managed.csproj" />
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="4.11.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <None Include="../LICENSE.txt" Pack="true" PackagePath="/" />
+  </ItemGroup>
+</Project>

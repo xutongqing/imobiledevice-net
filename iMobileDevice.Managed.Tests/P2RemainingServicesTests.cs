@@ -253,6 +253,7 @@ public class P2RemainingServicesTests
             .. wallpaperReply,
             .. escalateChallengeReply,
             .. escalateOkReply,
+            .. escalateOkReply,
             .. errorReply,
         ]);
         await using var client = new MobileConfigClient(stream);
@@ -281,7 +282,12 @@ public class P2RemainingServicesTests
         Assert.Equal("Escalate", requests[3].GetString("RequestType"));
         Assert.Equal("EscalateResponse", requests[4].GetString("RequestType"));
         byte[] signedRequest = requests[4].GetData("SignedRequest")!;
-        Assert.True(rsa.VerifyData(challenge, signedRequest, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1));
+        var cms = new System.Security.Cryptography.Pkcs.SignedCms();
+        cms.Decode(signedRequest);
+        cms.CheckSignature(verifySignatureOnly: true);
+        Assert.Equal(challenge, cms.ContentInfo.Content);
+        Assert.Equal(cert.RawData, Assert.Single(cms.Certificates.Cast<X509Certificate2>()).RawData);
+        Assert.Equal("ProceedWithKeybagMigration", requests[5].GetString("RequestType"));
     }
 
     [Fact]
@@ -553,6 +559,34 @@ public class P2RemainingServicesTests
         }
 
         return writer.Encode();
+    }
+
+    [Fact]
+    public async Task BuiltInProfilesUseStableRemovalIdentifiersAndRegisterOnlyPublicCertificate()
+    {
+        byte[] ack = FrameXmlPlist(new PlistDictionary { ["Status"] = "Acknowledged" });
+        using var stream = new ScriptedStream([..ack, ..ack, ..ack, ..ack]);
+        await using var client = new MobileConfigClient(stream);
+        await client.InstallWifiProfileAsync("WPA", "test network", "test password", hiddenNetwork: true);
+        await client.InstallHttpProxyAsync("example.test", 8080);
+        await client.InstallRestrictionsProfileAsync(11);
+        await client.SuperviseAsync("Test Organization");
+        var sent = ReadAllPlistFrames(stream.WrittenBytes);
+        var profiles = sent.Take(3).Select(x => PlistSerializer.Parse(x.GetData("Payload")!).AsDictionary()).ToArray();
+        var payloads = profiles.Select(p => p.GetArray("PayloadContent")![0].AsDictionary()).ToArray();
+        Assert.Equal("test network", payloads[0].GetString("SSID_STR"));
+        Assert.True(payloads[0].GetBoolean("HIDDEN_NETWORK"));
+        Assert.True(payloads[0].GetBoolean("AutoJoin"));
+        Assert.Equal(MobileConfigClient.GlobalHttpProxyIdentifier, profiles[1].GetString("PayloadIdentifier"));
+        Assert.Equal(8080, payloads[1].GetInt64("ProxyServerPort"));
+        Assert.Equal(MobileConfigClient.GlobalRestrictionsIdentifier, profiles[2].GetString("PayloadUUID"));
+        Assert.Equal(11, payloads[2].GetInt64("enforcedSoftwareUpdateDelay"));
+        Assert.True(payloads[2].GetBoolean("forceDelayedSoftwareUpdates"));
+        var cloud = sent[3].GetDictionary("CloudConfiguration")!;
+        Assert.Equal("Test Organization", cloud.GetString("OrganizationName"));
+        Assert.Contains(cloud.GetArray("SkipSetup")!, x => x.ToString() == "AppleID");
+        using var cert = new X509Certificate2(cloud.GetArray("SupervisorHostCertificates")![0].AsData());
+        Assert.False(cert.HasPrivateKey);
     }
 
     private static byte[] FrameOsTracePlist(byte msgType, PlistNode node) =>

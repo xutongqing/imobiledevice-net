@@ -36,7 +36,7 @@ await client.RestoreAsync(backupRoot, new BackupRestoreOptions
 }, progress, token);
 ```
 
-客户端先检查完成状态、清单和加密密码参数，再打开恢复服务。应用重装使用源备份的应用元数据。恢复中断时本机源快照仍可重试；设备已经应用的变更由 iOS 管理。设备返回的错误码可从 `MobileBackupException.ErrorCode` 读取。
+客户端先检查完成状态、清单和加密密码参数，再打开恢复服务。应用重装使用源备份的应用元数据。默认 SDK 工作副本保留原始快照；设备已经应用的变更由 iOS 管理。设备返回的错误码可从 `MobileBackupException.ErrorCode` 读取。
 
 ## 列举和提取
 
@@ -70,4 +70,11 @@ Windows 11 x64（26H2，内部版本 26300）通过 USB 连接已配对的 `iPho
 
 两次增量结果的 72,547 个数据文件标识全部相同。按标识均匀抽取 128 个文件，再加入体积最大的 4 个，逐一计算磁盘密文的 SHA-256。132 个样本中有 131 个相同、1 个不同。两次增量按先后顺序运行，本次未解密真机清单，无法据此确定差异涉及的逻辑文件或原因。
 
-恢复已通过模拟设备端到端测试。真机恢复需单独指定可覆盖的测试设备，macOS 真机测试也仍待验收。选择性备份规则、旧加密 MBDB 清单列举、iCloud 设置和抹除设备的进展见[功能对照表](managed-parity.md)。
+恢复已通过模拟设备端到端测试。真机恢复需单独指定可覆盖的测试设备，macOS 真机测试也仍待验收。选择性备份和旧加密 MBDB 已有离线夹具覆盖，iCloud 设置和抹除设备的进展见[功能对照表](managed-parity.md)。
+
+
+## 按文件选择和恢复副本
+
+`imobiledevice backup2 backup DIRECTORY` 支持重复传入 `--only` 和 `--only-regex`。预设包括 `sms`、`messages`、`contacts`、`bookmarks`、`call_history` 和 `whatsapp`。任一规则匹配即保留文件。未选中的负载会从传输流读完，设备仍可移动或复制其临时占位文件。`--patch-manifest` 强制全量备份，在发布快照前裁剪 SQLite 清单。加密清单需要备份密码。`--unback` 在本机按域和路径展开 SQLite 格式备份到 `<UDID>.unback`，使用筛选规则时还需开启清单裁剪。
+
+CLI 的 `backup2 restore` 默认直接从来源目录服务设备请求，设备可以修改来源与目标目录。使用 `--copy` 可在私有工作目录执行并请求设备复制备份。SDK 的 `RestoreAsync` 默认保留本机快照，需要原地恢复时显式设置 `UseSourceInPlace = true`。旧版 MBDB 列举验证备份密码后使用只含元数据的工作副本，并保留可选的 MBDX 索引。

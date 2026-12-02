@@ -95,6 +95,8 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
         }
     }
 
+    internal int SuccessfulSends { get; private set; }
+
     public async Task SendQueryAsync(ReadOnlyMemory<byte> packet, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref disposed) != 0, this);
@@ -108,6 +110,7 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
                 try
                 {
                     await ipv4Socket.SendToAsync(packet, SocketFlags.None, endpointV4, cancellationToken).ConfigureAwait(false);
+                    SuccessfulSends++;
                 }
                 catch (SocketException)
                 {
@@ -121,6 +124,7 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
                     {
                         ipv4Socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, target.AddressBytes);
                         await ipv4Socket.SendToAsync(packet, SocketFlags.None, endpointV4, cancellationToken).ConfigureAwait(false);
+                        SuccessfulSends++;
                     }
                     catch (SocketException)
                     {
@@ -136,6 +140,7 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
                 try
                 {
                     await ipv6Socket.SendToAsync(packet, SocketFlags.None, new IPEndPoint(MulticastIPv6, MdnsPort), cancellationToken).ConfigureAwait(false);
+                    SuccessfulSends++;
                 }
                 catch (SocketException)
                 {
@@ -150,6 +155,7 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
                         ipv6Socket.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, ifIndex);
                         var scopedMulticast = new IPAddress(MulticastIPv6Bytes, ifIndex);
                         await ipv6Socket.SendToAsync(packet, SocketFlags.None, new IPEndPoint(scopedMulticast, MdnsPort), cancellationToken).ConfigureAwait(false);
+                        SuccessfulSends++;
                     }
                     catch (SocketException)
                     {

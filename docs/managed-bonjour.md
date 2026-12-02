@@ -27,4 +27,4 @@ foreach (var service in services)
 | 本机多地址广播 | 两端的实例、主机、端口和 TXT 名称相同。Managed 返回 7 个地址，Python 返回 4 个。Managed 保留广告中的地址；上游还会筛选能映射到本地网卡的地址。该次对照未逐个验证端点的连通性。 |
 | 三种 Apple 服务 | 两端在当前网络均返回 0 条。真实 iPhone 的正向广播发现、链路本地 IPv6 连接、Wi-Fi Lockdown 凭据会话和 RSD 查询仍待实测或实现。 |
 
-协议测试覆盖分包、乱序、多网卡同名设备、不同接口的 IPv6 作用域、撤回 PTR、超时及取消。两种 RemotePairing 已提供公开浏览入口，功能对照表保留“部分”以反映多地址筛选差异。[服务与传输测试](../iMobileDevice.Managed.Tests/BonjourDiscoveryTests.cs) · [DNS 报文测试](../iMobileDevice.Managed.Tests/BonjourWireCodecTests.cs) · [上游 Bonjour 实现](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/bonjour.py)
+协议测试覆盖分包、乱序、多网卡同名设备、不同接口的 IPv6 作用域、撤回 PTR、超时及取消。当前 FindRemotePairingAsync 在原始广播结果上增加链路本地作用域和本机网段筛选。FindMobdev2Async 可使用指定 plist、记录目录或本机记录尝试无线 Lockdown 会话。上表保留早期版本的实测数据。[服务与传输测试](../iMobileDevice.Managed.Tests/BonjourDiscoveryTests.cs) · [DNS 报文测试](../iMobileDevice.Managed.Tests/BonjourWireCodecTests.cs) · [上游 Bonjour 实现](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/bonjour.py)

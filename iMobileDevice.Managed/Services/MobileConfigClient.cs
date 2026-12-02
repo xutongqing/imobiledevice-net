@@ -369,47 +369,43 @@ public sealed partial class MobileConfigClient : IAsyncDisposable
 
     /// <summary>
     /// Performs supervision identity challenge-response escalation (<c>Escalate</c> / <c>EscalateResponse</c>)
-    /// using an X.509 certificate with an RSA private key.
+    /// using an X.509 supervision identity with its RSA or EC private key.
     /// </summary>
     public async Task EscalateAsync(X509Certificate2 supervisorIdentity, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(supervisorIdentity);
-        using RSA? rsa = supervisorIdentity.GetRSAPrivateKey();
-        if (rsa is null)
-        {
-            throw new ArgumentException("Supervisor identity certificate must include an RSA private key.", nameof(supervisorIdentity));
-        }
-
         await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        try { await EscalateLockedAsync(supervisorIdentity, cancellationToken).ConfigureAwait(false); }
+        finally { ioLock.Release(); }
+    }
+
+    private async Task EscalateLockedAsync(X509Certificate2 supervisorIdentity, CancellationToken cancellationToken)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref closed) != 0, this);
+        if (!supervisorIdentity.HasPrivateKey) throw new ArgumentException("The supervision identity requires its private key.");
+        PlistDictionary challengeReply = await wire.ExchangeDictionaryAsync(new PlistDictionary
         {
-            ObjectDisposedException.ThrowIf(Volatile.Read(ref closed) != 0, this);
-            PlistDictionary challengeReply = await wire.ExchangeDictionaryAsync(new PlistDictionary
-            {
-                ["RequestType"] = "Escalate",
-                ["SupervisorCertificate"] = supervisorIdentity.RawData,
-            }, cancellationToken).ConfigureAwait(false);
+            ["RequestType"] = "Escalate",
+            ["SupervisorCertificate"] = supervisorIdentity.RawData,
+        }, cancellationToken).ConfigureAwait(false);
 
-            EnsureAcknowledged(challengeReply, "Escalate");
-            byte[]? challenge = challengeReply.GetData("Challenge");
-            if (challenge is null || challenge.Length == 0)
-            {
-                throw new MobileConfigException("MCInstall Escalate reply did not include a Challenge.", challengeReply.GetString("Status"), challengeReply);
-            }
-
-            byte[] signature = rsa.SignData(challenge, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            PlistDictionary responseReply = await wire.ExchangeDictionaryAsync(new PlistDictionary
-            {
-                ["RequestType"] = "EscalateResponse",
-                ["SignedRequest"] = signature,
-            }, cancellationToken).ConfigureAwait(false);
-
-            EnsureAcknowledged(responseReply, "EscalateResponse");
-        }
-        finally
+        EnsureAcknowledged(challengeReply, "Escalate");
+        byte[]? challenge = challengeReply.GetData("Challenge");
+        if (challenge is null || challenge.Length == 0)
         {
-            ioLock.Release();
+            throw new MobileConfigException("MCInstall Escalate reply did not include a Challenge.", challengeReply.GetString("Status"), challengeReply);
         }
+
+        byte[] signature = SupervisionSignature.Sign(supervisorIdentity, challenge);
+        PlistDictionary responseReply = await wire.ExchangeDictionaryAsync(new PlistDictionary
+        {
+            ["RequestType"] = "EscalateResponse",
+            ["SignedRequest"] = signature,
+        }, cancellationToken).ConfigureAwait(false);
+
+        EnsureAcknowledged(responseReply, "EscalateResponse");
+        var migrated = await wire.ExchangeDictionaryAsync(new PlistDictionary { ["RequestType"] = "ProceedWithKeybagMigration" }, cancellationToken).ConfigureAwait(false);
+        EnsureAcknowledged(migrated, "ProceedWithKeybagMigration");
     }
 
     /// <summary>

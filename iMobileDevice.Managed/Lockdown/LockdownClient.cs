@@ -286,7 +286,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
                     using var saveDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
                     try
                     {
-                        await usbmuxd.SavePairRecordAsync(device.SerialNumber, finalRecord, device.DeviceId, saveDeadline.Token).ConfigureAwait(false);
+                        await usbmuxd.SavePairRecordAsync(device.SerialNumber, finalRecord, networkHost == null ? device.DeviceId : null, saveDeadline.Token).ConfigureAwait(false);
                     }
                     catch (Exception ex)
                     {

@@ -215,6 +215,53 @@ public sealed class MobileBackupTests : IDisposable
         Assert.Equal(encrypted, File.ReadAllBytes(Path.Combine(store.Snapshot, "Manifest.db")));
     }
 
+    [Fact]
+    public async Task LegacyListVerifiesPasswordAndPreservesIndexAndOriginalMetadata()
+    {
+        using var store = new BackupStorage(root, "old");
+        MakeSnapshot(store.Snapshot);
+        var manifest = EncryptedTestManifest();
+        manifest.Remove("ManifestKey");
+        File.WriteAllBytes(Path.Combine(store.Snapshot, "Manifest.plist"), PlistSerializer.WriteBinary(manifest));
+        File.Delete(Path.Combine(store.Snapshot, "Manifest.db"));
+        File.WriteAllBytes(Path.Combine(store.Snapshot, "Manifest.mbdb"), [109,98,100,98,5,0]);
+        File.WriteAllBytes(Path.Combine(store.Snapshot, "Manifest.mbdx"), [1,2,3]);
+        await Assert.ThrowsAsync<CryptographicException>(() => BackupManifest.PrepareListAsync(store, "wrong", default));
+        Directory.Delete(store.WorkingSnapshot, true);
+        await BackupManifest.PrepareListAsync(store, "test-only", default);
+        Assert.True(BackupStorage.ReadMetadata(store.Snapshot, "Manifest.plist").GetBoolean("IsEncrypted"));
+        Assert.False(BackupStorage.ReadMetadata(store.WorkingSnapshot, "Manifest.plist").GetBoolean("IsEncrypted"));
+        Assert.Equal(new byte[] {1,2,3}, File.ReadAllBytes(Path.Combine(store.WorkingSnapshot, "Manifest.mbdx")));
+    }
+
+    [Fact]
+    public async Task FilteredPlaceholdersFollowDeviceMovesAndCopiesBeforeCleanup()
+    {
+        using var input = new MemoryStream();
+        var wire = new BackupWire(input);
+        await wire.SendAsync(new PlistArray { "DLMessageUploadFiles", new PlistArray() }, default);
+        foreach (string name in new[] { "keep", "discard" })
+        {
+            await wire.WriteBlockAsync(Encoding.UTF8.GetBytes(name), null, default);
+            await wire.WriteBlockAsync(Encoding.UTF8.GetBytes("phone/temp/" + name), null, default);
+            await wire.WriteBlockAsync(new byte[] {1,2}, 12, default);
+            await wire.WriteBlockAsync(default, 0, default);
+        }
+        await wire.WriteBlockAsync(default, null, default);
+        await wire.SendAsync(new PlistArray { "DLMessageMoveItems", new PlistDictionary { ["phone/temp"] = "phone/first" } }, default);
+        await wire.SendAsync(new PlistArray { "DLMessageCopyItem", "phone/first", "phone/second" }, default);
+        await wire.SendAsync(Result(new()), default);
+        using var stream = new ReplayStream(input.ToArray());
+        var link = new DeviceLink(stream, root, new BackupSelection(onlyRegex: ["^keep$"]));
+        await link.RunAsync(null, default);
+        link.CleanDiscardedFiles();
+        foreach (string folder in new[] {"first","second"})
+        {
+            Assert.False(File.Exists(Path.Combine(root,"phone",folder,"discard")));
+            Assert.Equal(new byte[] {1,2}, File.ReadAllBytes(Path.Combine(root,"phone",folder,"keep")));
+        }
+    }
+
     internal static PlistDictionary EncryptedTestManifest()
     {
         using var bag = new MemoryStream();

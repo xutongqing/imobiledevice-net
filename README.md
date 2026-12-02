@@ -148,6 +148,20 @@ dotnet run -c Release --project iMobileDevice.Collect -- timeline ./case-001 > .
 
 可选采集项包括全量和增量备份、App 文档、崩溃报告、进程采样和实时系统日志。[选项、退出码与五阶段验收计划](docs/managed-collection.md)
 
+### 设备管理命令行
+
+`iMobileDevice.Tools` 提供独立的 .NET 8 工具 `imobiledevice`。从源码可直接运行：
+
+```sh
+dotnet run -c Release --project iMobileDevice.Tools -- --help
+dotnet run -c Release --project iMobileDevice.Tools -- doctor --json
+dotnet run -c Release --project iMobileDevice.Tools -- apps afc com.example.app --documents
+```
+
+文件 Shell 支持 `pwd`、`ls`、`cd`、`pull`、`push`、管道和本地重定向。Lockdown、SpringBoard、DVT 和 RemoteXPC 的 C# 会话提供已连接的 `Service` 和取消令牌 `Token`。例如在 SpringBoard 会话输入 `await Service.GetInterfaceOrientationAsync(Token)`。输入 `exit` 或发送 EOF 可结束会话。
+
+`lockdown start-tunnel --script-mode` 输出可供其他进程使用的 `HOST PORT`。`remote rsd-info --rsd HOST PORT` 可直接使用该端点。系统隧道需要网络管理员权限。Linux 使用 TUN 和 iproute2，macOS 使用 utun，Windows 需要与进程架构匹配的官方 Wintun DLL。[Wintun 安装说明](https://www.wintun.net/)
+
 ### `iMobileDevice.Managed` 模块清单
 
 - **`Plist/`**：纯 C# XML 1.0 与二进制 `bplist00` 编解码（支持有符号/无符号 64 位整数、UTF-16BE、Apple 2001 纪元日期、UID）
@@ -264,6 +278,7 @@ dotnet add package iMobileDevice.Managed --version <包版本> --source <本地�
 
 每次推送到 `master` 或打 `v*` 标签都会触发 GitHub Actions [Build Native Libraries & NuGet Package](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml)，自动产出以下 Artifact：
 
+- `imobiledevice-tools-nupkg` 提供设备管理工具 `imobiledevice`。
 - `imobiledevice-collect-nupkg` 提供 .NET 8 命令行工具 `imobile-collect`，支持采集、校验及离线时间线。
 - `imobiledevice-managed-nupkg`：零原生依赖的纯 C# `iMobileDevice.Managed` NuGet 包
 - `imobiledevice-net-nupkg`：内嵌 `win-x64`、`linux-x64`、`osx-arm64` 原生库与 CLI 工具的 `iMobileDevice-net` 包

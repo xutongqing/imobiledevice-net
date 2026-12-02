@@ -66,10 +66,17 @@ public sealed partial class MobileConfigClient
             ["PayloadUUID"] = identifier, ["PayloadType"] = "Configuration", ["PayloadVersion"] = 1
         });
         if (identity == null) return await InstallProfileAsync(profile, cancellationToken).ConfigureAwait(false);
-        await EscalateAsync(identity, cancellationToken).ConfigureAwait(false);
-        return await SendRawRequestAsync(new PlistDictionary {
-            ["RequestType"] = "InstallProfileSilent", ["Payload"] = profile
-        }, cancellationToken).ConfigureAwait(false);
+        await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await EscalateLockedAsync(identity, cancellationToken).ConfigureAwait(false);
+            var reply = await wire.ExchangeDictionaryAsync(new PlistDictionary {
+                ["RequestType"] = "InstallProfileSilent", ["Payload"] = profile
+            }, cancellationToken).ConfigureAwait(false);
+            EnsureAcknowledged(reply, "InstallProfileSilent");
+            return reply;
+        }
+        finally { ioLock.Release(); }
     }
 
     public Task<PlistDictionary> SuperviseAsync(string organization, X509Certificate2? certificate = null,
