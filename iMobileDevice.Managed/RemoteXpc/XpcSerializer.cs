@@ -45,6 +45,7 @@ public static class XpcSerializer
     private const uint TypeUuid = 0x0000A000;
     private const uint TypeArray = 0x0000E000;
     private const uint TypeDictionary = 0x0000F000;
+    private const uint TypeFileTransfer = 0x0001A000;
 
     public static byte[] SerializeWrapper(XpcWrapperFlags flags, ulong messageId, object? body)
     {
@@ -228,7 +229,7 @@ public static class XpcSerializer
                 return list;
             }
 
-            case 0x0001a000: // XPC file transfer descriptor: message ID followed by a dictionary of attributes.
+            case TypeFileTransfer: // XPC file transfer descriptor: message ID followed by a dictionary of attributes.
             {
                 ulong id = BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(offset, 8));
                 offset += 8;
@@ -336,6 +337,12 @@ public static class XpcSerializer
                 WritePad4(ms, lenWithNull);
                 break;
             }
+
+            case XpcFileTransfer transfer:
+                WriteUInt32(ms, TypeFileTransfer);
+                WriteUInt64(ms, transfer.Id);
+                WriteObject(ms, transfer.Attributes);
+                break;
 
             case Guid g:
                 WriteUInt32(ms, TypeUuid);

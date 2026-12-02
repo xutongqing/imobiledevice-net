@@ -4,9 +4,16 @@ using Map = System.Collections.Generic.Dictionary<string, object?>;
 
 public sealed record InstalledCryptex(string Identifier, string Version);
 
-public sealed class CryptexClient(RemoteServiceDiscoveryClient rsd)
+public sealed partial class CryptexClient(RemoteServiceDiscoveryClient rsd)
 {
-    private const string Service = "com.apple.security.cryptexd.remote";
+    internal const string Service = "com.apple.security.cryptexd.remote";
+
+    internal static bool SupportsInstall(RemoteServiceDiscoveryClient services)
+    {
+        if (!services.Services.ContainsKey(Service)) return false;
+        var features = services.GetFeatures(Service);
+        return features.Count == 0 || features.Contains("CryptexInstall");
+    }
 
     private async Task<Map?> InvokeAsync(string routine, Map args, CancellationToken token, string? feature = null)
     {
@@ -14,6 +21,11 @@ public sealed class CryptexClient(RemoteServiceDiscoveryClient rsd)
         await using var session = await rsd.OpenMessageServiceAsync(Service, token).ConfigureAwait(false);
         await session.SendAsync(new Map { ["routine"] = routine, ["argv"] = args }, cancellationToken: token).ConfigureAwait(false);
         var response = await session.ReadServiceMessageAsync(token).ConfigureAwait(false);
+        return Unwrap(routine, response);
+    }
+
+    private static Map? Unwrap(string routine, Map response)
+    {
         if (response.GetValueOrDefault("cferr") is Map error)
             throw new IOException($"{routine}: {(error.GetValueOrDefault("cferr_userinfo") as Map)?.GetValueOrDefault("NSLocalizedDescription")} ({error.GetValueOrDefault("cferr_domain")} {error.GetValueOrDefault("cferr_code")})");
         if (Convert.ToInt64(response.GetValueOrDefault("error")) is long code && code != 0) throw new IOException($"{routine}: device error {code}.");

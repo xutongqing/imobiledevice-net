@@ -80,6 +80,10 @@ internal static class DeviceCommands
         ulong? Number(string key) => a.Value(key) is { } value ? ulong.Parse(value, CultureInfo.InvariantCulture) : null;
         switch (a.Command)
         {
+            case "cryptex auto-install":
+                var installed = await client.InstallDeveloperImageAsync(a.Value("--restore-dir"), token);
+                Print(new { identifier = installed.Identifier, version = installed.Version });
+                break;
             case "cryptex list": Print((await client.ListAsync(token)).Select(c => new { identifier = c.Identifier, version = c.Version })); break;
             case "cryptex personalization-identifiers": Print(await client.GetPersonalizationIdentifiersAsync(token)); break;
             case "cryptex nonce": Print(await client.GetNonceAsync(Number("--nonce-domain"), Number("--nonce-domain-handle"), token)); break;

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
+using iMobileDevice.Managed.Tunnel;
 
 public sealed partial class MobileImageMounterClient
 {
@@ -32,7 +33,21 @@ public sealed partial class MobileImageMounterClient
         }
 
         if (ticket is not { Length: > 0 }) ticket = await GetDeveloperImageTicketAsync(manifest, token).ConfigureAwait(false);
-        if (mounted) await UnmountAsync(true, token).ConfigureAwait(false);
+        if (replace)
+        {
+            if (remoteServices?.Services.ContainsKey(CryptexClient.Service) == true &&
+                Version.TryParse(remoteServices.OsVersion, out var os) && os >= new Version(26, 4))
+            {
+                var cryptex = new CryptexClient(remoteServices);
+                var old = (await cryptex.ListAsync(token).ConfigureAwait(false)).FirstOrDefault(c => c.Identifier == CryptexClient.DeveloperImageId);
+                if (old != null)
+                {
+                    await cryptex.UninstallAsync(old.Identifier, old.Version, token).ConfigureAwait(false);
+                    mounted = await IsMountedAsync("Personalized", token).ConfigureAwait(false);
+                }
+            }
+            if (mounted) await UnmountAsync(true, token).ConfigureAwait(false);
+        }
         await UploadAndMountAsync(image, "Personalized", ticket, new() { ["ImageTrustCache"] = cache }, token).ConfigureAwait(false);
     }
 
@@ -97,14 +112,27 @@ public sealed partial class MobileImageMounterClient
             ?? throw new InvalidDataException("Missing device OS version."));
         if (imageType != null && (os.Major < 17 || imageType is not ("personalized-dmg" or "cryptex")))
             throw new ArgumentException("On iOS 17 or later, --image accepts personalized-dmg or cryptex.");
-        if (imageType == "cryptex" || (imageType == null && os.Major >= 27))
-            throw new NotSupportedException("Automatic Cryptex installation is unavailable.");
         bool personalized = os.Major >= 17;
         bool mounted = await IsMountedAsync(personalized ? "Personalized" : "Developer", token).ConfigureAwait(false);
         if (mounted && !replace) return;
         if (personalized)
         {
-            if (replace && os >= new Version(26, 4)) throw new NotSupportedException("Replacing a possible Cryptex installation requires cryptexd.");
+            if (imageType == "cryptex" && os < new Version(26, 4))
+                throw new NotSupportedException("Developer disk image Cryptex installation requires iOS 26.4 or later.");
+            if (remoteServices == null && (imageType == "cryptex" || imageType == null && os.Major >= 27 || replace && os >= new Version(26, 4)))
+            {
+                if (pairedDevice == null) throw new InvalidOperationException("An RSD connection is required for Cryptex management.");
+                await using var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(pairedDevice, token).ConfigureAwait(false));
+                await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token).ConfigureAwait(false);
+                await new MobileImageMounterClient(rsd).AutoMountAsync(xcode, version, imageType, replace, token).ConfigureAwait(false);
+                return;
+            }
+            if (imageType == "cryptex" || (imageType == null && os.Major >= 27 && CryptexClient.SupportsInstall(remoteServices!)))
+            {
+                if (!await GetDeveloperModeStatusAsync(token).ConfigureAwait(false)) throw new IOException("Enable Developer Mode before mounting the image.");
+                await new CryptexClient(remoteServices!).InstallDeveloperImageAsync(null, replace, token).ConfigureAwait(false);
+                return;
+            }
             var directory = await DeveloperImageRepository.PersonalizedAsync(token).ConfigureAwait(false);
             await MountPersonalizedAsync(Path.Combine(directory, "Image.dmg"), Path.Combine(directory, "Image.trustcache"),
                 Path.Combine(directory, "BuildManifest.plist"), replace, token).ConfigureAwait(false);

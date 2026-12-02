@@ -10,11 +10,14 @@ public sealed partial class MobileImageMounterClient
     public const string ServiceName = "com.apple.mobile.mobile_image_mounter";
     private readonly Func<CancellationToken, Task<Stream>> open;
 
+    private readonly LockdownClient? pairedDevice;
+    private readonly RemoteServiceDiscoveryClient? remoteServices;
     private readonly Func<CancellationToken, Task<ulong>>? getEcid;
     private readonly Func<CancellationToken, Task<string?>>? getVersion;
 
     public MobileImageMounterClient(LockdownClient lockdown) : this(ct => lockdown.ConnectToServiceAsync(ServiceName, cancellationToken: ct))
     {
+        pairedDevice = lockdown;
         getEcid = async ct => (await lockdown.GetValueAsync(key: "UniqueChipID", cancellationToken: ct).ConfigureAwait(false))?.AsUInt64()
             ?? throw new InvalidDataException("Device did not supply its ECID.");
         getVersion = async ct => (await lockdown.GetValueAsync(key: "ProductVersion", cancellationToken: ct).ConfigureAwait(false))?.AsString();
@@ -22,6 +25,7 @@ public sealed partial class MobileImageMounterClient
 
     public MobileImageMounterClient(RemoteServiceDiscoveryClient rsd) : this(ct => rsd.OpenCheckedServiceAsync(ServiceName + ".shim.remote", ct))
     {
+        remoteServices = rsd;
         getEcid = _ => Task.FromResult(rsd.PeerProperties.TryGetValue("UniqueChipID", out var id) && id != null
             ? Convert.ToUInt64(id, System.Globalization.CultureInfo.InvariantCulture) : throw new InvalidDataException("RSD did not supply its ECID."));
         getVersion = _ => Task.FromResult(rsd.OsVersion);

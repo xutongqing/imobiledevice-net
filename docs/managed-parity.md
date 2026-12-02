@@ -4,7 +4,7 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 248 | 34 | 21 | 303 |
+| 251 | 33 | 19 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
@@ -126,7 +126,7 @@
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
 | [`cryptex list`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/cryptex.py#L40) | 列已安装镜像 | 已有 | [CryptexClient](../iMobileDevice.Managed/RemoteXpc/CryptexClient.cs) | P6 |
-| [`cryptex auto-install`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/cryptex.py#L48) | 自动安装开发者 Cryptex | 待实现 | — | P6 |
+| [`cryptex auto-install`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/cryptex.py#L48) | 自动安装开发者 Cryptex | 已有 | [CryptexDeveloperImage](../iMobileDevice.Managed/RemoteXpc/CryptexDeveloperImage.cs)，支持本地或缓存 DDI，按设备 nonce 请求 Apple 票据并上传五个文件，重新列举确认安装 | P6 |
 | [`cryptex personalization-identifiers`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/cryptex.py#L91) | 查询个性化标识 | 已有 | [CryptexClient](../iMobileDevice.Managed/RemoteXpc/CryptexClient.cs) | P6 |
 | [`cryptex nonce`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/cryptex.py#L99) | 读取 nonce | 已有 | [CryptexClient](../iMobileDevice.Managed/RemoteXpc/CryptexClient.cs) | P6 |
 | [`cryptex roll-nonce`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/cryptex.py#L114) | 更新 nonce | 已有 | [CryptexClient](../iMobileDevice.Managed/RemoteXpc/CryptexClient.cs) | P6 |
@@ -142,7 +142,7 @@
 | [`developer screenshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/__init__.py#L133) | 通过传统 screenshotr 服务截屏 | 已有 | [DeviceServiceOperations](../iMobileDevice.Managed/Services/DeviceServiceOperations.cs) | P4 |
 | [`developer dvt proclist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L154) | 列运行进程 | 已有 | `ListProcessesAsync` 返回进程字段、PID、Bundle ID 和启动时间。 | P4 |
 | [`developer dvt is-running-pid`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L167) | 检查 PID 是否运行 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
-| [`developer dvt memlimitoff`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L178) | 调整进程内存限制 | 待实现 | — | P4 |
+| [`developer dvt memlimitoff`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L178) | 调整进程内存限制 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs)，向 Instruments 申请单个进程的 jetsam 配额豁免，设备拒绝时返回错误 | P4 |
 | [`developer dvt applist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L189) | 列已安装应用 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
 | [`developer dvt signal`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L234) | 发送进程信号 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
 | [`developer dvt kill`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L271) | 按 PID 终止进程 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
@@ -330,7 +330,7 @@
 | [`mounter umount-personalized`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L104) | 卸载个性化镜像 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter mount-developer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L121) | 挂载传统镜像 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter mount-personalized`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L154) | 挂载个性化镜像 | 已有 | [PersonalizedDeveloperImage](../iMobileDevice.Managed/Services/PersonalizedDeveloperImage.cs) | P4 |
-| [`mounter auto-mount`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L197) | 自动选择并挂载镜像 | 部分 | [PersonalizedDeveloperImage](../iMobileDevice.Managed/Services/PersonalizedDeveloperImage.cs)，按系统版本选择本机或下载的镜像，自动 Cryptex 安装待补 | P4 |
+| [`mounter auto-mount`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L197) | 自动选择并挂载镜像 | 已有 | [PersonalizedDeveloperImage](../iMobileDevice.Managed/Services/PersonalizedDeveloperImage.cs)，按系统与设备能力选择传统、个性化 DMG 或 Cryptex，支持按需下载、替换和自动建 USB 隧道 | P4 |
 | [`mounter query-developer-mode-status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L284) | 读取开发者模式状态 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter query-nonce`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L292) | 查询 nonce | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter query-personalization-identifiers`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L309) | 查询个性化标识 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |

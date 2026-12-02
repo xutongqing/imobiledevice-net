@@ -42,6 +42,20 @@ public sealed partial class DvtClient
         }
     }
 
+    /// <summary>Asks Instruments to waive the jetsam memory limit for one process during profiling.</summary>
+    public async Task RequestMemoryLimitWaiverAsync(int pid, CancellationToken token = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pid);
+        uint channel = await OpenChannelAsync(ProcessControlService, token).ConfigureAwait(false);
+        try
+        {
+            var response = await dtx.InvokeAsync(channel, "requestDisableMemoryLimitsForPid:",
+                [DtxAuxArg.Int32(pid)], cancellationToken: token).ConfigureAwait(false);
+            if (response.Payload is not (true or 1 or 1L or 1UL)) throw new IOException($"Instruments declined the memory limit waiver for PID {pid}.");
+        }
+        finally { await CloseChannelAsync(channel).ConfigureAwait(false); }
+    }
+
     public async Task SignalProcessAsync(int pid, int signal, CancellationToken token = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pid);

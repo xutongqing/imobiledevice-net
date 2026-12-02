@@ -32,6 +32,8 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private readonly ConcurrentDictionary<uint, SemaphoreSlim> messageWriters = new();
     private readonly ConcurrentDictionary<uint, Channel<byte[]>> fileReceivers = new();
+    private readonly ConcurrentDictionary<uint, byte> activeUploads = new();
+    private long lastUploadStream = ReplyStreamId;
     private readonly ConcurrentDictionary<uint, MemoryStream> streamBuffers = new();
     private readonly ConcurrentDictionary<ulong, TaskCompletionSource<XpcMessage>> pendingReplies = new();
     private readonly Channel<XpcMessage> rootInbox = Channel.CreateUnbounded<XpcMessage>();
@@ -410,7 +412,7 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                             var code = BinaryPrimitives.ReadUInt32BigEndian(payload);
                             trace?.Invoke($"H2 RST_STREAM stream={streamId} errorCode=0x{code:X8}");
                             if (fileReceivers.TryGetValue(streamId, out var reset)) reset.Writer.TryComplete(new IOException($"File stream reset (0x{code:X8})."));
-                            if (streamId is RootStreamId or ReplyStreamId) throw new IOException($"RemoteXPC stream {streamId} was reset (0x{code:X8}).");
+                            if (activeUploads.ContainsKey(streamId) || streamId is RootStreamId or ReplyStreamId) throw new IOException($"RemoteXPC stream {streamId} was reset (0x{code:X8}).");
                         }
                         break;
 
@@ -432,6 +434,31 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
             FailPendingWaiters(new EndOfStreamException("RemoteXPC connection closed."));
             readerCts.Cancel();
         }
+    }
+
+    internal async Task SendAdvertisedFileAsync(ulong transferId, Stream source, long length, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        uint streamId = checked((uint)Interlocked.Add(ref lastUploadStream, 2));
+        activeUploads.TryAdd(streamId, 0);
+        try
+        {
+            await SendControlFrameAsync(FrameHeaders, FlagEndHeaders, streamId, Array.Empty<byte>(), token).ConfigureAwait(false);
+            var preamble = XpcSerializer.SerializeWrapper(XpcWrapperFlags.FileTxStreamRequest, transferId, null);
+            await SendDataWithFlowControlAsync(streamId, preamble, token).ConfigureAwait(false);
+            var buffer = new byte[65536];
+            while (length > 0)
+            {
+                int n = await source.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, length)), token).ConfigureAwait(false);
+                if (n == 0) throw new EndOfStreamException("File ended before the declared XPC transfer length.");
+                await SendDataWithFlowControlAsync(streamId, buffer.AsMemory(0, n), token).ConfigureAwait(false);
+                length -= n;
+            }
+            // cryptexd may reset a successfully closed upload stream after acknowledging its bytes.
+            activeUploads.TryRemove(streamId, out _);
+            await SendControlFrameAsync(FrameData, 1, streamId, Array.Empty<byte>(), token).ConfigureAwait(false);
+        }
+        finally { activeUploads.TryRemove(streamId, out _); }
     }
 
     internal async Task CopyAdvertisedFileAsync(int index, long length, Stream destination, CancellationToken token)

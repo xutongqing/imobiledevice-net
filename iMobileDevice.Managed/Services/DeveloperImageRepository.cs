@@ -26,6 +26,11 @@ internal static class DeveloperImageRepository
             [("Image.dmg", "Image.dmg"), ("Image.dmg.trustcache", "Image.trustcache"), ("BuildManifest.plist", "BuildManifest.plist")], token).ConfigureAwait(false);
     }
 
+    internal static Task<string> CryptexAsync(CancellationToken token) =>
+        FetchAsync("cryptex-" + CurrentBuild, "PersonalizedImages/Xcode_iOS_DDI_Cryptex/",
+            new[] { "BuildManifest.plist", "Image.dmg", "Image.dmg.trustcache", "Image.dmg.cryptex_info", "Image.dmg.root_hash" }
+            .Select(name => (name, name)).ToArray(), token);
+
     private static async Task<string> FetchAsync(string key, string remote, (string Source, string Local)[] files, CancellationToken token)
     {
         var cache = Path.Combine(RemotePairingRecords.DefaultFolder(), "managed-developer-images");
@@ -45,7 +50,7 @@ internal static class DeveloperImageRepository
                 if (output.Length == 0 || (response.Content.Headers.ContentLength is long size && size != output.Length))
                     throw new InvalidDataException($"Incomplete developer image component: {source}.");
             }
-            if (key.StartsWith("personalized-", StringComparison.Ordinal))
+            if (key.StartsWith("personalized-", StringComparison.Ordinal) || key.StartsWith("cryptex-", StringComparison.Ordinal))
             {
                 var build = PlistSerializer.Parse(await File.ReadAllBytesAsync(Path.Combine(stagingDir.FullName, "BuildManifest.plist"), token).ConfigureAwait(false));
                 if (build.AsDictionary().GetArray("BuildIdentities") is not { Count: > 0 }) throw new InvalidDataException("Invalid developer image build manifest.");

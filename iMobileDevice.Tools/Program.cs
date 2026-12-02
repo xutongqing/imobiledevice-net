@@ -542,6 +542,7 @@ internal static class Program
                 name = name?.ToUpperInvariant();
                 int sig = name == null ? int.Parse(args[1]) : Array.IndexOf(signals, name.StartsWith("SIG") ? name[3..] : name) + 1;
                 await dvt.SignalProcessAsync(int.Parse(args[0]), sig, token); break;
+            case "developer dvt memlimitoff": await dvt.RequestMemoryLimitWaiverAsync(int.Parse(args[0], CultureInfo.InvariantCulture), token); break;
             case "developer dvt kill": await dvt.SignalProcessAsync(int.Parse(args[0]), 9, token); break;
             case "developer dvt pkill":
                 foreach (var expr in args.Positionals)
