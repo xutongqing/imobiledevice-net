@@ -1,12 +1,23 @@
 namespace iMobileDevice.Managed.Dvt;
 
 using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
 
 public sealed partial class DvtClient
 {
     /// <summary>Records raw kdebug buffers, excluding stackshots and control messages, until cancellation.</summary>
     public async Task SaveKernelTraceAsync(Stream destination, IEnumerable<int> classes, IEnumerable<int> subclasses,
         CancellationToken token = default)
+    {
+        await foreach (var data in ReadTraceBlocksAsync(classes, subclasses, true, token).ConfigureAwait(false))
+        {
+            await destination.WriteAsync(data, token).ConfigureAwait(false);
+            await destination.FlushAsync(token).ConfigureAwait(false);
+        }
+    }
+
+    private async IAsyncEnumerable<byte[]> ReadTraceBlocksAsync(IEnumerable<int> classes, IEnumerable<int> subclasses, bool callstacks,
+        [EnumeratorCancellation] CancellationToken token)
     {
         var filters = new HashSet<long>();
         foreach (int value in classes)
@@ -23,7 +34,12 @@ public sealed partial class DvtClient
         }
         if (filters.Count == 0) filters.Add(uint.MaxValue);
         var trigger = new Dictionary<string, object?> { ["kdf2"] = filters, ["tk"] = 3, ["uuid"] = Guid.NewGuid().ToString(),
-            ["csd"] = 128, ["ta"] = new object[][] { [3], [0], [2], [1, 1, 0] } };
+            ["ta"] = new object[][] { [0], [2] } };
+        if (callstacks)
+        {
+            trigger["csd"] = 128;
+            trigger["ta"] = new object[][] { [3], [0], [2], [1, 1, 0] };
+        }
         var config = new Dictionary<string, object?> { ["tc"] = new object[] { trigger }, ["rp"] = 100, ["bm"] = 0, ["ur"] = 100 };
         uint channel = await OpenChannelAsync("com.apple.instruments.server.services.coreprofilesessiontap", token).ConfigureAwait(false);
         int dropped = 0;
@@ -39,8 +55,7 @@ public sealed partial class DvtClient
                     && status.TryGetValue("status", out var code) && Convert.ToInt64(code) != 0) throw new IOException($"Instruments: {notice}");
                 if (message.Payload is not byte[] data || data.Length == 0 || data.AsSpan().StartsWith("bplist"u8)
                     || (data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 0x59a25807)) continue;
-                await destination.WriteAsync(data, token).ConfigureAwait(false);
-                await destination.FlushAsync(token).ConfigureAwait(false);
+                yield return data;
             }
         }
         finally

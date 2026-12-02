@@ -15,6 +15,7 @@
     <ProjectReference Include="../iMobileDevice.Managed/iMobileDevice.Managed.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="4.11.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <EmbeddedResource Include="Data/IosInterfaceTypes.txt" LogicalName="IosInterfaceTypes.txt" />
     <EmbeddedResource Include="Data/KdebugEvents.tsv.gz" LogicalName="KdebugEvents.tsv.gz" />
     <None Update="Data/KdebugEvents-LICENSE.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Data/UnicodeNames.gz" LogicalName="UnicodeNames.gz" />

@@ -36,24 +36,26 @@ public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
         while (true)
         {
             token.ThrowIfCancellationRequested();
-            int result;
-            IntPtr client;
-            try { result = Usb.Open(out client, ecid); }
-            catch (TypeInitializationException e) when (e.InnerException is DllNotFoundException or EntryPointNotFoundException)
-            { throw new IOException("Could not load the host libirecovery USB backend.", e.InnerException); }
-            if (result == 0 && client != IntPtr.Zero) return new(client);
-            if (result is not (-1 or -3)) throw new IOException($"Opening Recovery USB failed ({result}).");
+            if (TryOpen(ecid) is { } device) return device;
             await Task.Delay(500, token).ConfigureAwait(false);
         }
     }
-    public bool IsRecoveryMode
+    public static RecoveryDevice? TryOpen(ulong ecid = 0)
     {
-        get
-        {
-            Check(Usb.GetMode(this, out var mode), "read USB mode");
-            return mode is >= 0x1280 and <= 0x1283;
-        }
+        int result;
+        IntPtr client;
+        try { result = Usb.Open(out client, ecid); }
+        catch (TypeInitializationException e) when (e.InnerException is DllNotFoundException or EntryPointNotFoundException)
+        { throw new IOException("Could not load the host libirecovery USB backend.", e.InnerException); }
+        if (result == 0 && client != IntPtr.Zero) return new(client);
+        if (result is -1 or -3) return null;
+        throw new IOException($"Opening Recovery USB failed ({result}).");
     }
+
+    public int UsbMode { get { Check(Usb.GetMode(this, out var mode), "read USB mode"); return mode; } }
+    public bool IsRecoveryMode => UsbMode is >= 0x1280 and <= 0x1283;
+    public bool IsDfuMode => UsbMode is 0x1222 or 0x1227 or 0x1881;
+
     public void Reboot(bool enableAutoBoot = false)
     {
         if (!IsRecoveryMode) throw new IOException("The device is not in Recovery mode.");

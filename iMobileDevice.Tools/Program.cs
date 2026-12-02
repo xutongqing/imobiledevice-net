@@ -48,7 +48,7 @@ internal static class Program
         if (command == "developer dvt core-profile-session events") { KdebugEvents.List(args); return 0; }
         if (command == "remote delete-pair") { RemotePairingRecords.Delete(args[0]); return 0; }
         var mux = new UsbmuxdClient();
-        if (command is "restore enter" or "restore exit" or "restore restart")
+        if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu")
         {
             await RecoveryCommands.RunAsync(args, mux, token);
             return 0;
@@ -102,6 +102,17 @@ internal static class Program
             await RemoteAsync(args, rsd, token);
             return 0;
         }
+        if (command == "remote start-tunnel")
+        {
+            if (!string.Equals(args.Value("--connection-type") ?? "usb", "usb", StringComparison.OrdinalIgnoreCase) ||
+                !string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
+                throw new NotSupportedException("The CoreDevice proxy supports USB with the TCP transport.");
+            var usb = await mux.SelectDeviceAsync(args.Value("--udid"), UsbmuxdConnectionType.Usb, token)
+                ?? throw new IOException("No matching USB device.");
+            await using var transport = await LockdownClient.ConnectAsync(mux, usb, cancellationToken: token);
+            await ExternalTunnel.RunAsync(transport, args.Has("--script-mode"), token);
+            return 0;
+        }
         if (command == "usbmux forward") { await ForwardCommand.RunAsync(args, mux, token); return 0; }
         var device = await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
         if (command.StartsWith("developer wda ") || command == "developer dvt xcuitest") { await WdaCommands.RunAsync(args, mux, device, token); return 0; }
@@ -111,7 +122,7 @@ internal static class Program
             await WritePairRecordAsync(args[0], bytes, token);
             return 0;
         }
-        await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command != "lockdown unpair", cancellationToken: token);
+        await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
         switch (command)
         {
             case var _ when command.StartsWith("mobilesync "):
@@ -131,6 +142,10 @@ internal static class Program
                     args.Positionals.ElementAtOrDefault(3), token); break;
             case "lockdown set":
                 DeviceCommands.Print(await lockdown.SetPropertyAsync(PlistLiteral.Parse(args[0]), args.Positionals.ElementAtOrDefault(1), args.Positionals.ElementAtOrDefault(2), token));
+                break;
+            case "lockdown pair-supervised":
+                using (var identity = X509Certificate2.CreateFromPemFile(args[0]))
+                    await lockdown.PairSupervisedAsync(identity, token);
                 break;
             case "lockdown remotepairing":
                 var handshake = await RemotePairingHandshake.ReadAsync(lockdown, token);
@@ -207,6 +222,13 @@ internal static class Program
             case "lockdown service": case "lockdown developer-service":
                 await using (var stream = await lockdown.ConnectToServiceAsync(args[0], cancellationToken: token))
                     await ServiceShell.RunAsync<Stream>(stream, token);
+                break;
+            case "pcap": case "btlogger":
+                await using (var capture = await lockdown.ConnectToServiceAsync(command == "btlogger" ? DeviceTrafficCapture.BluetoothService :
+                    DeviceTrafficCapture.NetworkService, cancellationToken: token))
+                    await TrafficCommands.RunAsync(args, capture, await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: token),
+                        command == "btlogger" && args.Value("--format") == "pcapng"
+                        ? (await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token))?.AsInt64() ?? 0 : 0, token);
                 break;
             case "webinspector launch": case "webinspector opened-tabs":
                 await using (var stream = await lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: token))
@@ -289,6 +311,13 @@ internal static class Program
         {
             await using var symbols = await DeviceSymbolFiles.OpenAsync(rsd, token);
             await SymbolFilesAsync(args, symbols, rsd.ProductType, rsd.OsVersion, rsd.PeerProperties.GetValueOrDefault("BuildVersion") as string, token);
+        }
+        else if (args.Command is "pcap" or "btlogger")
+        {
+            var name = args.Command == "pcap" ? DeviceTrafficCapture.NetworkService + ".shim.remote" : DeviceTrafficCapture.BluetoothService;
+            await using var capture = await rsd.OpenCheckedServiceAsync(name, token);
+            await TrafficCommands.RunAsync(args, capture, rsd.OsVersion,
+                Convert.ToInt64(rsd.PeerProperties.GetValueOrDefault("TimeZoneOffsetFromUTC"), CultureInfo.InvariantCulture), token);
         }
         else if (args.Command == "remote auxiliary-metadata") DeviceCommands.Print(rsd.AuxiliaryMetadata);
         else if (args.Command is "webinspector opened-tabs" or "webinspector launch")
@@ -396,12 +425,42 @@ internal static class Program
             case var _ when args.Command.StartsWith("developer dvt simulate-location "):
                 await using (var location = await LocationSimulation.OpenAsync(dvt, token)) await DeviceCommands.LocationAsync(args, location, true, token);
                 break;
-            case "developer dvt core-profile-session save":
+            case "developer dvt core-profile-session live": case "developer dvt core-profile-session save":
                 var classes = args.Values("--class-filters").Select(TraceFilter).ToArray();
                 var subclasses = args.Values("--subclass-filters").Select(TraceFilter).ToList();
                 if (args.Has("--bsc")) subclasses.Add(0x40c);
+                if (args.Command.EndsWith(" live"))
+                {
+                    var traceNames = KdebugEvents.TraceNames();
+                    foreach (var (code, label) in await dvt.GetTraceCodesAsync(token)) traceNames[code] = label;
+                    int emitted = 0, count = args.Number("--count", -1);
+                    ulong? tid = args.Value("--tid") is string id ? ulong.Parse(id, CultureInfo.InvariantCulture) : null;
+                    await foreach (var e in dvt.WatchKernelEventsAsync(classes, subclasses, tid, token))
+                    {
+                        if (args.Toggle("--timestamp", true)) Console.Write($"{e.Timestamp} ");
+                        if (args.Toggle("--event-name", true)) Console.Write($"{(traceNames.TryGetValue(e.EventId, out var label) ? $"{label} (0x{e.EventId:x})" : $"0x{e.EventId:x}"),-58}");
+                        if (args.Toggle("--func-qual", true)) Console.Write($"{(e.Qualifier switch { 1 => "DBG_FUNC_START", 2 => "DBG_FUNC_END", 3 => "DBG_FUNC_ALL", _ => "DBG_FUNC_NONE" }),-15}");
+                        if (args.Toggle("--show-tid", true)) Console.Write($"0x{e.Thread:x} ");
+                        if (args.Toggle("--process-name", true)) Console.Write($"{(e.Pid.HasValue ? $"{e.Process}({e.Pid})" : $"Error: tid {e.Thread}"),-27}");
+                        if (args.Toggle("--args", true)) Console.Write(Convert.ToHexString(e.Arguments).ToLowerInvariant());
+                        Console.WriteLine();
+                        if (emitted++ == count) break;
+                    }
+                    break;
+                }
                 await using (var trace = File.Create(args[0]))
                     await dvt.SaveKernelTraceAsync(trace, classes, subclasses, token);
+                break;
+            case "developer dvt oslog":
+                string outputFormat = (args.Value("--format") ?? "text").ToLowerInvariant();
+                if (outputFormat is not ("text" or "json")) throw new ArgumentException("Expected text or json.");
+                await foreach (var log in dvt.WatchActivityLogAsync(args.Value("--pid") is string pidValue ? int.Parse(pidValue, CultureInfo.InvariantCulture) : null, token))
+                {
+                    if (outputFormat == "json") Json(new { timestamp = log.Timestamp, pid = log.ProcessId, message_type = log.MessageType,
+                        subsystem = log.Subsystem, category = log.Category, image_name = log.ImageName, message = log.Message,
+                        format_string = log.FormatString, arguments = log.Arguments.Select(x => new { type = x.Type, value = x.Value }) });
+                    else Console.WriteLine($"[{log.Timestamp:yyyy-MM-dd HH:mm:ss.ffffff}][{log.Subsystem}][{log.Category}][{log.ProcessId}][{log.ImageName}] <{log.MessageType}>: {log.Message}");
+                }
                 break;
             case "developer dvt launch":
                 var words = LaunchArguments.Split(args[0]);

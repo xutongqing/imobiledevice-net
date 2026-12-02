@@ -7,7 +7,7 @@ internal static class KdebugEvents
 {
     private sealed record Event(uint Code, string Name, bool Decoded, string[] Groups);
 
-    internal static void List(Arguments args)
+    private static List<Event> LoadCatalog()
     {
         // Trace codes, decoder membership and groups from pykdebugparser 1.10.0 (MIT).
         using var resource = typeof(KdebugEvents).Assembly.GetManifestResourceStream("KdebugEvents.tsv.gz")!;
@@ -20,6 +20,14 @@ internal static class KdebugEvents
             catalog.Add(new(uint.Parse(fields[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture), fields[1], fields[2] == "1",
                 fields[3].Split(',', StringSplitOptions.RemoveEmptyEntries)));
         }
+        return catalog;
+    }
+
+    internal static Dictionary<ulong, string> TraceNames() => LoadCatalog().ToDictionary(e => (ulong)e.Code, e => e.Name);
+
+    internal static void List(Arguments args)
+    {
+        var catalog = LoadCatalog();
         var byName = catalog.Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
         var selected = new HashSet<string>(StringComparer.Ordinal);
         foreach (string name in args.Values("--event"))

@@ -48,7 +48,9 @@ internal static class RecoveryCommands
             if (matches.Count == 1)
             {
                 await using var lockdown = await LockdownClient.ConnectAsync(mux, matches[0], cancellationToken: token);
-                if (a.Command == "restore enter") await lockdown.EnterRecoveryAsync(token);
+                if (a.Command == "restore enter-dfu")
+                    await DfuGuide.RunAsync(mux, lockdown, matches[0].SerialNumber, ecid, a.Has("--manual"), token);
+                else if (a.Command == "restore enter") await lockdown.EnterRecoveryAsync(token);
                 else
                 {
                     await using var service = await DiagnosticsRelayClient.ConnectAsync(lockdown, token);
@@ -58,6 +60,14 @@ internal static class RecoveryCommands
             }
         }
         if (udid != null && ecid == 0) throw new IOException("No matching normal-mode device. Select a Recovery device by ECID.");
+        if (a.Command == "restore enter-dfu")
+        {
+            using var initial = await RecoveryDevice.WaitAsync(ecid, token);
+            if (initial.IsDfuMode) return;
+            initial.Dispose();
+            await DfuGuide.RunAsync(mux, null, null, ecid, true, token);
+            return;
+        }
         using var recovery = await RecoveryDevice.WaitAsync(ecid, token);
         if (a.Command is "restore exit" or "restore restart") recovery.Reboot(enableAutoBoot: a.Command == "restore exit");
     }

@@ -218,10 +218,22 @@ public sealed partial class LockdownClient : IAsyncDisposable
 
     /// <summary>Pairs with the device. Once its acceptance is received, saving has its own 10-second deadline.</summary>
     /// <exception cref="PairRecordSaveException">Contains the accepted credentials if local persistence fails.</exception>
-    public async Task<PairRecord> PairAsync(
+    public Task<PairRecord> PairAsync(
         TimeSpan? trustPromptTimeout = null,
         bool saveToUsbmuxd = true,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        PairCoreAsync(null, trustPromptTimeout, saveToUsbmuxd, cancellationToken);
+
+    /// <summary>Pair an enrolled device with the supervision identity that its administrator configured.</summary>
+    public Task<PairRecord> PairSupervisedAsync(X509Certificate2 identity, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        if (!identity.HasPrivateKey) throw new ArgumentException("A supervision certificate with its private key is required.", nameof(identity));
+        return PairCoreAsync(identity, null, true, cancellationToken);
+    }
+
+    private async Task<PairRecord> PairCoreAsync(X509Certificate2? identity, TimeSpan? trustPromptTimeout, bool saveToUsbmuxd,
+        CancellationToken cancellationToken)
     {
         byte[]? devicePubKey = (await GetValueAsync(null, "DevicePublicKey", cancellationToken).ConfigureAwait(false) as PlistData)?.Value;
         if (devicePubKey == null || devicePubKey.Length == 0)
@@ -239,6 +251,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
             ["ExtendedPairingErrors"] = true,
         };
 
+        if (identity != null) pairOptions["SupervisorCertificate"] = identity.RawData;
         DateTimeOffset deadline = DateTimeOffset.UtcNow + (trustPromptTimeout ?? TimeSpan.FromSeconds(60));
         while (true)
         {
@@ -248,6 +261,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
                 ["PairRecord"] = candidate.ToPlist(includePrivateKeys: false),
                 ["PairingOptions"] = pairOptions,
             };
+            if (identity != null) req["ProtocolVersion"] = "2";
 
             PlistDictionary reply;
             await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -261,6 +275,15 @@ public sealed partial class LockdownClient : IAsyncDisposable
             }
 
             string? error = reply.GetString("Error");
+            if (identity != null && error == "MCChallengeRequired" && !pairOptions.ContainsKey("ChallengeResponse"))
+            {
+                byte[] challenge = reply.GetDictionary("ExtendedResponse")?.GetData("PairingChallenge")
+                    ?? throw new LockdownException("The device omitted the supervision pairing challenge.");
+                if (challenge.Length == 0) throw new LockdownException("The device returned an empty supervision pairing challenge.");
+                pairOptions = new PlistDictionary { ["ExtendedPairingErrors"] = true,
+                    ["ChallengeResponse"] = Services.SupervisionSignature.Sign(identity, challenge) };
+                continue;
+            }
             if (string.IsNullOrEmpty(error))
             {
                 byte[]? escrowBag = reply.GetData("EscrowBag");
