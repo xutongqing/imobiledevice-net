@@ -177,6 +177,7 @@ public class TunnelAndProtocolTests
         var second = connection.SendAsync(small, expectingReply: false, cancellationToken: token);
         wire.Resume.TrySetResult();
         ulong[] ids = await Task.WhenAll(first, second);
+        Assert.Equal(new ulong[] { 1, 3 }, ids);
 
         byte[] frames = wire.ToArray();
         using var payload = new MemoryStream();

@@ -44,22 +44,29 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
     private int peerInitialWindowSize = DefaultHttp2Window;
     private TaskCompletionSource windowAvailableTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    private ulong nextMessageId;
+    private readonly bool orderedInbox;
+    // ID zero is reserved for setup. Client requests are odd, daemon requests are even.
+    private long lastMessageId = -1;
+    private ulong AllocateId() => unchecked((ulong)Interlocked.Add(ref lastMessageId, 2));
     private int disposed;
 
-    private RemoteXpcConnection(Stream stream, Action<string>? trace = null)
+    private RemoteXpcConnection(Stream stream, Action<string>? trace, bool orderedInbox)
     {
         this.stream = stream;
+        this.orderedInbox = orderedInbox;
         this.trace = trace;
         streamSendWindows[RootStreamId] = DefaultHttp2Window;
         streamSendWindows[ReplyStreamId] = DefaultHttp2Window;
         readerTask = Task.Run(() => ReadLoopAsync(readerCts.Token));
     }
 
-    public static async Task<RemoteXpcConnection> ConnectAsync(Stream stream, CancellationToken cancellationToken = default, Action<string>? trace = null)
+    public static Task<RemoteXpcConnection> ConnectAsync(Stream stream, CancellationToken cancellationToken = default, Action<string>? trace = null) =>
+        OpenAsync(stream, false, cancellationToken, trace);
+
+    internal static async Task<RemoteXpcConnection> OpenAsync(Stream stream, bool orderedInbox, CancellationToken cancellationToken, Action<string>? trace = null)
     {
         ArgumentNullException.ThrowIfNull(stream);
-        var conn = new RemoteXpcConnection(stream, trace);
+        var conn = new RemoteXpcConnection(stream, trace, orderedInbox);
         try
         {
             await conn.PerformHandshakeAsync(cancellationToken).ConfigureAwait(false);
@@ -119,7 +126,7 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
     public async Task<ulong> SendAsync(IDictionary<string, object?> body, bool expectingReply = true, uint streamId = RootStreamId, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(body);
-        ulong msgId = Interlocked.Increment(ref nextMessageId);
+        ulong msgId = AllocateId();
         XpcWrapperFlags flags = XpcWrapperFlags.AlwaysSet | XpcWrapperFlags.DataFlag;
         if (expectingReply)
         {
@@ -137,10 +144,20 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
     public ValueTask<XpcMessage> ReceiveReplyMessageAsync(CancellationToken cancellationToken = default) =>
         replyInbox.Reader.ReadAsync(cancellationToken);
 
+    internal async Task<Dictionary<string, object?>> ReadServiceMessageAsync(CancellationToken token)
+    {
+        while (true)
+        {
+            var message = await ReceiveRootMessageAsync(token).ConfigureAwait(false);
+            if (message.Body is not Dictionary<string, object?> body) throw new InvalidDataException("Expected an XPC dictionary.");
+            if (body.Count != 0) return body;
+        }
+    }
+
     public async Task<XpcMessage> SendAndReceiveAsync(IDictionary<string, object?> request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        ulong msgId = Interlocked.Increment(ref nextMessageId);
+        ulong msgId = AllocateId();
         var tcs = new TaskCompletionSource<XpcMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
         pendingReplies[msgId] = tcs;
 
@@ -366,6 +383,8 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                     case FrameData:
                         if (len > 0)
                         {
+                            // Deliver complete messages even when the peer closes immediately after its final DATA.
+                            OnDataReceived(streamId, payload);
                             byte[] winUp = new byte[4];
                             BinaryPrimitives.WriteUInt32BigEndian(winUp, (uint)len);
                             await SendControlFrameAsync(FrameWindowUpdate, 0, 0, winUp, cancellationToken).ConfigureAwait(false);
@@ -373,8 +392,6 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                             {
                                 await SendControlFrameAsync(FrameWindowUpdate, 0, streamId, winUp, cancellationToken).ConfigureAwait(false);
                             }
-
-                            OnDataReceived(streamId, payload);
                         }
                         break;
 
@@ -385,7 +402,9 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                     case FrameRstStream:
                         if (payload.Length >= 4)
                         {
-                            trace?.Invoke($"H2 RST_STREAM stream={streamId} errorCode=0x{BinaryPrimitives.ReadUInt32BigEndian(payload):X8}");
+                            var code = BinaryPrimitives.ReadUInt32BigEndian(payload);
+                            trace?.Invoke($"H2 RST_STREAM stream={streamId} errorCode=0x{code:X8}");
+                            if (streamId is RootStreamId or ReplyStreamId) throw new IOException($"RemoteXPC stream {streamId} was reset (0x{code:X8}).");
                         }
                         break;
 
@@ -459,7 +478,7 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
             {
                 waiter.TrySetResult(msg);
             }
-            else if (streamId == ReplyStreamId || (msg.Flags & XpcWrapperFlags.Reply) != 0)
+            else if (!orderedInbox && (streamId == ReplyStreamId || (msg.Flags & XpcWrapperFlags.Reply) != 0))
             {
                 replyInbox.Writer.TryWrite(msg);
             }

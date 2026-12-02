@@ -11,10 +11,44 @@ public sealed partial class LockdownClient
     public Task SetValueAsync(PlistNode value, string key, string? domain = null, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        return SetPropertyAsync(value, domain, key, cancellationToken);
+    }
+
+    public Task<PlistDictionary> SetPropertyAsync(PlistNode value, string? domain = null, string? key = null, CancellationToken cancellationToken = default)
+    {
         ArgumentNullException.ThrowIfNull(value);
-        var request = new PlistDictionary { ["Request"] = "SetValue", ["Key"] = key, ["Value"] = value };
-        if (domain != null) request["Domain"] = domain;
+        var request = new PlistDictionary { ["Request"] = "SetValue", ["Value"] = value };
+        if (!string.IsNullOrEmpty(key)) request["Key"] = key;
+        if (!string.IsNullOrEmpty(domain)) request["Domain"] = domain;
         return RequestAsync(request, cancellationToken);
+    }
+
+    public Task<PlistDictionary> RemovePropertyAsync(string domain, string key, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(key);
+        var request = new PlistDictionary { ["Request"] = "RemoveValue", ["Key"] = key };
+        if (!string.IsNullOrEmpty(domain)) request["Domain"] = domain;
+        return RequestAsync(request, cancellationToken);
+    }
+
+    public Task<PlistDictionary> EnterRecoveryAsync(CancellationToken cancellationToken = default) =>
+        RequestAsync(new PlistDictionary { ["Request"] = "EnterRecovery" }, cancellationToken);
+
+    public Task SetAutoAnswerAsync(bool enabled, CancellationToken cancellationToken = default) =>
+        SetValueAsync(enabled ? 1 : 0, "CallAudioRoutingAutoAnswerEnabledPreference", Accessibility, cancellationToken);
+
+    public async Task<bool> GetDeveloperModeStatusAsync(CancellationToken cancellationToken = default) =>
+        Enabled(await GetValueAsync("com.apple.security.mac.amfi", "DeveloperModeStatus", cancellationToken).ConfigureAwait(false));
+
+    public async Task<IReadOnlyDictionary<string, PlistNode?>> GetRestorePreflightAsync(CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<string, PlistNode?>();
+        foreach (string key in new[] { "PreflightInfo", "FirmwarePreflightInfo", "ApParameters" })
+        {
+            try { result[key] = await GetValueAsync(key: key, cancellationToken: cancellationToken).ConfigureAwait(false); }
+            catch (LockdownException ex) when (ex.ErrorCode == "MissingValue") { result[key] = null; }
+        }
+        return result;
     }
 
     public async Task<DateTimeOffset> GetDateAsync(CancellationToken cancellationToken = default)

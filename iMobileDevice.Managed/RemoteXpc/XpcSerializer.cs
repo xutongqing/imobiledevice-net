@@ -192,7 +192,7 @@ public static class XpcSerializer
 
             case TypeUuid:
             {
-                var guid = new Guid(data.Slice(offset, 16));
+                var guid = new Guid(data.Slice(offset, 16), bigEndian: true);
                 offset += 16;
                 return guid;
             }
@@ -328,7 +328,7 @@ public static class XpcSerializer
 
             case Guid g:
                 WriteUInt32(ms, TypeUuid);
-                ms.Write(g.ToByteArray());
+                ms.Write(g.ToByteArray(bigEndian: true));
                 break;
 
             case IList<object?> list:

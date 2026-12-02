@@ -16,17 +16,6 @@ namespace iMobileDevice.Tools;
 internal static class Doctor
 {
     private sealed record Check(string scope, string title, string status, string detail);
-    internal static async Task<bool> IsImageMountedAsync(Stream stream, string imageType, CancellationToken token)
-    {
-        var wire = new PlistServiceWire(stream);
-        var reply = await wire.ExchangeDictionaryAsync(new PlistDictionary { ["Command"] = "LookupImage", ["ImageType"] = imageType }, token);
-        if (reply.GetBoolean("ImagePresent") != false && (reply.GetArray("ImageSignature") is { Count: > 0 } ||
-            reply.GetData("ImageSignature") is { Length: > 0 })) return true;
-        // Current iOS can return an empty signature for a mounted personalized image.
-        var images = await wire.ExchangeDictionaryAsync(new PlistDictionary { ["Command"] = "CopyDevices" }, token);
-        return images.GetArray("EntryList")?.OfType<PlistDictionary>().Any(entry => entry.GetString("DiskImageType") == imageType) == true;
-    }
-
     private static string Normalize(string serial) => serial.Replace("-", "").ToUpperInvariant();
 
     private static async Task<string[]> HostUsbAsync(CancellationToken token)
@@ -130,14 +119,13 @@ internal static class Doctor
             if (major >= 16) await Probe(scope, "Developer mode", async ct =>
             {
                 await using var ld = await LockdownClient.ConnectAsync(mux, result.Device, cancellationToken: ct);
-                return await ld.GetValueAsync("com.apple.security.mac.amfi", "DeveloperModeStatus", ct) is PlistBoolean { Value: true }
+                return await ld.GetDeveloperModeStatusAsync(ct)
                     ? "enabled" : throw new InvalidOperationException("disabled");
             });
             await Probe(scope, "Developer image", async ct =>
             {
                 await using var ld = await LockdownClient.ConnectAsync(mux, result.Device, cancellationToken: ct);
-                await using var stream = await ld.ConnectToServiceAsync("com.apple.mobile.mobile_image_mounter", cancellationToken: ct);
-                bool mounted = await IsImageMountedAsync(stream, major >= 17 ? "Personalized" : "Developer", ct);
+                bool mounted = await new MobileImageMounterClient(ld).IsMountedAsync(major >= 17 ? "Personalized" : "Developer", ct);
                 return mounted ? "mounted" : throw new InvalidOperationException("No image mounted");
             });
             if (Version.TryParse(result.Summary?.ProductVersion, out var os) && os >= new Version(17, 4))

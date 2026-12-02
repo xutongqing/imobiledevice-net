@@ -199,6 +199,25 @@ public sealed class MobileBackupClient
         var request = Request("ChangePassword");
         if (!string.IsNullOrEmpty(oldPassword)) request["OldPassword"] = oldPassword;
         if (!string.IsNullOrEmpty(newPassword)) request["NewPassword"] = newPassword;
+        await ExecuteTemporaryAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task SetCloudBackupAsync(bool enabled, CancellationToken cancellationToken = default)
+    {
+        var request = Request("EnableCloudBackup");
+        request["CloudBackupState"] = enabled;
+        return ExecuteTemporaryAsync(request, cancellationToken);
+    }
+
+    /// <summary>Erases all content and settings on the connected device.</summary>
+    public async Task EraseDeviceAsync(string directory, CancellationToken cancellationToken = default)
+    {
+        using var store = new BackupStorage(directory, Target);
+        await ExecuteAsync(store.WorkRoot, Request("EraseDevice"), cancellationToken, disconnectAfterRequest: true).ConfigureAwait(false);
+    }
+
+    private async Task ExecuteTemporaryAsync(PlistDictionary request, CancellationToken cancellationToken)
+    {
         string temporary = Directory.CreateTempSubdirectory("imobile-backup-").FullName;
         try { await ExecuteAsync(temporary, request, cancellationToken).ConfigureAwait(false); }
         finally { Directory.Delete(temporary, true); }
@@ -304,13 +323,18 @@ public sealed class MobileBackupClient
         return request;
     }
 
-    private async Task<PlistNode?> ExecuteAsync(string root, PlistDictionary request, CancellationToken token)
+    private async Task<PlistNode?> ExecuteAsync(string root, PlistDictionary request, CancellationToken token, bool disconnectAfterRequest = false)
     {
         await using var stream = await lockdown.ConnectToServiceAsync(ServiceName, withEscrowBag: true, token).ConfigureAwait(false);
         var link = new DeviceLink(stream, root);
         await link.HandshakeAsync(token).ConfigureAwait(false);
         await link.ProcessAsync(request, token).ConfigureAwait(false);
-        var result = await link.RunAsync(null, token).ConfigureAwait(false);
+        PlistNode? result;
+        try { result = await link.RunAsync(null, token).ConfigureAwait(false); }
+        catch (EndOfStreamException) when (disconnectAfterRequest && !token.IsCancellationRequested) { return null; }
+        catch (IOException ex) when (disconnectAfterRequest && !token.IsCancellationRequested &&
+            ex.InnerException is System.Net.Sockets.SocketException { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionReset })
+        { return null; }
         await FinishAsync(link).ConfigureAwait(false);
         return result;
     }

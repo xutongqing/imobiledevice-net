@@ -88,15 +88,21 @@ public sealed partial class MobileConfigClient
         configuration["OrganizationMagic"] = Guid.NewGuid().ToString();
         if (certificate == null)
         {
-            using var key = RSA.Create(2048);
-            var name = new X500DistinguishedNameBuilder();
-            name.AddCommonName(organization);
-            var request = new CertificateRequest(name.Build(), key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            using var temporary = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddYears(10));
+            using var temporary = CreateSupervisionIdentity(organization);
             configuration["SupervisorHostCertificates"] = new PlistArray { temporary.RawData };
         }
         else configuration["SupervisorHostCertificates"] = new PlistArray { certificate.RawData };
         return SetCloudConfigurationAsync(configuration, cancellationToken);
+    }
+
+    public static X509Certificate2 CreateSupervisionIdentity(string organization)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(organization);
+        using var key = RSA.Create(2048);
+        var name = new X500DistinguishedNameBuilder();
+        name.AddCommonName(organization);
+        var request = new CertificateRequest(name.Build(), key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
+        return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-1), DateTimeOffset.UtcNow.AddYears(10));
     }
 
     private static PlistDictionary ReadTemplate(string name)

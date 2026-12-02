@@ -5,6 +5,83 @@ internal sealed class Arguments
     // Positional arguments are uppercase. Brackets denote optional values and '=' denotes option values.
     internal static readonly Dictionary<string, string> Commands = new()
     {
+        ["idam configuration-inquiry"] = "--rsd=HOST,PORT",
+        ["idam enable"] = "--rsd=HOST,PORT",
+        ["idam disable"] = "--rsd=HOST,PORT",
+        ["cryptex list"] = "--rsd=HOST,PORT",
+        ["cryptex personalization-identifiers"] = "--rsd=HOST,PORT",
+        ["cryptex nonce"] = "--nonce-domain=INDEX --nonce-domain-handle=HANDLE --rsd=HOST,PORT",
+        ["cryptex roll-nonce"] = "--nonce-domain=INDEX --nonce-domain-handle=HANDLE --rsd=HOST,PORT",
+        ["cryptex uninstall"] = "IDENTIFIER --version=VERSION --rsd=HOST,PORT",
+        ["activation state"] = "",
+        ["activation activate"] = "--now",
+        ["activation deactivate"] = "",
+        ["activation itunes"] = "",
+        ["companion list"] = "",
+        ["power-assertion"] = "TYPE NAME SECONDS [DETAILS]",
+        ["lockdown remove"] = "DOMAIN KEY",
+        ["lockdown recovery"] = "",
+        ["lockdown heartbeat"] = "",
+        ["lockdown auto-answer"] = "on|off",
+        ["restore preflight"] = "",
+        ["amfi developer-mode-status"] = "",
+        ["backup2 cloud"] = "on|off",
+        ["backup2 erase-device"] = "DIRECTORY",
+        ["profile create-keybag"] = "PEM ORGANIZATION",
+        ["crash watch"] = "[NAME] --raw --output-format=FORMAT",
+        ["crash sysdiagnose"] = "OUTPUT --erase --timeout=SECONDS",
+        ["developer screenshot"] = "FILE --rsd=HOST,PORT",
+        ["apps install-record"] = "BUNDLE --rsd=HOST,PORT",
+        ["notification get-state"] = "NAME... --rsd=HOST,PORT",
+        ["notification set-state"] = "NAME STATE --post --no-post --rsd=HOST,PORT",
+        ["mounter list"] = "--rsd=HOST,PORT",
+        ["mounter lookup"] = "TYPE --rsd=HOST,PORT",
+        ["mounter query-developer-mode-status"] = "--rsd=HOST,PORT",
+        ["mounter query-nonce"] = "--image-type=TYPE --rsd=HOST,PORT",
+        ["mounter query-personalization-identifiers"] = "--rsd=HOST,PORT",
+        ["mounter query-personalization-manifest"] = "--rsd=HOST,PORT",
+        ["mounter roll-personalization-nonce"] = "--rsd=HOST,PORT",
+        ["mounter roll-cryptex-nonce"] = "--rsd=HOST,PORT",
+        ["mounter umount-developer"] = "--rsd=HOST,PORT",
+        ["mounter umount-personalized"] = "--rsd=HOST,PORT",
+        ["mounter mount-developer"] = "IMAGE SIGNATURE --rsd=HOST,PORT",
+        ["developer arbitration version"] = "--rsd=HOST,PORT",
+        ["developer arbitration check-in"] = "HOSTNAME --force --rsd=HOST,PORT",
+        ["developer arbitration check-out"] = "--rsd=HOST,PORT",
+        ["developer dvt applist"] = "--rsd=HOST,PORT",
+        ["developer dvt is-running-pid"] = "PID --rsd=HOST,PORT",
+        ["developer dvt process-id-for-bundle-id"] = "BUNDLE --rsd=HOST,PORT",
+        ["developer dvt name-for-uid"] = "UID --rsd=HOST,PORT",
+        ["developer dvt name-for-gid"] = "GID --rsd=HOST,PORT",
+        ["developer dvt trace-codes"] = "--rsd=HOST,PORT",
+        ["developer core-device list-directory"] = "DOMAIN PATH --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device read-file"] = "DOMAIN PATH --output=FILE --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device propose-empty-file"] = "DOMAIN PATH --file-permissions=MODE --uid=UID --gid=GID --creation-time=SECONDS --last-modification-time=SECONDS --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device create-directory"] = "DOMAIN PATH --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device remove-directory"] = "DOMAIN PATH --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device remove-file"] = "DOMAIN PATH --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device rename"] = "DOMAIN OLD NEW --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device create-symlink"] = "DOMAIN PATH TARGET --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device stat"] = "DOMAIN PATH --follow-symlinks --no-follow-symlinks --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device write-file"] = "DOMAIN PATH FILE --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device watch"] = "DOMAIN [PATH...] --identifier=ID --rsd=HOST,PORT",
+        ["developer core-device get-device-info"] = "--rsd=HOST,PORT",
+        ["developer core-device get-display-info"] = "--rsd=HOST,PORT",
+        ["developer core-device monitor-display-info"] = "--rsd=HOST,PORT",
+        ["developer core-device get-lockstate"] = "--rsd=HOST,PORT",
+        ["developer core-device query-mobilegestalt"] = "KEY... --rsd=HOST,PORT",
+        ["developer core-device list-apps"] = "--rsd=HOST,PORT",
+        ["developer core-device list-processes"] = "--rsd=HOST,PORT",
+        ["developer core-device stream-processes"] = "--rsd=HOST,PORT",
+        ["developer core-device uninstall"] = "BUNDLE --rsd=HOST,PORT",
+        ["developer core-device send-signal-to-process"] = "PID SIGNAL --rsd=HOST,PORT",
+        ["developer core-device fetch-app-icon"] = "BUNDLE FILE --width=POINTS --height=POINTS --scale=FACTOR --no-placeholder --rsd=HOST,PORT",
+        ["developer core-device screen-capture screenshot"] = "FILE --display-unique-id=ID --rsd=HOST,PORT",
+        ["developer core-device rotate"] = "[left|right] --rsd=HOST,PORT",
+        ["developer core-device user-interface-style"] = "[dark|light] --rsd=HOST,PORT",
+        ["developer core-device location available-scenarios"] = "--rsd=HOST,PORT",
+        ["developer core-device display get-media-support-info"] = "--rsd=HOST,PORT",
+        ["developer core-device display get-media-stream-server-status"] = "--rsd=HOST,PORT",
         ["afc shell"] = "--tool=NAME", ["apps afc"] = "BUNDLE --documents --tool=NAME", ["crash shell"] = "--tool=NAME",
         ["backup2 backup"] = "DIRECTORY --full --only=PRESET --only-regex=REGEX --patch-manifest --password=PASSWORD --unback",
         ["backup2 restore"] = "DIRECTORY --source=UDID --password=PASSWORD --copy --system --no-reboot --no-settings --remove --skip-apps",
@@ -30,6 +107,7 @@ internal sealed class Arguments
     private readonly List<string> positional = [];
     private readonly Dictionary<string,List<string>> options = new();
     internal string this[int index] => positional[index];
+    internal IReadOnlyList<string> Positionals => positional;
     internal string? Optional => positional.FirstOrDefault();
     internal string? Value(string key) => Values(key).LastOrDefault();
     internal string[] Values(string key) => options.TryGetValue(key, out var values) ? values.ToArray() : [];
@@ -46,9 +124,10 @@ internal sealed class Arguments
         {
             string arg = args[i];
             if (!literal && arg == "--") { literal = true; continue; }
-            if (literal || !arg.StartsWith('-')) { positional.Add(arg); continue; }
+            if (literal || !arg.StartsWith('-') || (arg.Length > 1 && char.IsDigit(arg[1]))) { positional.Add(arg); continue; }
             string[] pair = arg.Split('=', 2);
-            string key = pair[0] switch { "-f" => "--filter", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
+            string key = pair[0] switch { "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "crash watch" => "--raw",
+                "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command == "crash sysdiagnose" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
             if (!allowed.TryGetValue(key, out var form)) throw new ArgumentException($"Unknown option {key} for {Command}.");
             if (!options.TryGetValue(key, out var list)) options[key] = list = [];
             if (!form.Contains('=')) { if (pair.Length > 1) throw new ArgumentException($"{key} takes no value."); continue; }
@@ -57,7 +136,7 @@ internal sealed class Arguments
             list.Add(v);
         }
         var parameters = spec.Where(s => !s.StartsWith("--")).ToArray();
-        if (positional.Count < parameters.Count(p => !p.StartsWith('[')) || positional.Count > parameters.Length)
+        if (positional.Count < parameters.Count(p => !p.StartsWith('[')) || (positional.Count > parameters.Length && parameters.LastOrDefault()?.TrimEnd(']').EndsWith("...", StringComparison.Ordinal) != true))
             throw new ArgumentException($"Usage: {Command} {Commands[Command]}");
     }
 }

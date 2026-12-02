@@ -1,6 +1,8 @@
 namespace iMobileDevice.Managed.RemoteXpc;
 
 using System.Globalization;
+using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.Services;
 using iMobileDevice.Managed.Tunnel;
 
 public sealed record RsdServiceEntry(
@@ -112,10 +114,45 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
         return entry;
     }
 
+    internal IReadOnlyList<object?> GetFeatures(string serviceName) =>
+        GetService(serviceName).Properties.GetValueOrDefault("Features") as List<object?> ?? [];
+
+    internal void RequireFeature(string serviceName, string feature)
+    {
+        var features = GetFeatures(serviceName);
+        if (features.Count > 0 && !features.Contains(feature)) throw new NotSupportedException($"{serviceName} does not advertise {feature}.");
+    }
+
     public Task<Stream> ConnectToServiceAsync(string serviceName, CancellationToken cancellationToken = default)
     {
         RsdServiceEntry entry = GetService(serviceName);
         return openPort(entry.Port, cancellationToken);
+    }
+
+    internal async Task<RemoteXpcConnection> OpenMessageServiceAsync(string name, CancellationToken token) =>
+        await RemoteXpcConnection.OpenAsync(await ConnectToServiceAsync(name, token).ConfigureAwait(false), true, token).ConfigureAwait(false);
+
+    /// <summary>Connects to a Lockdown-compatible RSD service and consumes both check-in acknowledgements.</summary>
+    public async Task<Stream> OpenCheckedServiceAsync(string serviceName, CancellationToken cancellationToken = default)
+    {
+        var stream = await ConnectToServiceAsync(serviceName, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var wire = new PlistServiceWire(stream);
+            var checkin = await wire.ExchangeDictionaryAsync(new PlistDictionary {
+                ["Label"] = "iMobileDevice.Managed", ["ProtocolVersion"] = "2", ["Request"] = "RSDCheckin"
+            }, cancellationToken).ConfigureAwait(false);
+            Validate(checkin, "RSDCheckin");
+            Validate((await wire.ReceiveAsync(cancellationToken).ConfigureAwait(false)).AsDictionary(), "StartService");
+            return stream;
+        }
+        catch { await stream.DisposeAsync().ConfigureAwait(false); throw; }
+
+        void Validate(PlistDictionary reply, string request)
+        {
+            if (reply.GetString("Error") is { } error) throw new IOException($"{serviceName}: {error}");
+            if (reply.GetString("Request") != request) throw new InvalidDataException($"Expected {request} from {serviceName}.");
+        }
     }
 
     private static async Task<Dictionary<string, object?>> WaitForNonEmptyDictAsync(

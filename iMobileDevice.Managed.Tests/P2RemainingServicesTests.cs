@@ -592,10 +592,68 @@ public class P2RemainingServicesTests
     [Fact]
     public async Task DoctorRecognizesMountedPersonalizedImageWithEmptyLookupSignature()
     {
-        using var stream = new ScriptedStream([..FrameXmlPlist(new PlistDictionary { ["ImageSignature"] = new PlistArray() }),
-            ..FrameXmlPlist(new PlistDictionary { ["EntryList"] = new PlistArray { new PlistDictionary { ["DiskImageType"] = "Personalized" } } })]);
-        Assert.True(await iMobileDevice.Tools.Doctor.IsImageMountedAsync(stream, "Personalized", default));
-        Assert.Equal(new[] { "LookupImage", "CopyDevices" }, ReadAllPlistFrames(stream.WrittenBytes).Select(r => r.GetString("Command")));
+        using var lookup = new ScriptedStream(FrameXmlPlist(new PlistDictionary { ["ImageSignature"] = new PlistArray() }));
+        using var list = new ScriptedStream(FrameXmlPlist(new PlistDictionary { ["EntryList"] = new PlistArray { new PlistDictionary { ["DiskImageType"] = "Personalized" } } }));
+        var streams = new Queue<Stream>([lookup, list]);
+        Assert.True(await new MobileImageMounterClient(_ => Task.FromResult(streams.Dequeue())).IsMountedAsync("Personalized"));
+        Assert.Equal("LookupImage", ReadAllPlistFrames(lookup.WrittenBytes).Single().GetString("Command"));
+        Assert.Equal("CopyDevices", ReadAllPlistFrames(list.WrittenBytes).Single().GetString("Command"));
+    }
+
+    [Fact]
+    public async Task OldMounterReopensAfterUnknownCopyDevicesAndUnwrapsSignature()
+    {
+        using var unsupported = new ScriptedStream(FrameXmlPlist(new PlistDictionary { ["Error"] = "UnknownCommand" }));
+        using var lookup = new ScriptedStream(FrameXmlPlist(new PlistDictionary { ["ImageSignature"] = new PlistArray { new byte[] { 12 } } }));
+        var sockets = new Queue<Stream>([unsupported, lookup]);
+        var image = (await new MobileImageMounterClient(_ => Task.FromResult(sockets.Dequeue())).ListImagesAsync()).Single().AsDictionary();
+        Assert.True(image.GetBoolean("IsMounted"));
+        Assert.Equal(new byte[] { 12 }, image.GetData("ImageSignature"));
+        Assert.Equal("Developer", ReadAllPlistFrames(lookup.WrittenBytes).Single().GetString("ImageType"));
+        Assert.Empty(sockets);
+    }
+
+    [Fact]
+    public async Task ClassicImageUploadWaitsForAckThenWritesBytesBeforeMount()
+    {
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            byte[] image = [42, 43, 44], signature = [3, 4];
+            string dmg = Path.Combine(temp.FullName, "Developer.dmg");
+            await File.WriteAllBytesAsync(dmg, image);
+            await File.WriteAllBytesAsync(dmg + ".signature", signature);
+            using var lookup = new ScriptedStream(FrameXmlPlist(new PlistDictionary { ["ImagePresent"] = false }));
+            using var list = new ScriptedStream(FrameXmlPlist(new PlistDictionary { ["EntryList"] = new PlistArray() }));
+            var complete = FrameXmlPlist(new PlistDictionary { ["Status"] = "Complete" });
+            using var upload = new ScriptedStream([.. FrameXmlPlist(new PlistDictionary { ["Status"] = "ReceiveBytesAck" }), .. complete, .. complete]);
+            var sockets = new Queue<Stream>([lookup, list, upload]);
+            await new MobileImageMounterClient(_ => Task.FromResult(sockets.Dequeue())).MountDeveloperAsync(dmg, dmg + ".signature");
+            var content = upload.WrittenBytes;
+            int endFrame = 4 + BinaryPrimitives.ReadInt32BigEndian(content);
+            var first = Assert.Single(ReadAllPlistFrames(content[..endFrame]));
+            Assert.Equal("ReceiveBytes", first.GetString("Command"));
+            Assert.Equal(image.Length, first.GetInt64("ImageSize"));
+            Assert.Equal(image, content[endFrame..(endFrame + image.Length)]);
+            var last = Assert.Single(ReadAllPlistFrames(content[(endFrame + image.Length)..]));
+            Assert.Equal("MountImage", last.GetString("Command"));
+            Assert.Equal(signature, last.GetData("ImageSignature"));
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Fact]
+    public async Task ScreenshotrNegotiatesDeviceVersionBeforeRequestAndPreservesImageBytes()
+    {
+        byte[] photo = [0x49, 0x49, 0x2a, 0];
+        using var stream = new ScriptedStream([..FrameXmlPlist(new PlistArray { "DLMessageVersionExchange", 400, 0 }),
+            ..FrameXmlPlist(new PlistArray { "DLMessageDeviceReady" }),
+            ..FrameXmlPlist(new PlistArray { "DLMessageProcessMessage", new PlistDictionary { ["MessageType"] = "ScreenShotReply", ["ScreenShotData"] = photo } })]);
+        Assert.Equal(photo, await DeviceServiceOperations.ReadScreenshotAsync(stream, default));
+        using var written = new MemoryStream(stream.WrittenBytes);
+        var wire = new PlistServiceWire(written);
+        Assert.Equal(400, (await wire.ReceiveAsync(default)).AsArray()[2].AsInt64());
+        Assert.Equal("ScreenShotRequest", (await wire.ReceiveAsync(default)).AsArray()[1].AsDictionary().GetString("MessageType"));
     }
 
     private static byte[] FrameOsTracePlist(byte msgType, PlistNode node) =>

@@ -8,7 +8,7 @@ using iMobileDevice.Managed.Lockdown;
 /// Pure managed client for reading, pulling, and clearing device crash reports via
 /// <c>com.apple.crashreportcopymobile</c> (and optional <c>com.apple.crashreportmover</c> flush).
 /// </summary>
-public sealed class CrashReportsClient : IAsyncDisposable
+public sealed partial class CrashReportsClient : IAsyncDisposable
 {
     public const string CopyServiceName = "com.apple.crashreportcopymobile";
     public const string MoverServiceName = "com.apple.crashreportmover";

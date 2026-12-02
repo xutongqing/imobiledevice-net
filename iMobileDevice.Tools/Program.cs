@@ -40,6 +40,11 @@ internal static class Program
         if (args.Value("--usbmux") is { } address) Environment.SetEnvironmentVariable("USBMUXD_SOCKET_ADDRESS",
             !Path.IsPathRooted(address) && !address.StartsWith("UNIX:", StringComparison.OrdinalIgnoreCase) &&
             !address.StartsWith("TCP:", StringComparison.OrdinalIgnoreCase) && address.Contains(':') ? "TCP:" + address : address);
+        if (command == "profile create-keybag")
+        {
+            await DeviceCommands.CreateKeybagAsync(args[0], args[1], token);
+            return 0;
+        }
         var mux = new UsbmuxdClient();
         if (command == "doctor") return await Doctor.RunAsync(args, mux, token);
         if (command.StartsWith("bonjour "))
@@ -88,6 +93,48 @@ internal static class Program
         await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command != "lockdown unpair", cancellationToken: token);
         switch (command)
         {
+            case "activation state": Console.WriteLine(await lockdown.GetActivationStateAsync(token)); break;
+            case "activation activate": await lockdown.ActivateAsync(!args.Has("--now"), PromptForActivationAsync, token); break;
+            case "activation deactivate": await lockdown.DeactivateAsync(token); break;
+            case "activation itunes": await lockdown.SetValueAsync(true, "iTunesHasConnected", cancellationToken: token); break;
+            case "amfi developer-mode-status": Json(await lockdown.GetDeveloperModeStatusAsync(token)); break;
+            case var _ when command.StartsWith("idam "):
+                await using (var stream = await lockdown.ConnectToServiceAsync(DeviceServiceOperations.IdamService, cancellationToken: token))
+                    await DeviceCommands.IdamAsync(args, stream, token);
+                break;
+            case "companion list": DeviceCommands.Print(await DeviceServiceOperations.ListCompanionsAsync(lockdown, token)); break;
+            case "power-assertion":
+                await DeviceServiceOperations.HoldPowerAssertionAsync(lockdown, args[0], args[1], TimeSpan.FromSeconds(int.Parse(args[2])),
+                    args.Positionals.ElementAtOrDefault(3), token); break;
+            case "lockdown heartbeat": await DeviceServiceOperations.RunHeartbeatAsync(lockdown, token); break;
+            case "lockdown auto-answer": await lockdown.SetAutoAnswerAsync(DeviceCommands.OnOff(args[0]), token); break;
+            case "lockdown recovery": DeviceCommands.Print(await lockdown.EnterRecoveryAsync(token)); break;
+            case "lockdown remove": DeviceCommands.Print(await lockdown.RemovePropertyAsync(args[0], args[1], token)); break;
+            case "restore preflight": DeviceCommands.Print((await lockdown.GetRestorePreflightAsync(token)).ToDictionary(k => k.Key, k => DeviceCommands.Value(k.Value))); break;
+            case "backup2 cloud": await new MobileBackupClient(lockdown).SetCloudBackupAsync(DeviceCommands.OnOff(args[0]), token); break;
+            case "backup2 erase-device": await new MobileBackupClient(lockdown).EraseDeviceAsync(args[0], token); break;
+            case "developer screenshot": await File.WriteAllBytesAsync(args[0], await DeviceServiceOperations.TakeScreenshotAsync(lockdown, token), token); break;
+            case var _ when command.StartsWith("developer arbitration "):
+                await DeviceCommands.ArbitrationAsync(args, await lockdown.ConnectToServiceAsync(DeviceArbitrationClient.ServiceName, cancellationToken: token), token); break;
+            case var _ when command.StartsWith("mounter "):
+                await DeviceCommands.MounterAsync(args, new MobileImageMounterClient(lockdown), token); break;
+            case "crash sysdiagnose":
+                Console.Error.WriteLine("Briefly press Power, Volume Up and Volume Down together on the device.");
+                await using (var reports = await CrashReportsClient.ConnectAsync(lockdown, cancellationToken: token))
+                    await reports.PullNewSysdiagnoseAsync(lockdown, args[0], args.Has("--erase"),
+                        args.Value("--timeout") is { } timeout ? TimeSpan.FromSeconds(double.Parse(timeout, CultureInfo.InvariantCulture)) : null, token);
+                break;
+            case "crash watch":
+                string format = args.Value("--output-format") ?? "text";
+                if (format is not ("json" or "text")) throw new ArgumentException("Expected json or text.");
+                await using (var reports = await CrashReportsClient.ConnectAsync(lockdown, cancellationToken: token))
+                    await foreach (var report in reports.WatchReportsAsync(lockdown, args.Optional, token))
+                    {
+                        if (format == "json" && args.Has("--raw")) Json(new { content = report.RawText });
+                        else if (format == "json") Json(new { name = report.AppName, bug_type = int.TryParse(report.BugType, out var bug) ? (int?)bug : null, timestamp = report.Timestamp, incident_id = report.IncidentId, bug_type_str = report.BugType });
+                        else Console.WriteLine(args.Has("--raw") ? report.RawText : $"{report.Timestamp} {report.AppName} ({report.BugType}): {report.TerminationReason ?? report.ExceptionType}");
+                    }
+                break;
             case "lockdown unpair": await lockdown.UnpairAsync(args.Optional, token); break;
             case "lockdown date": Console.WriteLine((await lockdown.GetDateAsync(token)).ToString("yyyy-MM-dd HH:mm:ss.FFFFFF")); break;
             case "lockdown locale":
@@ -132,7 +179,7 @@ internal static class Program
                 break;
             case "lockdown start-tunnel":
                 await ExternalTunnel.RunAsync(lockdown, args.Has("--script-mode"), token); break;
-            case var _ when command.StartsWith("remote "):
+            case var _ when command.StartsWith("remote ") || command.StartsWith("developer core-device ") || command.StartsWith("notification ") || command.StartsWith("cryptex ") || command == "apps install-record":
                 await using (var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token)))
                 await using (var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token)) await RemoteAsync(args, rsd, token);
                 break;
@@ -151,6 +198,29 @@ internal static class Program
     private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {
         if (args.Command == "remote rsd-info") Json(rsd.Handshake);
+        else if (args.Command.StartsWith("developer core-device ")) await DeviceCommands.CoreAsync(args, rsd, token);
+        else if (args.Command.StartsWith("cryptex ")) await DeviceCommands.CryptexAsync(args, new CryptexClient(rsd), token);
+        else if (args.Command.StartsWith("idam "))
+        {
+            await using var stream = await rsd.OpenCheckedServiceAsync(DeviceServiceOperations.IdamService + ".shim.remote", token);
+            await DeviceCommands.IdamAsync(args, stream, token);
+        }
+        else if (args.Command.StartsWith("mounter ")) await DeviceCommands.MounterAsync(args, new MobileImageMounterClient(rsd), token);
+        else if (args.Command.StartsWith("developer arbitration "))
+            await DeviceCommands.ArbitrationAsync(args, await rsd.ConnectToServiceAsync(DeviceArbitrationClient.ServiceName, token), token);
+        else if (args.Command == "developer screenshot")
+        {
+            await using var stream = await rsd.ConnectToServiceAsync("com.apple.mobile.screenshotr", token);
+            await File.WriteAllBytesAsync(args[0], await DeviceServiceOperations.ReadScreenshotAsync(stream, token), token);
+        }
+        else if (args.Command == "apps install-record")
+        {
+            var record = await RemoteDeviceServices.GetInstallRecordAsync(rsd, args[0], token);
+            DeviceCommands.Print(new { db_uuid = record.DatabaseUuid, db_sequence = record.DatabaseSequence, install_path = record.InstallPath, persistent_identifier = record.PersistentIdentifier });
+        }
+        else if (args.Command == "notification get-state") DeviceCommands.Print(await RemoteDeviceServices.GetNotificationStatesAsync(rsd, args.Positionals, token));
+        else if (args.Command == "notification set-state")
+            await RemoteDeviceServices.HoldNotificationStateAsync(rsd, args[0], decimal.Parse(args[1], NumberStyles.Integer, CultureInfo.InvariantCulture), !args.Has("--no-post"), token);
         else if (args.Command == "remote service")
         {
             var stream = await rsd.ConnectToServiceAsync(args[0], token);
@@ -164,7 +234,16 @@ internal static class Program
     {
         if (args.Command.EndsWith(" shell")) await ServiceShell.RunAsync(dvt, token);
         else if (args.Command.EndsWith(" screenshot")) await File.WriteAllBytesAsync(args[0], await dvt.TakeScreenshotAsync(token), token);
-        else await Sysmon.RunAsync(args, dvt, token);
+        else switch (args.Command)
+        {
+            case "developer dvt applist": DeviceCommands.Print(await dvt.ListApplicationsAsync(token)); break;
+            case "developer dvt is-running-pid": Json(await dvt.IsProcessRunningAsync(int.Parse(args[0]), token)); break;
+            case "developer dvt name-for-uid": Console.WriteLine(await dvt.GetUserNameAsync(int.Parse(args[0]), token)); break;
+            case "developer dvt name-for-gid": Console.WriteLine(await dvt.GetGroupNameAsync(int.Parse(args[0]), token)); break;
+            case "developer dvt process-id-for-bundle-id": Json(await dvt.GetApplicationProcessIdAsync(args[0], token) ?? 0); break;
+            case "developer dvt trace-codes": Json((await dvt.GetTraceCodesAsync(token)).ToDictionary(k => $"0x{k.Key:x}", k => k.Value)); break;
+            default: await Sysmon.RunAsync(args, dvt, token); break;
+        }
     }
 
     private static async Task ProfileAsync(Arguments args, LockdownClient lockdown, CancellationToken token)

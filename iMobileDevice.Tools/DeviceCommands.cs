@@ -1,0 +1,197 @@
+namespace iMobileDevice.Tools;
+
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.RemoteXpc;
+using iMobileDevice.Managed.Services;
+
+internal static class DeviceCommands
+{
+    private static readonly JsonSerializerOptions JsonOptions = new() { Converters = { new HexConverter() } };
+    private sealed class HexConverter : JsonConverter<byte[]>
+    {
+        public override byte[] Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) => throw new NotSupportedException();
+        public override void Write(Utf8JsonWriter writer, byte[] data, JsonSerializerOptions options)
+        {
+            writer.WriteStartObject(); writer.WriteString("$hex", Hex(data)); writer.WriteEndObject();
+        }
+    }
+    private static string Hex(byte[] data) => Convert.ToHexString(data).ToLowerInvariant();
+    internal static object? Value(PlistNode? node) => node switch
+    {
+        null => null, PlistDictionary d => d.ToDictionary(kv => kv.Key, kv => Value(kv.Value)),
+        PlistArray a => a.Select(Value).ToArray(), PlistData d => d.Value, PlistBoolean b => b.Value,
+        PlistInteger i when i.IsUnsigned => i.UInt64Value, PlistInteger i => i.Int64Value,
+        PlistReal r => r.Value, PlistString s => s.Value, PlistDate d => d.Value, PlistUid uid => uid.Value,
+        _ => throw new InvalidDataException("Unknown property list value.")
+    };
+    internal static void Print(object? value) => Console.WriteLine(JsonSerializer.Serialize(value is PlistNode n ? Value(n) : value, JsonOptions));
+    internal static bool OnOff(string value) => value.ToLowerInvariant() switch { "on" => true, "off" => false, _ => throw new ArgumentException("Expected on or off.") };
+
+    internal static async Task CreateKeybagAsync(string path, string organization, CancellationToken token)
+    {
+        using var id = MobileConfigClient.CreateSupervisionIdentity(organization);
+        using var key = id.GetRSAPrivateKey()!;
+        var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, Path.GetRandomFileName());
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        await using (var stream = new FileStream(temp, options))
+        {
+            try
+            {
+                var pem = Encoding.ASCII.GetBytes(key.ExportRSAPrivateKeyPem() + "\n" + id.ExportCertificatePem() + "\n");
+                try { await stream.WriteAsync(pem, token); } finally { CryptographicOperations.ZeroMemory(pem); }
+            }
+            catch { stream.Close(); File.Delete(temp); throw; }
+        }
+        try { File.Move(temp, path); } finally { File.Delete(temp); }
+    }
+
+    internal static async Task IdamAsync(Arguments args, Stream stream, CancellationToken token)
+    {
+        bool? enabled = args.Command == "idam configuration-inquiry" ? null : args.Command == "idam enable";
+        var reply = await DeviceServiceOperations.ConfigureIdamAsync(stream, enabled, token);
+        if (!enabled.HasValue) Print(reply);
+    }
+
+    internal static async Task CryptexAsync(Arguments a, CryptexClient client, CancellationToken token)
+    {
+        ulong? Number(string key) => a.Value(key) is { } value ? ulong.Parse(value, CultureInfo.InvariantCulture) : null;
+        switch (a.Command)
+        {
+            case "cryptex list": Print((await client.ListAsync(token)).Select(c => new { identifier = c.Identifier, version = c.Version })); break;
+            case "cryptex personalization-identifiers": Print(await client.GetPersonalizationIdentifiersAsync(token)); break;
+            case "cryptex nonce": Print(await client.GetNonceAsync(Number("--nonce-domain"), Number("--nonce-domain-handle"), token)); break;
+            case "cryptex roll-nonce": await client.RollNonceAsync(Number("--nonce-domain"), Number("--nonce-domain-handle"), token); break;
+            case "cryptex uninstall": await client.UninstallAsync(a[0], a.Value("--version"), token); break;
+        }
+    }
+
+    internal static async Task MounterAsync(Arguments a, MobileImageMounterClient client, CancellationToken token)
+    {
+        switch (a.Command)
+        {
+            case "mounter list":
+                var images = await client.ListImagesAsync(token);
+                foreach (var image in images.OfType<PlistDictionary>())
+                    if (image.GetData("ImageSignature") is { } bytes) image["ImageSignature"] = Hex(bytes);
+                Print(images); break;
+            case "mounter lookup":
+                if (await client.LookupImageAsync(a[0], token) is { } signature) Print(signature);
+                else Console.Error.WriteLine($"Disk image of type {a[0]} is not mounted.");
+                break;
+            case "mounter query-developer-mode-status": Print(await client.GetDeveloperModeStatusAsync(token)); break;
+            case "mounter query-nonce": Print(await client.GetNonceAsync(a.Value("--image-type"), token)); break;
+            case "mounter query-personalization-identifiers": Print(await client.GetPersonalizationIdentifiersAsync(cancellationToken: token)); break;
+            case "mounter query-personalization-manifest": Print(await client.GetMountedManifestsAsync(token)); break;
+            case "mounter roll-personalization-nonce": case "mounter roll-cryptex-nonce":
+                await client.RollNonceAsync(a.Command == "mounter roll-cryptex-nonce", token); break;
+            case "mounter umount-developer": case "mounter umount-personalized":
+                await client.UnmountAsync(a.Command == "mounter umount-personalized", token); break;
+            case "mounter mount-developer": await client.MountDeveloperAsync(a[0], a[1], token); break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+
+    internal static async Task CoreAsync(Arguments a, RemoteServiceDiscoveryClient rsd, CancellationToken token)
+    {
+        var client = new CoreDeviceClient(rsd);
+        float Dimension(string key, float fallback) => a.Value(key) is { } s ? float.Parse(s, CultureInfo.InvariantCulture) : fallback;
+        switch (a.Command["developer core-device ".Length..])
+        {
+            case "get-device-info": Print(await client.GetDeviceInfoAsync(token)); break;
+            case "get-display-info": Print(await client.GetDisplayInfoAsync(token)); break;
+            case "get-lockstate": Print(await client.GetLockStateAsync(token)); break;
+            case "query-mobilegestalt": Print(await client.QueryMobileGestaltAsync(a.Positionals, token)); break;
+            case "monitor-display-info": await foreach (var update in client.WatchDisplaysAsync(token)) Print(update); break;
+            case "stream-processes": await foreach (var process in client.StreamProcessesAsync(token)) Print(process); break;
+            case "list-processes": Print(await client.ListProcessesAsync(token)); break;
+            case "list-apps": Print(await client.ListApplicationsAsync(token)); break;
+            case "uninstall": await client.UninstallAsync(a[0], token); break;
+            case "send-signal-to-process": Print(await client.SignalProcessAsync(int.Parse(a[0]), int.Parse(a[1]), token)); break;
+            case "fetch-app-icon": await File.WriteAllBytesAsync(a[1], await client.GetAppIconAsync(a[0], Dimension("--width",60), Dimension("--height",60),
+                Dimension("--scale",2), !a.Has("--no-placeholder"), token), token); break;
+            case "screen-capture screenshot": await File.WriteAllBytesAsync(a[0], await client.CaptureScreenshotAsync(a.Value("--display-unique-id"), token), token); break;
+            case "user-interface-style":
+                if (a.Optional == null) Print(await client.GetInterfaceStyleAsync(token)); else await client.SetInterfaceStyleAsync(a[0], token);
+                break;
+            case "rotate": Print(await client.RotateAsync(a.Optional ?? "left", token)); break;
+            case "display get-media-support-info": Print(await client.GetMediaSupportAsync(token)); break;
+            case "display get-media-stream-server-status": Print(await client.GetMediaStreamStatusAsync(token)); break;
+            case "location available-scenarios": Print(await client.GetLocationScenariosAsync(token)); break;
+            default: await CoreFilesAsync(a, rsd, token); break;
+        }
+    }
+
+    private static async Task CoreFilesAsync(Arguments a, RemoteServiceDiscoveryClient rsd, CancellationToken token)
+    {
+        var domain = a[0] switch
+        {
+            "appDataContainer" => CoreDeviceFileDomain.AppDataContainer, "appGroupDataContainer" => CoreDeviceFileDomain.AppGroupDataContainer,
+            "systemCrashLogs" => CoreDeviceFileDomain.SystemCrashLogs, "temporary" => CoreDeviceFileDomain.Temporary,
+            _ => throw new ArgumentException("Unknown CoreDevice file domain.")
+        };
+        var files = new CoreDeviceFiles(rsd, domain, a.Value("--identifier") ?? "");
+        long? Seconds(string key) => a.Value(key) is { } s ? long.Parse(s, CultureInfo.InvariantCulture) : null;
+        switch (a.Command["developer core-device ".Length..])
+        {
+            case "list-directory": Print(await files.ListDirectoryAsync(a[1], token)); break;
+            case "propose-empty-file":
+                await files.ProposeEmptyFileAsync(a[1], a.Number("--file-permissions",420), a.Number("--uid",501), a.Number("--gid",501),
+                    Seconds("--creation-time"), Seconds("--last-modification-time"), token); break;
+            case "create-directory": await files.CreateDirectoryAsync(a[1], token); break;
+            case "remove-directory": await files.RemoveDirectoryAsync(a[1], token); break;
+            case "remove-file": await files.RemoveFileAsync(a[1], token); break;
+            case "rename": await files.RenameAsync(a[1], a[2], token); break;
+            case "create-symlink": await files.CreateSymlinkAsync(a[1], a[2], token); break;
+            case "stat":
+                var attributes = await files.GetAttributesAsync(a[1], !a.Has("--no-follow-symlinks"), token);
+                foreach (string key in new[] { "creationTime", "modificationTime", "accessTime" })
+                    if (attributes[key] is System.Text.Json.Nodes.JsonValue v && v.TryGetValue<double>(out var seconds))
+                        attributes[key] = PlistDate.AppleEpoch.AddSeconds(seconds);
+                Print(attributes); break;
+            case "read-file":
+                if (a.Value("--output") is { } output)
+                {
+                    string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetRandomFileName());
+                    try
+                    {
+                        await using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                            await files.CopyFileToAsync(a[1], stream, token);
+                        File.Move(temp, output, true);
+                    }
+                    finally { File.Delete(temp); }
+                }
+                else await files.CopyFileToAsync(a[1], Console.OpenStandardOutput(), token);
+                break;
+            case "write-file":
+                await using (var input = File.OpenRead(a[2])) await files.WriteFileAsync(a[1], input, token);
+                break;
+            case "watch":
+                await foreach (var change in files.WatchAsync(a.Positionals.Skip(1), token))
+                    Print(new { @event = change.EventType, path = change.RelativePath });
+                break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+
+    internal static async Task ArbitrationAsync(Arguments a, Stream stream, CancellationToken token)
+    {
+        await using var client = new DeviceArbitrationClient(stream);
+        switch (a.Command)
+        {
+            case "developer arbitration version": Print(await client.GetVersionAsync(token)); break;
+            case "developer arbitration check-in":
+                await client.CheckInAsync(a[0], a.Has("--force"), token);
+                await Task.Delay(Timeout.Infinite, token); break;
+            case "developer arbitration check-out": await client.CheckOutAsync(token); break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+}

@@ -22,6 +22,8 @@ public sealed record IpsCrashReport(
     bool IsJsonIps,
     string RawText)
 {
+    public string? IncidentId { get; init; }
+
     /// <summary>
     /// Parses either a modern iOS <c>.ips</c> report (JSON metadata line + JSON body) or a legacy key-value text crash log.
     /// </summary>
@@ -123,7 +125,7 @@ public sealed record IpsCrashReport(
                 TerminationReason: terminationReason,
                 FaultingThread: faultingThread,
                 IsJsonIps: true,
-                RawText: rawText);
+                RawText: rawText) { IncidentId = GetString(header, "incident_id") };
             return true;
         }
         catch (JsonException)
@@ -134,6 +136,7 @@ public sealed record IpsCrashReport(
 
     private static IpsCrashReport ParseLegacyText(string content, string? fileName)
     {
+        string? incident = null;
         string? appName = null;
         string? appVersion = null;
         string? bundleId = null;
@@ -164,6 +167,7 @@ public sealed record IpsCrashReport(
 
             switch (key)
             {
+                case "Incident Identifier": incident = value; break;
                 case "Process":
                     int openBracket = value.IndexOf('[');
                     if (openBracket > 0)
@@ -226,7 +230,7 @@ public sealed record IpsCrashReport(
             TerminationReason: terminationReason,
             FaultingThread: faultingThread,
             IsJsonIps: false,
-            RawText: content);
+            RawText: content) { IncidentId = incident };
     }
 
     private static string? GetString(JsonElement obj, string property) =>
