@@ -149,7 +149,9 @@ public sealed class DtxConnection : IAsyncDisposable
 
         if ((reply.Flags & 0xFF) == FlagError)
         {
-            throw new InvalidOperationException($"DTX invocation '{selector}' on channel {channelCode} returned error: {reply.Payload}");
+            var error = reply.Payload as Dictionary<string, object?>;
+            var info = error?.GetValueOrDefault("NSUserInfo") as Dictionary<string, object?>;
+            throw new InvalidOperationException($"DTX invocation '{selector}' on channel {channelCode}: {info?.GetValueOrDefault("NSLocalizedDescription") ?? reply.Payload}");
         }
         return reply;
     }
@@ -233,7 +235,7 @@ public sealed class DtxConnection : IAsyncDisposable
 
                 case DtxAuxArgKind.Int64:
                 {
-                    BinaryPrimitives.WriteUInt32LittleEndian(u4, 4);
+                    BinaryPrimitives.WriteUInt32LittleEndian(u4, 6);
                     inner.Write(u4);
                     BinaryPrimitives.WriteInt64LittleEndian(u8, Convert.ToInt64(arg.Value));
                     inner.Write(u8);
@@ -323,13 +325,16 @@ public sealed class DtxConnection : IAsyncDisposable
                     continue;
                 }
 
-                DtxMessage message = ParseCompleteMessage(channelCode, identifier, conversationIndex, expectsReply, fullPayload);
+                // Incoming dispatches use the negated local channel number. Other channels may
+                // carry private auxiliary types which none of our active subscriptions consume.
+                subscribers.TryGetValue(unchecked(0u - channelCode), out var subscriber);
+                DtxMessage message = ParseCompleteMessage(channelCode, identifier, conversationIndex, expectsReply, fullPayload,
+                    conversationIndex == 0 && subscriber != null);
                 if (conversationIndex >= 1 && pendingReplies.TryRemove(identifier, out var waiter))
                 {
                     waiter.TrySetResult(message);
                 }
-                // Device-initiated messages carry the negated local channel number.
-                if (conversationIndex == 0 && subscribers.TryGetValue(unchecked(0u - channelCode), out var subscriber))
+                if (conversationIndex == 0 && subscriber != null)
                 {
                     subscriber.Writer.TryWrite(message);
                 }
@@ -375,7 +380,7 @@ public sealed class DtxConnection : IAsyncDisposable
         uint identifier,
         uint conversationIndex,
         bool expectsReply,
-        byte[] fullPayload)
+        byte[] fullPayload, bool decodeArguments)
     {
         if (fullPayload.Length < PayloadHeaderSize)
         {
@@ -399,7 +404,45 @@ public sealed class DtxConnection : IAsyncDisposable
                 : objSpan.ToArray();
         }
 
-        return new DtxMessage(channelCode, identifier, conversationIndex, flags, expectsReply, payloadObj, Array.Empty<object?>());
+        var arguments = !decodeArguments || auxLen == 0 || (flags & 0xff) != FlagDispatch ? Array.Empty<object?>() :
+            DecodeArguments(fullPayload.AsMemory(auxStart, checked((int)auxLen)));
+        return new DtxMessage(channelCode, identifier, conversationIndex, flags, expectsReply, payloadObj, arguments);
+    }
+
+    internal static object?[] DecodeArguments(ReadOnlyMemory<byte> bytes)
+    {
+        var span = bytes.Span;
+        if (span.Length < 16 || (BinaryPrimitives.ReadUInt32LittleEndian(span) & 0xff) != 0xf0 ||
+            BinaryPrimitives.ReadUInt64LittleEndian(span[8..]) != (ulong)(span.Length - 16))
+            throw new InvalidDataException("Invalid DTX auxiliary dictionary.");
+        int offset = 16;
+        ReadOnlySpan<byte> Take(int length)
+        {
+            if (length < 0 || length > bytes.Length - offset) throw new InvalidDataException("Truncated DTX argument.");
+            var field = bytes.Span.Slice(offset, length);
+            offset += length;
+            return field;
+        }
+        int Int32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+        var arguments = new List<object?>();
+        while (offset < bytes.Length)
+        {
+            // Named auxiliary dictionaries carry metadata, not positional dispatch arguments.
+            if ((Int32() & 0xff) != 10) return [];
+            switch (Int32() & 0xff)
+            {
+                case 1: arguments.Add(System.Text.Encoding.UTF8.GetString(Take(Int32()))); break;
+                case 2:
+                    var buffer = Take(Int32());
+                    arguments.Add(buffer.IsEmpty ? null : NsKeyedArchiver.Unarchive(buffer)); break;
+                case 3: arguments.Add(Int32()); break;
+                case 4: case 6: arguments.Add(BinaryPrimitives.ReadInt64LittleEndian(Take(8))); break;
+                case 9: arguments.Add(BinaryPrimitives.ReadDoubleLittleEndian(Take(8))); break;
+                case 10: arguments.Add(null); break;
+                default: throw new InvalidDataException("Invalid DTX argument type.");
+            }
+        }
+        return arguments.ToArray();
     }
 
     public async ValueTask DisposeAsync()

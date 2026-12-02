@@ -6,7 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Dvt;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 using iMobileDevice.Managed.Services;
@@ -51,6 +51,17 @@ internal static class DeviceCommands
             catch { stream.Close(); File.Delete(temp); throw; }
         }
         try { File.Move(temp, path); } finally { File.Delete(temp); }
+    }
+
+    internal static async Task LocationAsync(Arguments a, LocationSimulation location, bool hold, CancellationToken token)
+    {
+        switch (a.Command.Split(' ')[^1])
+        {
+            case "clear": await location.ClearAsync(token); return;
+            case "set": await location.SetAsync(double.Parse(a[0], CultureInfo.InvariantCulture), double.Parse(a[1], CultureInfo.InvariantCulture), token); break;
+            case "play": await location.PlayAsync(a[0], a.Positionals.Count > 1 ? int.Parse(a[1]) : 0, a.Has("--disable-sleep"), token); break;
+        }
+        if (hold) await Task.Delay(Timeout.Infinite, token);
     }
 
     internal static async Task IdamAsync(Arguments args, Stream stream, CancellationToken token)
@@ -105,12 +116,30 @@ internal static class DeviceCommands
         float Dimension(string key, float fallback) => a.Value(key) is { } s ? float.Parse(s, CultureInfo.InvariantCulture) : fallback;
         switch (a.Command["developer core-device ".Length..])
         {
+            case "copy":
+                await new CoreDevicePasteboard(rsd).SetTextAsync(a.Optional ?? await Console.In.ReadToEndAsync(token), a.Value("--pasteboard") ?? "general", token);
+                break;
+            case "paste":
+                var snapshot = await new CoreDevicePasteboard(rsd).GetAsync(a.Value("--pasteboard") ?? "general", token: token);
+                if (a.Has("--raw")) Print(snapshot); else Console.Write(CoreDevicePasteboard.ReadText(snapshot));
+                break;
+            case "hid button": await new CoreDeviceHid(rsd).SendButtonAsync(a[0], ButtonState(a.Positionals.ElementAtOrDefault(1)), token); break;
+            case "hid raw-button": await new CoreDeviceHid(rsd).SendButtonAsync(checked((ushort)Unsigned(a[0])), checked((ushort)Unsigned(a[1])),
+                ButtonState(a.Positionals.ElementAtOrDefault(2)), token: token); break;
+            case "universal-hid-service list-connected": Print(await new CoreDeviceHid(rsd).ListConnectedAsync(token)); break;
+            case "universal-hid-service send-report":
+                await new CoreDeviceHid(rsd).SendReportAsync(Unsigned(a[0]), Convert.FromHexString(string.Concat(a[1].Where(c => !char.IsWhiteSpace(c)))), token);
+                break;
             case "get-device-info": Print(await client.GetDeviceInfoAsync(token)); break;
             case "get-display-info": Print(await client.GetDisplayInfoAsync(token)); break;
             case "get-lockstate": Print(await client.GetLockStateAsync(token)); break;
             case "query-mobilegestalt": Print(await client.QueryMobileGestaltAsync(a.Positionals, token)); break;
             case "monitor-display-info": await foreach (var update in client.WatchDisplaysAsync(token)) Print(update); break;
-            case "stream-processes": await foreach (var process in client.StreamProcessesAsync(token)) Print(process); break;
+            case "stream-processes":
+                var processes = new List<object?>();
+                await foreach (var process in client.StreamProcessesAsync(token)) processes.Add(process);
+                Print(processes);
+                break;
             case "list-processes": Print(await client.ListProcessesAsync(token)); break;
             case "list-apps": Print(await client.ListApplicationsAsync(token)); break;
             case "uninstall": await client.UninstallAsync(a[0], token); break;
@@ -128,6 +157,15 @@ internal static class DeviceCommands
             default: await CoreFilesAsync(a, rsd, token); break;
         }
     }
+
+    private static HidButtonState ButtonState(string? state) => state switch
+    {
+        null or "press" => HidButtonState.Press, "down" => HidButtonState.Down, "up" => HidButtonState.Up, "canceled" => HidButtonState.Canceled,
+        _ => throw new ArgumentException($"Unknown button state {state}.")
+    };
+
+    private static ulong Unsigned(string value) => value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+        ? ulong.Parse(value[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture) : ulong.Parse(value, CultureInfo.InvariantCulture);
 
     private static async Task CoreFilesAsync(Arguments a, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {

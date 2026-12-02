@@ -113,6 +113,9 @@ internal static class Program
             case "restore preflight": DeviceCommands.Print((await lockdown.GetRestorePreflightAsync(token)).ToDictionary(k => k.Key, k => DeviceCommands.Value(k.Value))); break;
             case "backup2 cloud": await new MobileBackupClient(lockdown).SetCloudBackupAsync(DeviceCommands.OnOff(args[0]), token); break;
             case "backup2 erase-device": await new MobileBackupClient(lockdown).EraseDeviceAsync(args[0], token); break;
+            case var _ when command.StartsWith("developer simulate-location "):
+                await using (var location = new LocationSimulation(lockdown)) await DeviceCommands.LocationAsync(args, location, false, token);
+                break;
             case "developer screenshot": await File.WriteAllBytesAsync(args[0], await DeviceServiceOperations.TakeScreenshotAsync(lockdown, token), token); break;
             case var _ when command.StartsWith("developer arbitration "):
                 await DeviceCommands.ArbitrationAsync(args, await lockdown.ConnectToServiceAsync(DeviceArbitrationClient.ServiceName, cancellationToken: token), token); break;
@@ -236,6 +239,23 @@ internal static class Program
         else if (args.Command.EndsWith(" screenshot")) await File.WriteAllBytesAsync(args[0], await dvt.TakeScreenshotAsync(token), token);
         else switch (args.Command)
         {
+            case var _ when args.Command.StartsWith("developer dvt simulate-location "):
+                await using (var location = await LocationSimulation.OpenAsync(dvt, token)) await DeviceCommands.LocationAsync(args, location, true, token);
+                break;
+            case "developer dvt ls":
+                await foreach (string path in dvt.ListDirectoryAsync(args[0], args.Has("--recursive"), token)) Console.WriteLine(path);
+                break;
+            case "developer dvt condition list": DeviceCommands.Print(await dvt.ListConditionsAsync(token)); break;
+            case "developer dvt condition set": await dvt.HoldConditionAsync(args[0], token); break;
+            case "developer dvt condition clear": await dvt.ClearConditionAsync(token); break;
+            case "developer dvt device-information": DeviceCommands.Print(await dvt.GetDeviceInformationAsync(token)); break;
+            case "developer dvt graphics": await foreach (var sample in dvt.WatchGraphicsAsync(token)) DeviceCommands.Print(sample); break;
+            case "developer dvt fps": await foreach (var fps in dvt.WatchFramesPerSecondAsync(token)) Json(new { fps, timestamp = DateTimeOffset.UtcNow }); break;
+            case "developer dvt notifications": await foreach (var change in dvt.WatchNotificationsAsync(token)) DeviceCommands.Print(change); break;
+            case "developer dvt energy": await foreach (var sample in dvt.WatchEnergyAsync(args.Positionals.Select(int.Parse), token)) DeviceCommands.Print(sample); break;
+            case "developer dvt network-statistics":
+                await foreach (var sample in dvt.WatchNetworkStatisticsAsync(args.Positionals.Select(int.Parse), args.Number("--interval", 1000), token)) DeviceCommands.Print(sample);
+                break;
             case "developer dvt applist": DeviceCommands.Print(await dvt.ListApplicationsAsync(token)); break;
             case "developer dvt is-running-pid": Json(await dvt.IsProcessRunningAsync(int.Parse(args[0]), token)); break;
             case "developer dvt name-for-uid": Console.WriteLine(await dvt.GetUserNameAsync(int.Parse(args[0]), token)); break;

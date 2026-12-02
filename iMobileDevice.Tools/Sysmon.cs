@@ -9,6 +9,14 @@ internal static class Sysmon
 {
     internal static async Task RunAsync(Arguments args, DvtClient client, CancellationToken token)
     {
+        if (args.Command == "developer dvt sysmon system")
+        {
+            var fields = args.Value("--fields")?.Split(',', StringSplitOptions.TrimEntries).ToHashSet(StringComparer.Ordinal);
+            foreach (var (key, value) in await client.GetSystemMetricsAsync(token))
+                if (fields == null || fields.Contains(key)) Console.WriteLine($"{key}: {value}");
+            return;
+        }
+        double? threshold = args.Command.EndsWith(" threshold") ? double.Parse(args[0], CultureInfo.InvariantCulture) : null;
         var keys = args.Values("--key");
         var groups = args.Values("--filter").Select(f => f.Split('=', 2)).Select(f =>
             f.Length == 2 && f[0].Length > 0 ? f : throw new ArgumentException("Expected --filter KEY=VALUE."))
@@ -24,7 +32,7 @@ internal static class Sysmon
         (string Key, object? Value)? selected = null;
         uint? info = null;
         Stopwatch? elapsed = null;
-        await foreach (var batch in client.WatchProcessAttributesAsync(interval, keys.Length == 0 || keys.Contains("cpuUsage"), token))
+        await foreach (var batch in client.WatchProcessAttributesAsync(interval, threshold.HasValue || keys.Length == 0 || keys.Contains("cpuUsage"), token))
         {
             elapsed ??= Stopwatch.StartNew();
             if (!single && args.Has("--duration") && elapsed.ElapsedMilliseconds >= duration) break;
@@ -34,6 +42,15 @@ internal static class Sysmon
             if (batch.Count != 0)
                 foreach (var g in groups)
                     if (!batch[0].ContainsKey(g.Key)) throw new ArgumentException($"Unknown filter key {g.Key}.");
+            if (threshold.HasValue)
+            {
+                if (batch.Count > 0 && keys.FirstOrDefault(k => !batch[0].ContainsKey(k)) is { } missing)
+                    throw new ArgumentException($"Unknown process attribute {missing}.");
+                foreach (var row in batch)
+                    if (row.GetValueOrDefault("cpuUsage") is { } cpu && Convert.ToDouble(cpu, CultureInfo.InvariantCulture) >= threshold.Value)
+                        await output.WriteLineAsync(JsonSerializer.Serialize(Project(row)));
+                continue;
+            }
             var matches = batch.Where(r => groups.All(g => g.Contains(Convert.ToString(r[g.Key], CultureInfo.InvariantCulture) ?? "None"))).ToList();
             if (single)
             {

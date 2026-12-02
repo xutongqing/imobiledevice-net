@@ -75,6 +75,71 @@ public class CoreDeviceCommandTests
                 await Send(stream, 3, new() { ["Success"] = true }, ct);
             });
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task PasteboardUsesNamedBoardAndUtf8Representations(bool write) =>
+        WithPeer("com.apple.coredevice.pasteboardservice", [],
+            async (rsd, ct) =>
+            {
+                var pb = new CoreDevicePasteboard(rsd);
+                if (write) await pb.SetTextAsync("您好", "test", ct);
+                else Assert.Equal("您好", await pb.GetTextAsync("test", ct));
+            },
+            async (wire, ct) =>
+            {
+                var request = Assert.IsType<Map>((await ReadRequest(wire, ct)).Body);
+                Assert.Equal("test", request["pasteboardName"]);
+                var bytes = System.Text.Encoding.UTF8.GetBytes("您好");
+                if (write)
+                {
+                    Assert.Equal("SET", request["command"]);
+                    Assert.Null(request["sourceMetadata"]);
+                    var item = Assert.IsType<Map>(Assert.Single(Assert.IsType<List<object?>>(request["items"])));
+                    Assert.Equal(3, Assert.IsType<List<object?>>(item["types"]).Count);
+                    foreach (var representation in Assert.IsType<Map>(item["data"]).Values)
+                        Assert.Equal(bytes, Assert.IsType<Map>(representation)["data"]);
+                    await Send(wire, 3, new() { ["command"] = "SET_REPLY" }, ct);
+                    return;
+                }
+                Assert.Equal("PULL", request["command"]);
+                Assert.Contains("allResolved", Assert.IsType<Map>(request["dataPolicy"]).Keys);
+                var data = new Map { ["public.utf8-plain-text"] = new Map { ["data"] = new byte[] { 0xff } },
+                    ["public.text"] = new Map { ["data"] = bytes } };
+                await Send(wire, 3, new() { ["command"] = "PULL_REPLY", ["pasteboard"] = new Map {
+                    ["items"] = new object[] { new Map(), new Map { ["data"] = data } } } }, ct);
+            });
+
+    [Fact]
+    public Task ButtonPressSendsDownAndUpOnTheSameChannel() =>
+        WithPeer("com.apple.coredevice.hid.indigo", [],
+            (rsd, ct) => new CoreDeviceHid(rsd).SendButtonAsync("home", token: ct),
+            async (wire, ct) =>
+            {
+                foreach (ulong state in new ulong[] { 1, 2 })
+                {
+                    var request = Assert.IsType<Map>((await ReadRequest(wire, ct)).Body);
+                    Assert.Equal("IndigoButtonEvent", request["messageType"]);
+                    var payload = Assert.IsType<Map>(request["payload"]);
+                    Assert.Equal(12UL, payload["usagePage"]);
+                    Assert.Equal(64UL, payload["usageCode"]);
+                    Assert.Equal(state, payload["state"]);
+                }
+            });
+
+    [Fact]
+    public Task RawHidReportsKeepTheFullServiceIdentifier() =>
+        WithPeer("com.apple.coredevice.hid.universalhidservice", [],
+            (rsd, ct) => new CoreDeviceHid(rsd).SendReportAsync(0x100002001UL, [1, 2], ct),
+            async (wire, ct) =>
+            {
+                var request = Assert.IsType<Map>((await ReadRequest(wire, ct)).Body);
+                Assert.Equal("Request", request["messageType"]);
+                var send = Assert.IsType<Map>(Assert.IsType<Map>(request["payload"])["send"]);
+                Assert.Equal(new byte[] { 1, 2 }, send["_0"]);
+                Assert.Equal(0x100002001UL, send["_1"]);
+            });
+
     [Fact]
     public Task NotificationIgnoresUnrelatedEventsAndRetainsFullWidthStates() =>
         WithPeer("com.apple.mobile.notification_proxy.remote", [],

@@ -48,12 +48,36 @@ internal sealed class Arguments
         ["developer arbitration version"] = "--rsd=HOST,PORT",
         ["developer arbitration check-in"] = "HOSTNAME --force --rsd=HOST,PORT",
         ["developer arbitration check-out"] = "--rsd=HOST,PORT",
+        ["developer dvt device-information"] = "--rsd=HOST,PORT",
+        ["developer dvt condition list"] = "--rsd=HOST,PORT",
+        ["developer dvt condition set"] = "PROFILE --rsd=HOST,PORT",
+        ["developer dvt condition clear"] = "--rsd=HOST,PORT",
+        ["developer dvt sysmon system"] = "--fields=KEYS --rsd=HOST,PORT",
+        ["developer dvt sysmon process monitor threshold"] = "MIN_CPU --duration=MS --human --key=KEY --output=FILE --rsd=HOST,PORT",
+        ["developer dvt graphics"] = "--rsd=HOST,PORT",
+        ["developer dvt fps"] = "--rsd=HOST,PORT",
+        ["developer dvt notifications"] = "--rsd=HOST,PORT",
+        ["developer dvt energy"] = "PID... --rsd=HOST,PORT",
+        ["developer dvt network-statistics"] = "PID... --interval=MS --rsd=HOST,PORT",
+        ["developer simulate-location play"] = "FILE JITTER --disable-sleep",
+        ["developer simulate-location set"] = "LAT LONG",
+        ["developer simulate-location clear"] = "",
+        ["developer dvt simulate-location play"] = "FILE [JITTER] --disable-sleep --rsd=HOST,PORT",
+        ["developer dvt simulate-location set"] = "LAT LONG --rsd=HOST,PORT",
+        ["developer dvt simulate-location clear"] = "--rsd=HOST,PORT",
         ["developer dvt applist"] = "--rsd=HOST,PORT",
         ["developer dvt is-running-pid"] = "PID --rsd=HOST,PORT",
         ["developer dvt process-id-for-bundle-id"] = "BUNDLE --rsd=HOST,PORT",
         ["developer dvt name-for-uid"] = "UID --rsd=HOST,PORT",
         ["developer dvt name-for-gid"] = "GID --rsd=HOST,PORT",
         ["developer dvt trace-codes"] = "--rsd=HOST,PORT",
+        ["developer core-device copy"] = "[TEXT] --pasteboard=NAME --rsd=HOST,PORT",
+        ["developer core-device paste"] = "--raw --pasteboard=NAME --rsd=HOST,PORT",
+        ["developer core-device hid button"] = "NAME [STATE] --rsd=HOST,PORT",
+        ["developer core-device hid raw-button"] = "PAGE CODE [STATE] --rsd=HOST,PORT",
+        ["developer core-device universal-hid-service list-connected"] = "--rsd=HOST,PORT",
+        ["developer core-device universal-hid-service send-report"] = "SERVICE_ID REPORT_HEX --rsd=HOST,PORT",
+        ["developer dvt ls"] = "PATH --recursive --rsd=HOST,PORT",
         ["developer core-device list-directory"] = "DOMAIN PATH --identifier=ID --rsd=HOST,PORT",
         ["developer core-device read-file"] = "DOMAIN PATH --output=FILE --identifier=ID --rsd=HOST,PORT",
         ["developer core-device propose-empty-file"] = "DOMAIN PATH --file-permissions=MODE --uid=UID --gid=GID --creation-time=SECONDS --last-modification-time=SECONDS --identifier=ID --rsd=HOST,PORT",
@@ -126,8 +150,8 @@ internal sealed class Arguments
             if (!literal && arg == "--") { literal = true; continue; }
             if (literal || !arg.StartsWith('-') || (arg.Length > 1 && char.IsDigit(arg[1]))) { positional.Add(arg); continue; }
             string[] pair = arg.Split('=', 2);
-            string key = pair[0] switch { "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "crash watch" => "--raw",
-                "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command == "crash sysdiagnose" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
+            string key = pair[0] switch { "-f" when Command == "developer dvt sysmon system" => "--fields", "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "developer dvt ls" => "--recursive", "-r" when Command == "crash watch" => "--raw",
+                "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command == "crash sysdiagnose" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-i" when Command == "developer dvt network-statistics" => "--interval", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
             if (!allowed.TryGetValue(key, out var form)) throw new ArgumentException($"Unknown option {key} for {Command}.");
             if (!options.TryGetValue(key, out var list)) options[key] = list = [];
             if (!form.Contains('=')) { if (pair.Length > 1) throw new ArgumentException($"{key} takes no value."); continue; }

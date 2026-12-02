@@ -87,28 +87,70 @@ public sealed partial class DvtClient
     public async IAsyncEnumerable<IReadOnlyList<Dictionary<string, object?>>> WatchProcessAttributesAsync(
         int intervalMilliseconds = 1000, bool skipFirst = true, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
-        uint info = await OpenChannelAsync("com.apple.instruments.server.services.deviceinfo", cancellationToken).ConfigureAwait(false);
-        string[] process, system;
-        try
-        {
-            process = await GetNames("sysmonProcessAttributes").ConfigureAwait(false);
-            system = await GetNames("sysmonSystemAttributes").ConfigureAwait(false);
-        }
-        finally { await CloseChannelAsync(info).ConfigureAwait(false); }
+        var (process, system) = await GetAttributeNamesAsync(cancellationToken).ConfigureAwait(false);
         await foreach (var rows in WatchRowsAsync(process, system, intervalMilliseconds, skipFirst, cancellationToken).ConfigureAwait(false))
             yield return rows;
+    }
+
+    private async Task<(string[] Process, string[] System)> GetAttributeNamesAsync(CancellationToken token)
+    {
+        uint info = await OpenChannelAsync(DeviceInfoService, token).ConfigureAwait(false);
+        try { return (await GetNames("sysmonProcessAttributes").ConfigureAwait(false), await GetNames("sysmonSystemAttributes").ConfigureAwait(false)); }
+        finally { await CloseChannelAsync(info).ConfigureAwait(false); }
 
         async Task<string[]> GetNames(string selector)
         {
-            var message = await dtx.InvokeAsync(info, selector, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var message = await dtx.InvokeAsync(info, selector, cancellationToken: token).ConfigureAwait(false);
             if (message.Payload is not List<object?> names || names.Any(v => v is not string))
                 throw new InvalidDataException($"Unexpected Instruments response to {selector}.");
             return names.Cast<string>().ToArray();
         }
     }
 
+    public async Task<IReadOnlyDictionary<string, object?>> GetSystemMetricsAsync(CancellationToken token = default)
+    {
+        var (process, system) = await GetAttributeNamesAsync(token).ConfigureAwait(false);
+        Dictionary<string, object?>? counters = null, cpu = null;
+        bool warmup = true;
+        await foreach (var payload in WatchPayloadsAsync(process, system, 1000, token).ConfigureAwait(false))
+        {
+            foreach (var row in SampleRows(payload))
+            {
+                if (counters == null && row.GetValueOrDefault("System") is List<object?> values)
+                {
+                    if (values.Count != system.Length) throw new InvalidDataException("Mismatched system attribute count.");
+                    counters = system.Zip(values).ToDictionary(kv => kv.First, kv => kv.Second);
+                }
+                if (row.GetValueOrDefault("SystemCPUUsage") is Dictionary<string, object?> metrics)
+                {
+                    if (warmup) warmup = false;
+                    else cpu = new(metrics) { ["CPUCount"] = row["CPUCount"], ["EnabledCPUs"] = row["EnabledCPUs"] };
+                }
+                if (counters != null && cpu != null)
+                {
+                    foreach (var (key, value) in cpu) counters[key] = value;
+                    return counters;
+                }
+            }
+        }
+        throw new EndOfStreamException("No complete system metrics sample.");
+    }
+
     private async IAsyncEnumerable<IReadOnlyList<Dictionary<string, object?>>> WatchRowsAsync(string[] process, string[] system,
         int intervalMilliseconds, bool skipFirst, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        bool warmup = skipFirst;
+        await foreach (var payload in WatchPayloadsAsync(process, system, intervalMilliseconds, cancellationToken).ConfigureAwait(false))
+            foreach (var snapshot in DecodeRows(payload, process))
+            {
+                if (warmup) { warmup = false; continue; }
+                cancellationToken.ThrowIfCancellationRequested();
+                yield return snapshot;
+            }
+    }
+
+    private async IAsyncEnumerable<object?> WatchPayloadsAsync(string[] process, string[] system, int intervalMilliseconds,
+        [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(intervalMilliseconds, 1);
         uint channel = await OpenChannelAsync("com.apple.instruments.server.services.sysmontap", cancellationToken).ConfigureAwait(false);
@@ -127,21 +169,10 @@ public sealed partial class DvtClient
             };
             await dtx.InvokeAsync(channel, "setConfig:", new[] { DtxAuxArg.Archived(config) }, false, cancellationToken).ConfigureAwait(false);
             await dtx.InvokeAsync(channel, "start", expectsReply: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-            bool warmup = skipFirst;
             await foreach (var message in inbox.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                foreach (var snapshot in DecodeRows(message.Payload, process))
-                {
-                    // The first sample has no previous CPU counters to compare against.
-                    if (warmup)
-                    {
-                        warmup = false;
-                        continue;
-                    }
-                    cancellationToken.ThrowIfCancellationRequested();
-                    yield return snapshot;
-                }
+                yield return message.Payload;
             }
         }
         finally
@@ -151,7 +182,7 @@ public sealed partial class DvtClient
         }
     }
 
-    private async Task CloseChannelAsync(uint channel, bool stopSampling = false)
+    internal async Task CloseChannelAsync(uint channel, bool stopSampling = false)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         try
@@ -178,32 +209,9 @@ public sealed partial class DvtClient
 
     internal static IEnumerable<IReadOnlyList<Dictionary<string, object?>>> DecodeRows(object? payload, string[] attributes)
     {
-        if (payload is byte[] bytes)
+        foreach (var fields in SampleRows(payload))
         {
-            payload = NsKeyedArchiver.Unarchive(bytes);
-        }
-        if (payload is Dictionary<string, object?> envelope && envelope.TryGetValue("DTTapMessagePlist", out var plist))
-        {
-            payload = plist;
-        }
-
-        if (payload is Dictionary<string, object?> status && status.GetValueOrDefault("status") is long code && (code & 0x80000000) != 0)
-        {
-            throw new InvalidDataException($"Instruments sysmontap error 0x{code:X8}: {status.GetValueOrDefault("notice")}");
-        }
-
-        if (payload is not List<object?> rows)
-        {
-            yield break;
-        }
-
-        foreach (var row in rows)
-        {
-            if (row is not Dictionary<string, object?> fields ||
-                fields.GetValueOrDefault("Processes") is not Dictionary<string, object?> processes)
-            {
-                continue;
-            }
+            if (fields.GetValueOrDefault("Processes") is not Dictionary<string, object?> processes) continue;
             var sample = new List<Dictionary<string, object?>>(processes.Count);
             foreach (var (key, value) in processes)
             {
@@ -219,4 +227,13 @@ public sealed partial class DvtClient
             yield return sample;
         }
     }
+    private static IEnumerable<Dictionary<string, object?>> SampleRows(object? payload)
+    {
+        if (payload is byte[] bytes) payload = NsKeyedArchiver.Unarchive(bytes);
+        if (payload is Dictionary<string, object?> envelope && envelope.TryGetValue("DTTapMessagePlist", out var plist)) payload = plist;
+        if (payload is Dictionary<string, object?> status && status.GetValueOrDefault("status") is long code && (code & 0x80000000) != 0)
+            throw new InvalidDataException($"Instruments sysmontap error 0x{code:X8}: {status.GetValueOrDefault("notice")}");
+        return (payload as List<object?>)?.OfType<Dictionary<string, object?>>() ?? [];
+    }
+
 }
