@@ -63,9 +63,12 @@ public sealed partial class BonjourClient
     }
 
     // The tag is the low 48 bits of SipHash-2-4 in network order.
-    private static bool MatchesAdvertisement(byte[] key, ReadOnlySpan<byte> name, byte[] advertised)
+    private static bool MatchesAdvertisement(byte[] key, ReadOnlySpan<byte> name, byte[] advertised) =>
+        CryptographicOperations.FixedTimeEquals(AdvertisementTag(key, name), advertised);
+
+    private static byte[] AdvertisementTag(ReadOnlySpan<byte> key, ReadOnlySpan<byte> name)
     {
-        ulong k0 = BinaryPrimitives.ReadUInt64LittleEndian(key), k1 = BinaryPrimitives.ReadUInt64LittleEndian(key.AsSpan(8));
+        ulong k0 = BinaryPrimitives.ReadUInt64LittleEndian(key), k1 = BinaryPrimitives.ReadUInt64LittleEndian(key[8..]);
         ulong v0 = k0 ^ 0x736f6d6570736575UL, v1 = k1 ^ 0x646f72616e646f6dUL;
         ulong v2 = k0 ^ 0x6c7967656e657261UL, v3 = k1 ^ 0x7465646279746573UL;
         void Round()
@@ -84,6 +87,6 @@ public sealed partial class BonjourClient
         for (int i = 0; i < 4; i++) Round();
         Span<byte> result = stackalloc byte[8];
         BinaryPrimitives.WriteUInt64BigEndian(result, v0 ^ v1 ^ v2 ^ v3);
-        return CryptographicOperations.FixedTimeEquals(result[2..], advertised);
+        return result[2..].ToArray();
     }
 }

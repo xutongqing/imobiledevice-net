@@ -17,7 +17,7 @@ public static partial class WebInspectorPages
     public static Task OpenSafariUrlAsync(Stream service, Uri url, TimeSpan applicationTimeout,
         Func<CancellationToken, Task> whileOpen, CancellationToken token = default)
     {
-        if (!url.IsAbsoluteUri || url.Scheme is not ("http" or "https")) throw new ArgumentException("Expected an HTTP or HTTPS URL.", nameof(url));
+        if (!url.IsAbsoluteUri) throw new ArgumentException("Expected an absolute URL.", nameof(url));
         return RunSafariSessionAsync(service, applicationTimeout, async (browser, ct) =>
         {
             await browser.NavigateAsync(url, ct).ConfigureAwait(false);
@@ -167,8 +167,8 @@ public sealed class SafariBrowser : IAsyncDisposable
 
     public Task NavigateAsync(Uri url, CancellationToken token = default)
     {
-        if (!url.IsAbsoluteUri || url.Scheme is not ("http" or "https")) throw new ArgumentException("Expected an HTTP or HTTPS URL.", nameof(url));
-        return InvokeAsync("navigateBrowsingContext", new { handle, url = url.AbsoluteUri, pageLoadTimeout = 3000000 }, token);
+        if (!url.IsAbsoluteUri) throw new ArgumentException("Expected an absolute URL.", nameof(url));
+        return InvokeAsync("navigateBrowsingContext", new { handle, url = url.OriginalString, pageLoadTimeout = 3000000 }, token);
     }
 
     public Task BackAsync(CancellationToken token = default) => NavigateHistoryAsync("goBackInBrowsingContext", token);

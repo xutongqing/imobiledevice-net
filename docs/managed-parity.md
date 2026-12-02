@@ -4,11 +4,13 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 253 | 37 | 13 | 303 |
+| 255 | 37 | 11 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
-**2026-12-03 实现进度**　本批按固定 Python 基线核对参数和协议，完成 Release 编译。新增操作尚未运行自动化测试或真机验证。WDA 可以连接已运行的服务，按需启动 Runner 目前依赖 macOS 和 Xcode。Recovery 模式通过宿主的 libirecovery 访问。
+**2026-12-03 实现进度**　以 `3df52cf` 的 80 项待实现命令为起点，本轮为 32 项补齐了对应操作，37 项实现了部分功能，11 项仍待实现。逐行状态按固定 Python 版本和 C# 源码核对。本轮只做了 Release 编译，自动化测试和真机验证均未执行。
+
+WDA 可连接已运行的 Runner，自动启动 Runner 目前需要 macOS 和 Xcode。实时画面转码需要 FFmpeg。恢复模式使用宿主的 libirecovery，官方固件更新和启动恢复 RAM disk 使用 idevicerestore。设备发起 PIN 配对时，主机使用内置 DNS-SD 广播。
 
 **验证与条件**　USB 项目使用平台设备服务，配对时需信任。网络发现、开发者隧道、DDI 和恢复模式的宿主条件见[平台矩阵](managed-roadmap.md)。设备监督、WDA Runner 和开发签名应用等要求见各操作的上游链接。[Windows 真机验收记录](managed-windows-validation.md)列出了 CI 制品在 iOS 15.1 和 27.3 上实测的枚举、配对、AFC 与截屏结果，并注明旧系统截屏的限制。其他平台与版本的覆盖需分别验证。
 
@@ -410,8 +412,8 @@
 | [`remote rsd-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L208) | 读取 RSD 属性和服务表 | 已有 | [可从指定 HOST、PORT 或用户态隧道取得完整握手字典](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs) | P1 |
 | [`remote auxiliary-metadata`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L214) | 读取附加元数据 | 部分 | [RemoteServiceDiscoveryClient](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs)，解析并返回握手附加 plist，macOS 原生配对守护进程的数据源待补 | P1 |
 | [`remote start-tunnel`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L349) | 建立远程隧道 | 部分 | [ExternalTunnel](../iMobileDevice.Tools/ExternalTunnel.cs)，通过 iOS 17.4+ USB CoreDeviceProxy 发布系统 RSD 路由，Wi-Fi、QUIC 与原生传输待补 | P1 |
-| [`remote pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L508) | 远程配对 | 待实现 | — | P1 |
-| [`remote pair-host`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L564) | 广播本机并接受设备发起的配对（iOS 27+） | 待实现 | — | P1 |
+| [`remote pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L508) | 远程配对 | 部分 | [RemotePinSession](../iMobileDevice.Tools/RemotePinSession.cs)，从 Bonjour 按名称或标识选择设备，输入设备显示的 PIN 后双向验证并保存配对记录；已有配对的重连和可选的远程解锁密钥待补 | P1 |
+| [`remote pair-host`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L564) | 广播本机并接受设备发起的配对（iOS 27+） | 已有 | [RemotePinCommands](../iMobileDevice.Tools/RemotePinCommands.cs) 通过[内置 DNS-SD](../iMobileDevice.Managed/Bonjour/PairableHostAdvertisement.cs) 广播。用户在设备上输入主机 PIN 后验证双方身份并保存记录，支持超时和取消 | P1 |
 | [`remote delete-pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L639) | 清理远程配对记录 | 已有 | [RemotePairingRecords](../iMobileDevice.Managed/RemoteXpc/RemotePairingRecords.cs) | P1 |
 | [`remote service`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L651) | 连接 RemoteXPC 服务并打开会话 | 已有 | [连接所选 RSD 服务，在 C# 会话中收发 RemoteXPC 消息](../iMobileDevice.Tools/ServiceShell.cs) | P1 |
 
@@ -462,7 +464,7 @@
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
 | [`webinspector opened-tabs`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L220) | 列 Safari/WebView 页面 | 已有 | [WebInspectorPages](../iMobileDevice.Managed/Services/WebInspectorPages.cs) | P5 |
-| [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，支持远程自动化打开 HTTP/HTTPS 页面和会话关闭，其他 URL 类型待补 | P5 |
+| [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 已有 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，在 Safari 远程自动化窗口打开给定 URL，支持设置超时，退出命令时关闭窗口 | P5 |
 | [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，可在 Safari 自动化会话中导航、后退、前进、刷新、查询窗口和截图，完整 WebDriver 操作待补 | P5 |
 | [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，--automation 在新建的 Safari 自动化窗口求值，支持 URL、JSON 返回值和逐行输入，直接附着现有页面及控制台事件待补 | P5 |
 | [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs)，通过本机 HTTP 和浏览器 WebSocket 列举可检查目标，支持 Target 发现、变更和移除事件；页面级附着与调试域待补 | P5 |

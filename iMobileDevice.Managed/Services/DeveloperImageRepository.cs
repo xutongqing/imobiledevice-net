@@ -1,5 +1,6 @@
 namespace iMobileDevice.Managed.Services;
 
+using iMobileDevice.Managed.Backup;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 
@@ -26,10 +27,24 @@ internal static class DeveloperImageRepository
             [("Image.dmg", "Image.dmg"), ("Image.dmg.trustcache", "Image.trustcache"), ("BuildManifest.plist", "BuildManifest.plist")], token).ConfigureAwait(false);
     }
 
-    internal static Task<string> CryptexAsync(CancellationToken token) =>
-        FetchAsync("cryptex-" + CurrentBuild, "PersonalizedImages/Xcode_iOS_DDI_Cryptex/",
+    internal static async Task<string> CryptexAsync(CancellationToken token)
+    {
+        var shared = Path.Combine(RemotePairingRecords.DefaultFolder(), "Xcode_iOS_DDI_Cryptex");
+        var manifestPath = Path.Combine(shared, "BuildManifest.plist");
+        if (File.Exists(manifestPath))
+        {
+            var manifest = PlistSerializer.Parse(await File.ReadAllBytesAsync(manifestPath, token).ConfigureAwait(false)).AsDictionary();
+            var identity = manifest.GetArray("BuildIdentities")?.OfType<PlistDictionary>().FirstOrDefault(id =>
+                id.GetDictionary("Info")?.GetString("Variant")?.EndsWith("Developer Disk Image Cryptex", StringComparison.Ordinal) == true);
+            string[] assets = ["Cryptex1,GenericDmg", "Cryptex1,GenericTrustCache", "Cryptex1,CryptexInfoPlist", "Cryptex1,GenericVolume"];
+            if (manifest.GetString("ProductBuildVersion") == CurrentBuild && identity?.GetDictionary("Manifest") is { } components &&
+                assets.All(key => components.GetDictionary(key)?.GetDictionary("Info")?.GetString("Path") is { Length: > 0 } path &&
+                    new FileInfo(BackupStorage.Resolve(shared, path)) is { Exists: true, Length: > 0 })) return shared;
+        }
+        return await FetchAsync("cryptex-" + CurrentBuild, "PersonalizedImages/Xcode_iOS_DDI_Cryptex/",
             new[] { "BuildManifest.plist", "Image.dmg", "Image.dmg.trustcache", "Image.dmg.cryptex_info", "Image.dmg.root_hash" }
-            .Select(name => (name, name)).ToArray(), token);
+            .Select(name => (name, name)).ToArray(), token).ConfigureAwait(false);
+    }
 
     private static async Task<string> FetchAsync(string key, string remote, (string Source, string Local)[] files, CancellationToken token)
     {

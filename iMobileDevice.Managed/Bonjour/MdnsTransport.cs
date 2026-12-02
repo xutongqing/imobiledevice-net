@@ -27,6 +27,7 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
     private readonly Socket? ipv6Socket;
     private readonly List<IPv4InterfaceTarget> ipv4Targets = [];
     private readonly List<int> ipv6InterfaceIndices = [];
+    private readonly HashSet<IPAddress> localAddresses = [];
     private readonly Dictionary<int, string> interfaceNames = [];
     private readonly Channel<MdnsReceivedPacket> incomingChannel;
     private readonly CancellationTokenSource lifetimeCts = new();
@@ -96,6 +97,7 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
     }
 
     internal int SuccessfulSends { get; private set; }
+    internal IReadOnlyCollection<IPAddress> LocalAddresses => localAddresses;
 
     public async Task SendQueryAsync(ReadOnlyMemory<byte> packet, CancellationToken cancellationToken = default)
     {
@@ -274,6 +276,7 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
                             !IPAddress.IsLoopback(unicast.Address))
                         {
                             ipv4Targets.Add(new IPv4InterfaceTarget(v4Props.Index, unicast.Address, unicast.Address.GetAddressBytes()));
+                            localAddresses.Add(unicast.Address);
                         }
                     }
                 }
@@ -287,6 +290,10 @@ internal sealed class UdpMdnsTransport : IMdnsTransport
                 try
                 {
                     IPv6InterfaceProperties v6Props = ipProps.GetIPv6Properties();
+                    foreach (var unicast in ipProps.UnicastAddresses)
+                        if (unicast.Address.AddressFamily == AddressFamily.InterNetworkV6 && !unicast.Address.IsIPv6LinkLocal &&
+                            !IPAddress.IsLoopback(unicast.Address) && !unicast.Address.Equals(IPAddress.IPv6Any))
+                            localAddresses.Add(unicast.Address);
                     if (v6Props.Index > 0)
                     {
                         interfaceNames.TryAdd(v6Props.Index, nic.Name);

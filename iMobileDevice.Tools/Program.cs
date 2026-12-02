@@ -48,6 +48,8 @@ internal static class Program
             return 0;
         }
         if (command == "developer dvt core-profile-session events") { KdebugEvents.List(args); return 0; }
+        if (command == "remote pair") { await RemotePinCommands.PairAsync(args, token); return 0; }
+        if (command == "remote pair-host") { await RemotePinCommands.AcceptAsync(args, token); return 0; }
         if (command == "remote delete-pair") { RemotePairingRecords.Delete(args[0]); return 0; }
         var mux = new UsbmuxdClient();
         if (command == "lockdown pair-wireless") { await WirelessPairCommand.RunAsync(args, token); return 0; }

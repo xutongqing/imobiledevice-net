@@ -11,6 +11,10 @@ public sealed partial class CryptexClient
 {
     internal const string DeveloperImageId = "com.apple.MobileAsset.DDI";
 
+    /// <summary>Returns a cached Restore directory for the developer Cryptex, downloading it when needed.</summary>
+    public static Task<string> FetchDeveloperImageAsync(CancellationToken token = default) =>
+        DeveloperImageRepository.CryptexAsync(token);
+
     /// <summary>Personalizes and installs a signed developer disk image via cryptexd on iOS 26.4 and later.</summary>
     public Task<InstalledCryptex> InstallDeveloperImageAsync(string? restoreDirectory = null, CancellationToken token = default) =>
         InstallDeveloperImageAsync(restoreDirectory, false, token);
@@ -26,7 +30,7 @@ public sealed partial class CryptexClient
             throw new IOException("A personalized developer disk image is already mounted.");
         var existing = (await ListAsync(token).ConfigureAwait(false)).FirstOrDefault(item => item.Identifier == DeveloperImageId);
 
-        var directory = restoreDirectory ?? await DeveloperImageRepository.CryptexAsync(token).ConfigureAwait(false);
+        var directory = restoreDirectory ?? await FetchDeveloperImageAsync(token).ConfigureAwait(false);
         var bytes = await File.ReadAllBytesAsync(BackupStorage.Resolve(directory, "BuildManifest.plist"), token).ConfigureAwait(false);
         var identity = PlistSerializer.Parse(bytes).AsDictionary().GetArray("BuildIdentities")?.OfType<PlistDictionary>()
             .FirstOrDefault(id => id.GetDictionary("Info")?.GetString("Variant")?.EndsWith("Developer Disk Image Cryptex", StringComparison.Ordinal) == true)

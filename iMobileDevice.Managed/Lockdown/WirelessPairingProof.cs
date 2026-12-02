@@ -18,6 +18,7 @@ public sealed class WirelessPairingProof(byte[] publicKey, byte[] proof, byte[] 
 {
     internal byte[] PublicKey { get; } = publicKey;
     internal byte[] Proof { get; } = proof;
+    internal byte[] ServerProof => expectedPeerProof;
     internal void Verify(byte[] peerProof)
     {
         if (!CryptographicOperations.FixedTimeEquals(expectedPeerProof, peerProof))
@@ -104,7 +105,7 @@ internal static class PairingWire
             {
                 output.WriteByte((byte)(first + 34));
                 Span<byte> size = stackalloc byte[2];
-                BinaryPrimitives.WriteUInt16LittleEndian(size, checked((ushort)bytes.Length));
+                BinaryPrimitives.WriteUInt16BigEndian(size, checked((ushort)bytes.Length));
                 output.Write(size);
             }
             output.Write(bytes);
