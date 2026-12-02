@@ -37,7 +37,12 @@ public sealed partial class DvtClient : IAsyncDisposable
 
     public DtxConnection Connection => dtx;
 
-    public static async Task<DvtClient> ConnectAsync(LockdownClient lockdown, CancellationToken cancellationToken = default)
+    public static Task<DvtClient> ConnectAsync(LockdownClient lockdown, CancellationToken cancellationToken = default) =>
+        ConnectInstrumentsAsync(lockdown, null, cancellationToken);
+
+    /// <summary>Opens the named Instruments hub on the device. With no name the system version selects the hub.</summary>
+    public static async Task<DvtClient> ConnectInstrumentsAsync(LockdownClient lockdown, string? serviceName,
+        CancellationToken cancellationToken = default)
     {
         var productVersion = await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!int.TryParse(productVersion?.Split('.')[0], out int major))
@@ -46,9 +51,13 @@ public sealed partial class DvtClient : IAsyncDisposable
         {
             bool legacy = major < 14;
             string name = legacy ? "com.apple.instruments.remoteserver" : "com.apple.instruments.remoteserver.DVTSecureSocketProxy";
+            if (serviceName != null && serviceName != name)
+                throw new NotSupportedException($"The Instruments service for iOS {productVersion} is {name}.");
             var stream = await lockdown.OpenServiceAsync(name, false, legacy, cancellationToken).ConfigureAwait(false);
             return await OpenAsync(stream, cancellationToken).ConfigureAwait(false);
         }
+        if (serviceName != null && serviceName != DtServiceHubName)
+            throw new NotSupportedException($"The Instruments service for iOS {productVersion} is {DtServiceHubName}.");
         var proxy = await CoreDeviceProxyClient.ConnectAsync(lockdown, cancellationToken).ConfigureAwait(false);
         UserspaceTcpTunnel? tunnel = null;
         RemoteServiceDiscoveryClient? rsd = null;

@@ -52,7 +52,7 @@ internal static class Program
         var mux = new UsbmuxdClient();
         if (command == "lockdown pair-wireless") { await WirelessPairCommand.RunAsync(args, token); return 0; }
         if (command == "remote tunneld") { await TunnelDaemon.RunAsync(args, mux, token); return 0; }
-        if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell")
+        if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell" or "restore ramdisk" or "restore update")
         {
             await RecoveryCommands.RunAsync(args, mux, token);
             return 0;
@@ -177,10 +177,14 @@ internal static class Program
             case "lockdown recovery": DeviceCommands.Print(await lockdown.EnterRecoveryAsync(token)); break;
             case "lockdown remove": DeviceCommands.Print(await lockdown.RemovePropertyAsync(args[0], args[1], token)); break;
             case "restore tss":
-                var ticket = await FirmwareSigning.RequestApTicketAsync(lockdown, args.Value("--ipsw") ?? throw new ArgumentException("Specify a local --ipsw file."),
-                    args.Value("--behavior") ?? "Update", args.Value("--variant"), token);
-                if (args.Value("--out") is string ticketPath) await File.WriteAllBytesAsync(ticketPath, PlistSerializer.WriteXml(ticket), token);
-                DeviceCommands.Print(ticket); break;
+                using (var firmware = await FirmwareSource.OpenAsync(args,
+                    args.Value("--ipsw") == null ? await lockdown.GetStringValueAsync("ProductType", cancellationToken: token) : null, token))
+                {
+                    var ticket = await FirmwareSigning.RequestApTicketAsync(lockdown, firmware.Path, args.Value("--behavior") ?? "Update", args.Value("--variant"), token);
+                    if (args.Value("--out") is string ticketPath) await File.WriteAllBytesAsync(ticketPath, PlistSerializer.WriteXml(ticket), token);
+                    DeviceCommands.Print(ticket);
+                }
+                break;
             case "restore preflight-requests":
                 var hardware = await lockdown.GetStringValueAsync("HardwareModel", cancellationToken: token) ?? throw new IOException("Missing device hardware model.");
                 await using (var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token)))
@@ -251,7 +255,10 @@ internal static class Program
                         command == "btlogger" && args.Value("--format") == "pcapng"
                         ? (await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token))?.AsInt64() ?? 0 : 0, token);
                 break;
-            case "webinspector launch": case "webinspector opened-tabs": case "webinspector shell":
+            case "webinspector cdp":
+                await SafariCdpDiscovery.RunAsync(args, ct => lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: ct), token);
+                break;
+            case "webinspector launch": case "webinspector opened-tabs": case "webinspector shell": case "webinspector js-shell":
                 await using (var stream = await lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: token))
                     await WebInspectorAsync(args, stream, token);
                 break;
@@ -301,6 +308,10 @@ internal static class Program
             case var _ when command.StartsWith("remote ") || command.StartsWith("developer core-device ") || command.StartsWith("notification ") || command.StartsWith("cryptex ") || command == "apps install-record":
                 await using (var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token)))
                 await using (var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token)) await RemoteAsync(args, rsd, token);
+                break;
+            case "developer shell":
+                await using (var instruments = await DvtClient.ConnectInstrumentsAsync(lockdown, args[0], token))
+                    await ServiceShell.RunAsync(instruments, token);
                 break;
             case var _ when command.StartsWith("developer "):
                 await using (var dvt = await DvtClient.ConnectAsync(lockdown, token)) await DvtAsync(args, dvt, token, lockdown);
@@ -352,7 +363,9 @@ internal static class Program
                 Convert.ToInt64(rsd.PeerProperties.GetValueOrDefault("TimeZoneOffsetFromUTC"), CultureInfo.InvariantCulture), token);
         }
         else if (args.Command == "remote auxiliary-metadata") DeviceCommands.Print(rsd.AuxiliaryMetadata);
-        else if (args.Command is "webinspector opened-tabs" or "webinspector launch" or "webinspector shell")
+        else if (args.Command == "webinspector cdp")
+            await SafariCdpDiscovery.RunAsync(args, ct => rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", ct), token);
+        else if (args.Command is "webinspector opened-tabs" or "webinspector launch" or "webinspector shell" or "webinspector js-shell")
         {
             await using var stream = await rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", token);
             await WebInspectorAsync(args, stream, token);
@@ -400,19 +413,43 @@ internal static class Program
             await using var xpc = await RemoteXpcConnection.ConnectAsync(stream, token);
             await ServiceShell.RunAsync(xpc, token);
         }
-        else { await using var dvt = await DvtClient.ConnectAsync(rsd, token); await DvtAsync(args, dvt, token); }
+        else
+        {
+            if (args.Command == "developer shell" && args[0] != DvtClient.DtServiceHubName)
+                throw new NotSupportedException($"The RSD Instruments service is {DvtClient.DtServiceHubName}.");
+            await using var dvt = await DvtClient.ConnectAsync(rsd, token);
+            await DvtAsync(args, dvt, token);
+        }
     }
 
     private static async Task FirmwarePreflightAsync(Arguments args, RemoteServiceDiscoveryClient rsd, string hardware, CancellationToken token)
     {
         var updaters = args.Values("--updater");
-        var ipsw = args.Value("--ipsw") ?? throw new ArgumentException("Specify a local --ipsw file.");
-        DeviceCommands.Print(await FirmwarePreflight.CollectAsync(rsd, hardware, ipsw, updaters.Length == 0 ? null : updaters, token));
+        using var firmware = await FirmwareSource.OpenAsync(args, rsd.ProductType, token);
+        DeviceCommands.Print(await FirmwarePreflight.CollectAsync(rsd, hardware, firmware.Path, updaters.Length == 0 ? null : updaters, token));
     }
 
     private static async Task WebInspectorAsync(Arguments args, Stream stream, CancellationToken token)
     {
-        var window = TimeSpan.FromSeconds(double.Parse(args.Value("--timeout") ?? "3", CultureInfo.InvariantCulture));
+        var window = TimeSpan.FromSeconds(double.Parse(args.Value("--timeout") ?? (args.Command == "webinspector js-shell" ? "10" : "3"), CultureInfo.InvariantCulture));
+        if (args.Command == "webinspector js-shell")
+        {
+            if (!args.Has("--automation")) throw new NotSupportedException("Use --automation to start an opted-in Safari automation window.");
+            await WebInspectorPages.RunSafariSessionAsync(stream, window, async (browser, ct) =>
+            {
+                if (args.Positionals.Count != 0) await browser.NavigateAsync(new Uri(args[0], UriKind.Absolute), ct);
+                while (true)
+                {
+                    if (!Console.IsInputRedirected) Console.Error.Write("js> ");
+                    var expression = await Console.In.ReadLineAsync(ct);
+                    if (expression is null or ".exit") return;
+                    if (string.IsNullOrWhiteSpace(expression)) continue;
+                    try { Console.WriteLine((await browser.EvaluateExpressionAsync(expression, ct))?.ToJsonString() ?? "null"); }
+                    catch (SafariCommandException ex) { Console.Error.WriteLine(ex.Message); }
+                }
+            }, token);
+            return;
+        }
         if (args.Command == "webinspector shell")
         {
             Console.Error.WriteLine("Safari navigation: Service.NavigateAsync(new Uri(url), Token), BackAsync, ForwardAsync, ReloadAsync, GetContextAsync and ScreenshotAsync.");

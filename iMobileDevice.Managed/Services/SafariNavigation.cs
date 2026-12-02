@@ -77,7 +77,7 @@ public static partial class WebInspectorPages
                     reply.GetData("WIRMessageDataKey") is not byte[] body) continue;
                 var message = JsonNode.Parse(body);
                 if ((int?)message?["id"] != id) continue;
-                if (message?["error"] is { } error) throw new IOException($"Safari {method}: {error}");
+                if (message?["error"] is { } error) throw new SafariCommandException($"Safari {method}: {error}");
                 return message?["result"];
             }
         }
@@ -134,6 +134,8 @@ public static partial class WebInspectorPages
     }
 }
 
+internal sealed class SafariCommandException(string message) : IOException(message);
+
 /// <summary>Navigation and viewport capture within a Safari Remote Automation browsing context.</summary>
 public sealed class SafariBrowser : IAsyncDisposable
 {
@@ -177,6 +179,18 @@ public sealed class SafariBrowser : IAsyncDisposable
     public async Task<JsonNode> GetContextAsync(CancellationToken token = default) =>
         (await InvokeAsync("getBrowsingContext", new { handle }, token).ConfigureAwait(false))?["context"]
             ?? throw new InvalidDataException("Safari returned no browsing context.");
+
+    /// <summary>Evaluates a JavaScript expression in this session's own automation window.</summary>
+    public async Task<JsonNode?> EvaluateExpressionAsync(string expression, CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(expression);
+        var result = await InvokeAsync("evaluateJavaScriptFunction", new
+        {
+            browsingContextHandle = handle, function = "function(){\nreturn " + expression + "\n}", arguments = Array.Empty<string>()
+        }, token).ConfigureAwait(false);
+        var json = (string?)result?["result"] ?? throw new InvalidDataException("Safari returned no JavaScript result.");
+        return JsonNode.Parse(json);
+    }
 
     public async Task<byte[]> ScreenshotAsync(CancellationToken token = default)
     {

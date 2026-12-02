@@ -1,6 +1,8 @@
 namespace iMobileDevice.Tools;
 
+using System.Diagnostics;
 using System.Globalization;
+using System.IO.Compression;
 using System.Net.Sockets;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Recovery;
@@ -14,6 +16,15 @@ internal static class RecoveryCommands
         ulong ecid = a.Value("--ecid") is { } id ? id.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
             ? ulong.Parse(id.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
             : ulong.Parse(id, CultureInfo.InvariantCulture) : 0;
+        bool firmware = a.Command is "restore ramdisk" or "restore update";
+        string? backend = null;
+        if (firmware)
+        {
+            string filename = OperatingSystem.IsWindows() ? "idevicerestore.exe" : "idevicerestore";
+            backend = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
+                .Where(Path.IsPathFullyQualified).Select(dir => Path.Combine(dir, filename)).FirstOrDefault(File.Exists)
+                ?? throw new FileNotFoundException("The host needs idevicerestore on PATH to boot or restore Apple-signed firmware.");
+        }
         string? udid = a.Value("--udid");
         if (a.Command is not ("restore exit" or "restore shell"))
         {
@@ -48,7 +59,14 @@ internal static class RecoveryCommands
             if (matches.Count == 1)
             {
                 await using var lockdown = await LockdownClient.ConnectAsync(mux, matches[0], cancellationToken: token);
-                if (a.Command == "restore enter-dfu")
+                if (firmware)
+                {
+                    var values = await lockdown.GetAllValuesAsync(cancellationToken: token);
+                    var chip = values.GetUInt64("UniqueChipID") ?? throw new InvalidDataException("Lockdown did not return an ECID.");
+                    await lockdown.DisposeAsync();
+                    await RunFirmwareAsync(a, backend!, chip, values.GetString("HardwareModel"), values.GetString("ProductType"), token);
+                }
+                else if (a.Command == "restore enter-dfu")
                     await DfuGuide.RunAsync(mux, lockdown, matches[0].SerialNumber, ecid, a.Has("--manual"), token);
                 else if (a.Command == "restore enter") await lockdown.EnterRecoveryAsync(token);
                 else
@@ -58,6 +76,14 @@ internal static class RecoveryCommands
                 }
                 return;
             }
+        }
+        if (firmware)
+        {
+            if (udid != null || ecid == 0) throw new IOException("For a device already in Recovery/DFU, select it with --ecid.");
+            RecoveryModel model;
+            using (var target = await RecoveryDevice.WaitAsync(ecid, token)) model = target.ReadModel();
+            await RunFirmwareAsync(a, backend!, ecid, model.HardwareModel, model.ProductType, token);
+            return;
         }
         if (udid != null && ecid == 0) throw new IOException("No matching normal-mode device. Select a Recovery device by ECID.");
         if (a.Command == "restore enter-dfu")
@@ -76,4 +102,26 @@ internal static class RecoveryCommands
         }
         if (a.Command is "restore exit" or "restore restart") recovery.Reboot(enableAutoBoot: a.Command == "restore exit");
     }
+    private static async Task RunFirmwareAsync(Arguments args, string backend, ulong ecid, string? model, string? product, CancellationToken token)
+    {
+        if (ecid == 0 || string.IsNullOrWhiteSpace(model)) throw new InvalidDataException("The device did not identify its ECID and hardware model.");
+        bool erase = args.Command == "restore update" && args.Has("--erase");
+        using var firmware = await FirmwareSource.OpenAsync(args, product, token);
+        using (var zip = ZipFile.OpenRead(firmware.Path))
+            await FirmwareSigning.ReadBuildIdentityAsync(zip, model, erase ? "Erase" : "Update", null, token);
+
+        // Pin the operation to the same hardware across USB re-enumeration. The stock backend verifies Apple signatures.
+        var start = new ProcessStartInfo(backend) { UseShellExecute = false };
+        start.ArgumentList.Add("--ecid");
+        start.ArgumentList.Add($"0x{ecid:X}");
+        if (args.Command == "restore ramdisk") start.ArgumentList.Add("--no-restore");
+        else if (erase) start.ArgumentList.Add("--erase");
+        start.ArgumentList.Add(firmware.Path);
+        token.ThrowIfCancellationRequested();
+        using var process = Process.Start(start) ?? throw new IOException("Could not start idevicerestore.");
+        // The foreground backend owns progress, confirmations and Ctrl+C. Keep its IPSW until it exits.
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0) throw new IOException($"idevicerestore exited with status {process.ExitCode}.");
+    }
+
 }

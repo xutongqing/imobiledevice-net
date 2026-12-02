@@ -4,7 +4,7 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 252 | 33 | 18 | 303 |
+| 253 | 37 | 13 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
@@ -138,7 +138,7 @@
 
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
-| [`developer shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/__init__.py#L82) | 连接开发者服务 Shell | 待实现 | — | P4 |
+| [`developer shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/__init__.py#L82) | 连接开发者服务 Shell | 部分 | [DvtClient](../iMobileDevice.Managed/Dvt/DvtClient.cs)，按 iOS 版本连接指定 Instruments 服务并进入 C# Shell，支持 USB 和 RSD，其他 DTX 服务待补 | P4 |
 | [`developer screenshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/__init__.py#L133) | 通过传统 screenshotr 服务截屏 | 已有 | [DeviceServiceOperations](../iMobileDevice.Managed/Services/DeviceServiceOperations.cs) | P4 |
 | [`developer dvt proclist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L154) | 列运行进程 | 已有 | `ListProcessesAsync` 返回进程字段、PID、Bundle ID 和启动时间。 | P4 |
 | [`developer dvt is-running-pid`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L167) | 检查 PID 是否运行 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
@@ -424,11 +424,11 @@
 | [`restore enter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L568) | 进入恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
 | [`restore exit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L576) | 退出恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
 | [`restore restart`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L630) | 重启设备 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，覆盖正常与 Recovery 模式重启，macOS --vdm 待补 | P6 |
-| [`restore tss`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L678) | 请求固件签名票据 | 部分 | [FirmwareSigning](../iMobileDevice.Managed/Recovery/FirmwareSigning.cs)，使用本地 IPSW 在正常模式请求 Apple AP IMG4 票据，支持行为、变体和 plist 导出；外设票据、Recovery 设备及固件下载待补 | P6 |
+| [`restore tss`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L678) | 请求固件签名票据 | 部分 | [FirmwareSource](../iMobileDevice.Tools/FirmwareSource.cs)，支持本地、URL、正式或 beta 固件选择、缓存与校验，正常模式可导出 Apple AP IMG4 票据；外设票据与 Recovery 设备待补 | P6 |
 | [`restore preflight`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L694) | 读取恢复预检信息 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P6 |
-| [`restore preflight-requests`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L714) | 取得预检请求 | 部分 | [FirmwarePreflight](../iMobileDevice.Managed/Recovery/FirmwarePreflight.cs)，逐个查询本地 IPSW 的外设请求、标签和失败原因，支持 USB 和 RSD；固件在线选择与下载待补 | P6 |
-| [`restore ramdisk`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L739) | 启动恢复 RAM disk | 待实现 | — | P6 |
-| [`restore update`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L747) | 更新固件或抹除恢复 | 待实现 | — | P6 |
+| [`restore preflight-requests`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L714) | 取得预检请求 | 已有 | [FirmwareSource](../iMobileDevice.Tools/FirmwareSource.cs)，支持 USB/RSD、IPSW 选择与下载，以设备端预检服务汇总各 updater 的请求、标签和失败记录 | P6 |
+| [`restore ramdisk`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L739) | 启动恢复 RAM disk | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，按 ECID 和硬件型号选定 IPSW，通过宿主 idevicerestore 启动官方更新 RAM disk；纯托管传输与恢复模式自动选择待补 | P6 |
+| [`restore update`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L747) | 更新固件或抹除恢复 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，核对 ECID 与 Update/Erase 构建身份，由宿主 idevicerestore 执行官方固件更新或显式抹除；专用变体、批量 TSS 和原生 .NET 恢复传输待补 | P6 |
 
 ## springboard · 主屏
 
@@ -464,8 +464,8 @@
 | [`webinspector opened-tabs`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L220) | 列 Safari/WebView 页面 | 已有 | [WebInspectorPages](../iMobileDevice.Managed/Services/WebInspectorPages.cs) | P5 |
 | [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，支持远程自动化打开 HTTP/HTTPS 页面和会话关闭，其他 URL 类型待补 | P5 |
 | [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，可在 Safari 自动化会话中导航、后退、前进、刷新、查询窗口和截图，完整 WebDriver 操作待补 | P5 |
-| [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 待实现 | — | P5 |
-| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 待实现 | — | P5 |
+| [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，--automation 在新建的 Safari 自动化窗口求值，支持 URL、JSON 返回值和逐行输入，直接附着现有页面及控制台事件待补 | P5 |
+| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs)，通过本机 HTTP 和浏览器 WebSocket 列举可检查目标，支持 Target 发现、变更和移除事件；页面级附着与调试域待补 | P5 |
 
 ## idam · 设备音频与 MIDI
 
