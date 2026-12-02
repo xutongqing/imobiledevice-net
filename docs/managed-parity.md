@@ -4,11 +4,13 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 220 | 0 | 83 | 303 |
+| 223 | 0 | 80 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
 **验证与条件**　USB 项目使用平台设备服务，配对时需信任。网络发现、开发者隧道、DDI 和恢复模式的宿主条件见[平台矩阵](managed-roadmap.md)。设备监督、WDA Runner 和开发签名应用等要求见各操作的上游链接。[Windows 真机验收记录](managed-windows-validation.md)列出了 CI 制品在 iOS 15.1 和 27.3 上实测的枚举、配对、AFC 与截屏结果，并注明旧系统截屏的限制。其他平台与版本的覆盖需分别验证。
+
+**WebDAV 验证**　macOS 通过 USB 连接 iOS 18.7.12，以只读方式访问媒体目录、支持文件共享的应用 Documents 目录和崩溃报告目录，三个命令均通过 OPTIONS 和目录属性查询。经 RSD 连接对应的三个服务，也都成功查询了目录属性。macOS 系统挂载后读取、写入、重命名、删除和卸载使用模拟 AFC 设备验证。Windows 和 Linux 的自动挂载仍待实测。[WebDAV 回归测试](../iMobileDevice.Managed.Tests/WebDavTests.cs)
 
 **基线复核**　从 [`CLI_GROUPS`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/__main__.py) 进入各模块，沿 `add_typer` 递归取已注册叶子，并按 Typer 的单命令折叠规则还原命令路径。升级时用完整路径比较增删和改名，逐行复核参数、产物和阶段。表中阶段是补齐或回归该操作的目标。
 
@@ -36,7 +38,7 @@
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
 | [`afc shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/afc.py#L29) | 交互式文件 Shell | 已有 | [AFC 交互 Shell，支持目录、传输、管道和本地重定向](../iMobileDevice.Tools/AfcShell.cs) | P2 |
-| [`afc webdav`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/afc.py#L37) | 通过 WebDAV 挂载媒体目录 | 待实现 | — | P6 |
+| [`afc webdav`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/afc.py#L37) | 通过 WebDAV 挂载媒体目录 | 已有 | [AfcWebDavServer](../iMobileDevice.Managed/Afc/AfcWebDavServer.cs) | P6 |
 | [`afc pull`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/afc.py#L55) | 下载文件或目录树 | 已有 | `AfcClient.PullAsync` 支持递归、分块、进度和逐文件容错。[用法与验收](managed-apps-afc.md) | P2 |
 | [`afc push`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/afc.py#L75) | 上传文件或目录树 | 已有 | `AfcClient.PushAsync` 上传文件或目录树，支持进度和取消。[用法与验收](managed-apps-afc.md) | P2 |
 | [`afc ls`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/afc.py#L92) | 列目录和递归遍历 | 已有 | `EnumerateDirectoryAsync` 支持递归和 IncludeRoot。[用法与验收](managed-apps-afc.md) | P2 |
@@ -60,7 +62,7 @@
 | [`apps uninstall`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L90) | 卸载应用 | 已有 | [`InstallationProxyClient.UninstallAsync`](../iMobileDevice.Managed/Apps/InstallationProxyClient.cs) 支持进度回报与取消 | P2 |
 | [`apps install`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L97) | 安装应用 | 已有 | [`InstallationProxyClient.InstallAsync / InstallStagedAsync / UpgradeStagedAsync`](../iMobileDevice.Managed/Apps/InstallationProxyClient.cs) 支持 AFC 暂存安装与升级 | P2 |
 | [`apps afc`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L128) | 打开应用文件容器 Shell | 已有 | [同一个 Shell 支持 VendContainer 及 --documents](../iMobileDevice.Tools/AfcShell.cs) | P2 |
-| [`apps webdav`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L146) | 通过 WebDAV 挂载应用文件 | 待实现 | — | P6 |
+| [`apps webdav`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L146) | 通过 WebDAV 挂载应用文件 | 已有 | [AfcWebDavServer](../iMobileDevice.Managed/Afc/AfcWebDavServer.cs) | P6 |
 | [`apps pull`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L168) | 下载应用文件 | 已有 | `AppContainer.OpenAsync` 后调用 `PullAsync`。[用法与验收](managed-apps-afc.md) | P2 |
 | [`apps push`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L184) | 上传应用文件 | 已有 | `AppContainer.OpenAsync` 后调用 `PushAsync`。[用法与验收](managed-apps-afc.md) | P2 |
 | [`apps rm`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/apps.py#L200) | 删除应用文件 | 已有 | `AppContainer.OpenAsync` 后调用 `RemovePathAndContentsAsync`。[用法与验收](managed-apps-afc.md) | P2 |
@@ -111,7 +113,7 @@
 | [`crash parse-latest`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L175) | 解析最近的报告 | 已有 | [`CrashReportsClient.ParseLatestAsync`](../iMobileDevice.Managed/Services/CrashReportsClient.cs) | P2 |
 | [`crash pull`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L225) | 下载报告 | 已有 | [`CrashReportsClient.PullAsync`](../iMobileDevice.Managed/Services/CrashReportsClient.cs) | P2 |
 | [`crash shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L254) | 交互浏览报告目录 | 已有 | [在崩溃报告目录交互浏览、解析和清理](../iMobileDevice.Tools/AfcShell.cs) | P2 |
-| [`crash webdav`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L262) | 通过 WebDAV 挂载报告 | 待实现 | — | P6 |
+| [`crash webdav`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L262) | 通过 WebDAV 挂载报告 | 已有 | [AfcWebDavServer](../iMobileDevice.Managed/Afc/AfcWebDavServer.cs) | P6 |
 | [`crash ls`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L280) | 列出报告 | 已有 | [`CrashReportsClient.ListAsync`](../iMobileDevice.Managed/Services/CrashReportsClient.cs) | P2 |
 | [`crash flush`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L298) | 移入待处理报告 | 已有 | [`CrashReportsClient.TriggerCrashReportMoverAsync`](../iMobileDevice.Managed/Services/CrashReportsClient.cs) | P2 |
 | [`crash watch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/crash.py#L306) | 监听新报告 | 已有 | [CrashReportsClient.Watch](../iMobileDevice.Managed/Services/CrashReportsClient.Watch.cs) | P2 |

@@ -601,6 +601,7 @@ public sealed class AfcTransferTests : IDisposable
         public AfcErrorCode CloseError { get; set; } = AfcErrorCode.Success;
         public int ReadChunkCount { get; private set; }
         public int WriteChunkCount { get; private set; }
+        public int? DiskFullOnWriteChunk { get; init; }
         public List<string> ReadDirectoriesCalled { get; } = [];
 
         public SimulatedAfcServer()
@@ -824,6 +825,39 @@ public sealed class AfcTransferTests : IDisposable
                     return Status(AfcErrorCode.Success);
                 }
 
+                case AfcOperation.RenamePath:
+                {
+                    var names = Encoding.UTF8.GetString(headerPayload).Split('\0');
+                    string from = Canonical(names[0]), to = Canonical(names[1]);
+                    if (!nodes.ContainsKey(from)) return Status(AfcErrorCode.ObjectNotFound);
+                    var affected = nodes.Where(p => p.Key == from || p.Key.StartsWith(from + "/", StringComparison.Ordinal)).ToArray();
+                    foreach (var item in affected)
+                    {
+                        nodes.Remove(item.Key);
+                        nodes[to + item.Key[from.Length..]] = item.Value;
+                    }
+                    return Status(AfcErrorCode.Success);
+                }
+                case AfcOperation.RemovePath:
+                case AfcOperation.RemovePathAndContents:
+                {
+                    string path = Canonical(DecodeCString(headerPayload));
+                    if (!nodes.ContainsKey(path)) return Status(AfcErrorCode.ObjectNotFound);
+                    var children = nodes.Keys.Where(k => k.StartsWith(path + "/", StringComparison.Ordinal)).ToArray();
+                    if (children.Length > 0 && op == AfcOperation.RemovePath) return Status(AfcErrorCode.ObjectIsDir);
+                    foreach (var key in children) nodes.Remove(key);
+                    nodes.Remove(path);
+                    return Status(AfcErrorCode.Success);
+                }
+                case AfcOperation.FileRefSeek:
+                {
+                    ulong handle = BinaryPrimitives.ReadUInt64LittleEndian(headerPayload);
+                    if (!handles.TryGetValue(handle, out var open)) return Status(AfcErrorCode.InvalidArg);
+                    var origin = (SeekOrigin)BinaryPrimitives.ReadUInt64LittleEndian(headerPayload.AsSpan(8));
+                    open.Buffer.Seek(BinaryPrimitives.ReadInt64LittleEndian(headerPayload.AsSpan(16)), origin);
+                    return Status(AfcErrorCode.Success);
+                }
+
                 case AfcOperation.FileRefOpen:
                 {
                     var mode = (AfcFileOpenMode)BinaryPrimitives.ReadUInt64LittleEndian(headerPayload.AsSpan(0, 8));
@@ -911,6 +945,7 @@ public sealed class AfcTransferTests : IDisposable
                     }
 
                     open.ChunkCounter++;
+                    if (open.ChunkCounter == DiskFullOnWriteChunk) return Status(AfcErrorCode.NoSpaceLeft);
                     if (writePauses.TryGetValue(open.Path, out var pause) && pause.ChunkIndex == open.ChunkCounter)
                     {
                         pause.Reached.TrySetResult();

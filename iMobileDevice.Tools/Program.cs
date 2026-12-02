@@ -74,6 +74,11 @@ internal static class Program
             }
             return 0;
         }
+        if (command.EndsWith(" webdav", StringComparison.Ordinal) && args.Has("--mount") && !WebDavCommand.MountSupported)
+        {
+            Console.Error.WriteLine("--mount requires mount_webdav on macOS, net on Windows, or gio on Linux.");
+            return 2;
+        }
         if (args.Value("--rsd") is { } endpoint)
         {
             var parts = endpoint.Split(',');
@@ -175,6 +180,8 @@ internal static class Program
             case "springboard shell":
                 await using (var board = await SpringBoardServicesClient.ConnectAsync(lockdown, token)) await ServiceShell.RunAsync(board, token);
                 break;
+            case "afc webdav": case "apps webdav": case "crash webdav":
+                await WebDavCommand.RunAsync(args, name => lockdown.ConnectToServiceAsync(name, cancellationToken: token), device.SerialNumber, token); break;
             case "crash shell":
                 await using (var crash = await CrashReportsClient.ConnectAsync(lockdown, cancellationToken: token)) await AfcShell.RunAsync(crash.Afc, "/", crash, token, args.Values("--tool"));
                 break;
@@ -209,6 +216,8 @@ internal static class Program
     private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {
         if (args.Command == "remote rsd-info") Json(rsd.Handshake);
+        else if (args.Command.EndsWith(" webdav", StringComparison.Ordinal))
+            await WebDavCommand.RunAsync(args, name => rsd.OpenCheckedServiceAsync(name + ".shim.remote", token), rsd.UniqueDeviceId, token);
         else if (args.Command.StartsWith("mobilesync ")) await MobileSyncCommands.RunAsync(args, new MobileSyncClient(rsd), token);
         else if (args.Command.StartsWith("developer core-device ")) await DeviceCommands.CoreAsync(args, rsd, token);
         else if (args.Command.StartsWith("cryptex ")) await DeviceCommands.CryptexAsync(args, new CryptexClient(rsd), token);

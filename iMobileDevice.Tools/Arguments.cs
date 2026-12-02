@@ -5,6 +5,9 @@ internal sealed class Arguments
     // Positional arguments are uppercase. Brackets denote optional values and '=' denotes option values.
     internal static readonly Dictionary<string, string> Commands = new()
     {
+        ["afc webdav"] = "[PATH] --mount --host=HOST --bind-port=PORT --readonly --rsd=HOST,PORT",
+        ["apps webdav"] = "BUNDLE [PATH] --documents --mount --host=HOST --bind-port=PORT --readonly --rsd=HOST,PORT",
+        ["crash webdav"] = "[PATH] --mount --host=HOST --bind-port=PORT --readonly --rsd=HOST,PORT",
         ["mobilesync dump"] = "CLASS --rsd=HOST,PORT",
         ["mobilesync push"] = "CLASS FILE --rsd=HOST,PORT",
         ["mobilesync delete"] = "CLASS IDENTIFIER... --rsd=HOST,PORT",

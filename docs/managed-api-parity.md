@@ -148,7 +148,7 @@
 | [`DeviceLink`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/device_link.py#L115) | DeviceLink 消息循环和主机端文件操作 | `dl_loop`、`version_exchange`、`send_process_message`、`download_files` | 部分 | [DeviceLink](../iMobileDevice.Managed/Backup/DeviceLink.cs) 在备份 API 内部处理版本、文件传输和完成状态 | P3 |
 | [`DeveloperDiskImageMounter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/mobile_image_mounter.py#L377) | 传统开发者镜像 | `mount`、`umount` | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`PersonalizedImageMounter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/mobile_image_mounter.py#L405) | 个性化镜像与签名 | `mount`、`umount`、`get_manifest_from_tss` | 部分 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) 已实现卸载与设备已有签名查询，TSS 挂载待补 | P4 |
-| [`WebDavServer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/webdav.py#L309) | 通过 WebDAV 提供文件访问 | `url`、`stop` | 待实现 | — | P6 |
+| [`WebDavServer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/webdav.py#L309) | 通过 WebDAV 提供文件访问 | `url`、`stop` | 已有 | [AfcWebDavServer](../iMobileDevice.Managed/Afc/AfcWebDavServer.cs) 提供启动、URL、设备断开通知和异步关闭 | P6 |
 
 ## 开发与自动化（源码补充）
 
