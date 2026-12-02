@@ -3,6 +3,7 @@ namespace iMobileDevice.Managed.RemoteXpc;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using iMobileDevice.Managed.Tunnel;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
@@ -46,6 +47,25 @@ public sealed partial class CoreDeviceClient
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(duration, TimeSpan.Zero);
         if (!destination.CanWrite) throw new ArgumentException("A writable stream is required.", nameof(destination));
+        var size = new byte[4];
+        long count = 0;
+        await foreach (var data in ReceiveMediaAsync(video, duration, displayId, port, token).ConfigureAwait(false))
+        {
+            BinaryPrimitives.WriteInt32BigEndian(size, data.Length);
+            await destination.WriteAsync(size, token).ConfigureAwait(false);
+            await destination.WriteAsync(data, token).ConfigureAwait(false);
+            count++;
+        }
+        return count;
+    }
+
+    /// <summary>Receives the paired device's display RTP stream until the consumer closes it.</summary>
+    public IAsyncEnumerable<ReadOnlyMemory<byte>> WatchDisplayPacketsAsync(long? displayId = null, CancellationToken token = default) =>
+        ReceiveMediaAsync(true, null, displayId, 0, token);
+
+    private async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveMediaAsync(bool video, TimeSpan? duration, long? displayId, ushort port,
+        [EnumeratorCancellation] CancellationToken token)
+    {
         var peer = rsd.PeerAddress ?? throw new IOException("RSD did not supply a peer address.");
         var address = IPAddress.TryParse(peer, out var ip) ? ip :
             (await Dns.GetHostAddressesAsync(peer, token).ConfigureAwait(false)).First(a => a.AddressFamily == AddressFamily.InterNetworkV6);
@@ -55,21 +75,15 @@ public sealed partial class CoreDeviceClient
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(duration);
-            var size = new byte[4];
-            long count = 0;
+            if (duration.HasValue) deadline.CancelAfter(duration.Value);
             while (!deadline.IsCancellationRequested)
             {
                 ReadOnlyMemory<byte> data;
                 try { data = await receiver.ReceiveAsync(deadline.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested) { break; }
-                BinaryPrimitives.WriteInt32BigEndian(size, data.Length);
-                await destination.WriteAsync(size, token).ConfigureAwait(false);
-                await destination.WriteAsync(data, token).ConfigureAwait(false);
-                count++;
+                yield return data;
             }
             token.ThrowIfCancellationRequested();
-            return count;
         }
         finally
         {

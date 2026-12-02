@@ -8,7 +8,9 @@ using iMobileDevice.Managed.Backup;
 using iMobileDevice.Managed.Bonjour;
 using iMobileDevice.Managed.Dvt;
 using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
+using iMobileDevice.Managed.Recovery;
 using iMobileDevice.Managed.Services;
 using iMobileDevice.Managed.Tunnel;
 using iMobileDevice.Managed.Usbmuxd;
@@ -48,6 +50,7 @@ internal static class Program
         if (command == "developer dvt core-profile-session events") { KdebugEvents.List(args); return 0; }
         if (command == "remote delete-pair") { RemotePairingRecords.Delete(args[0]); return 0; }
         var mux = new UsbmuxdClient();
+        if (command == "remote tunneld") { await TunnelDaemon.RunAsync(args, mux, token); return 0; }
         if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell")
         {
             await RecoveryCommands.RunAsync(args, mux, token);
@@ -172,6 +175,17 @@ internal static class Program
             case "lockdown auto-answer": await lockdown.SetAutoAnswerAsync(DeviceCommands.OnOff(args[0]), token); break;
             case "lockdown recovery": DeviceCommands.Print(await lockdown.EnterRecoveryAsync(token)); break;
             case "lockdown remove": DeviceCommands.Print(await lockdown.RemovePropertyAsync(args[0], args[1], token)); break;
+            case "restore tss":
+                var ticket = await FirmwareSigning.RequestApTicketAsync(lockdown, args.Value("--ipsw") ?? throw new ArgumentException("Specify a local --ipsw file."),
+                    args.Value("--behavior") ?? "Update", args.Value("--variant"), token);
+                if (args.Value("--out") is string ticketPath) await File.WriteAllBytesAsync(ticketPath, PlistSerializer.WriteXml(ticket), token);
+                DeviceCommands.Print(ticket); break;
+            case "restore preflight-requests":
+                var hardware = await lockdown.GetStringValueAsync("HardwareModel", cancellationToken: token) ?? throw new IOException("Missing device hardware model.");
+                await using (var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token)))
+                await using (var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token))
+                    await FirmwarePreflightAsync(args, rsd, hardware, token);
+                break;
             case "restore preflight": DeviceCommands.Print((await lockdown.GetRestorePreflightAsync(token)).ToDictionary(k => k.Key, k => DeviceCommands.Value(k.Value))); break;
             case "backup2 cloud": await new MobileBackupClient(lockdown).SetCloudBackupAsync(DeviceCommands.OnOff(args[0]), token); break;
             case "backup2 erase-device": await new MobileBackupClient(lockdown).EraseDeviceAsync(args[0], token); break;
@@ -308,6 +322,17 @@ internal static class Program
             var device = await mux.SelectDeviceAsync(id, cancellationToken: token) ?? throw new IOException("No matching WDA device on usbmux.");
             await WdaCommands.RunAsync(args, mux, device, token);
         }
+        else if (args.Command == "restore preflight-requests")
+        {
+            string? model = rsd.PeerProperties.GetValueOrDefault("HardwareModel") as string;
+            if (model == null)
+            {
+                string id = rsd.UniqueDeviceId ?? throw new IOException("RSD did not identify the device.");
+                await using var lockdown = await LockdownClient.ConnectByUdidAsync(id, cancellationToken: token);
+                model = await lockdown.GetStringValueAsync("HardwareModel", cancellationToken: token);
+            }
+            await FirmwarePreflightAsync(args, rsd, model ?? throw new IOException("Missing device hardware model."), token);
+        }
         else if (args.Command == "amfi reveal-developer-mode")
         {
             await using var stream = await rsd.OpenCheckedServiceAsync(DeveloperSettings.ServiceName, token);
@@ -375,6 +400,13 @@ internal static class Program
             await ServiceShell.RunAsync(xpc, token);
         }
         else { await using var dvt = await DvtClient.ConnectAsync(rsd, token); await DvtAsync(args, dvt, token); }
+    }
+
+    private static async Task FirmwarePreflightAsync(Arguments args, RemoteServiceDiscoveryClient rsd, string hardware, CancellationToken token)
+    {
+        var updaters = args.Values("--updater");
+        var ipsw = args.Value("--ipsw") ?? throw new ArgumentException("Specify a local --ipsw file.");
+        DeviceCommands.Print(await FirmwarePreflight.CollectAsync(rsd, hardware, ipsw, updaters.Length == 0 ? null : updaters, token));
     }
 
     private static async Task WebInspectorAsync(Arguments args, Stream stream, CancellationToken token)
@@ -473,6 +505,8 @@ internal static class Program
                 break;
             case "developer dvt core-profile-session callstacks-live": case "developer dvt core-profile-session parse-live":
                 await TraceProfileCommands.RunAsync(args, dvt, await TraceClock(), token); break;
+            case "developer dvt core-profile-session stackshot":
+                await TraceProfileCommands.StackshotAsync(args, dvt, token); break;
             case "developer dvt har":
                 Console.WriteLine("> Press Ctrl-C to abort");
                 await dvt.EnableHttpArchiveLoggingAsync(token);

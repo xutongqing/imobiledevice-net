@@ -2,11 +2,43 @@ namespace iMobileDevice.Tools;
 
 using System.Buffers.Binary;
 using System.Globalization;
+using System.Text.Json;
 using System.Text.RegularExpressions;
 using iMobileDevice.Managed.Dvt;
 
 internal static class TraceProfileCommands
 {
+    internal static async Task StackshotAsync(Arguments args, DvtClient dvt, CancellationToken token)
+    {
+        var snapshot = await dvt.CaptureStackshotAsync(token);
+        if (args.Value("--out") is string path)
+        {
+            await File.WriteAllTextAsync(path, JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true }), token);
+            return;
+        }
+        if (args.Has("--json")) { Program.Json(snapshot); return; }
+        if (snapshot.GetValueOrDefault("task_snapshots") is not Dictionary<string, object?> tasks) return;
+        foreach (var task in tasks.Values.OfType<Dictionary<string, object?>>())
+        {
+            if (task.GetValueOrDefault("task_snapshot") is not Dictionary<string, object?> info) continue;
+            string? name = info.GetValueOrDefault("ts_p_comm") as string, pid = info.GetValueOrDefault("ts_pid")?.ToString();
+            if (args.Value("--process") is string filter && filter != name && filter != pid) continue;
+            Console.WriteLine($"{name} ({pid})");
+            if (task.GetValueOrDefault("thread_snapshots") is not Dictionary<string, object?> threads) continue;
+            foreach (var (id, thread) in threads)
+            {
+                if (thread is not Dictionary<string, object?> fields) continue;
+                Console.WriteLine($"  Thread {id} {fields.GetValueOrDefault("pth_name")}");
+                foreach (var key in new[] { "user_stack_frames", "user_async_stack_lr", "kernel_stack_frames" })
+                {
+                    if (fields.GetValueOrDefault(key) is not object?[] frames || frames.Length == 0) continue;
+                    Console.WriteLine($"    {key}");
+                    foreach (var frame in frames.OfType<Dictionary<string, object?>>()) Console.WriteLine($"      0x{frame["lr"]:x}");
+                }
+            }
+        }
+    }
+
     internal static string TimeText(ulong ticks, KernelTraceClock? clock) =>
         clock?.ConvertTimestamp(ticks).ToString("yyyy-MM-dd HH:mm:ss.ffffff", CultureInfo.InvariantCulture) ?? ticks.ToString(CultureInfo.InvariantCulture);
 

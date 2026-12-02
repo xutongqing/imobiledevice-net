@@ -122,6 +122,9 @@ internal static class DeviceCommands
         float Dimension(string key, float fallback) => a.Value(key) is { } s ? float.Parse(s, CultureInfo.InvariantCulture) : fallback;
         switch (a.Command["developer core-device ".Length..])
         {
+            case "display serve-web": case "display serve-vnc":
+                await DisplayMirror.RunAsync(a, client, token);
+                break;
             case "display start-video-stream": case "display start-audio-stream":
                 bool video = a.Command.EndsWith("start-video-stream");
                 double duration = double.Parse(a.Value("--duration") ?? (video ? "5" : "10"), CultureInfo.InvariantCulture);

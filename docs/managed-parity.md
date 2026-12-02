@@ -4,7 +4,7 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 248 | 28 | 27 | 303 |
+| 248 | 34 | 21 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
@@ -175,7 +175,7 @@
 | [`developer dvt sysmon process monitor process`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/sysmon/process.py#L485) | 按筛选条件跟踪单个进程 | 已有 | [交互选择、first/last、进程身份跟踪、重新选择与定时采样](../iMobileDevice.Tools/Sysmon.cs) | P4 |
 | [`developer dvt core-profile-session live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L295) | 接收内核跟踪事件 | 部分 | [DvtKernelEvents](../iMobileDevice.Managed/Dvt/DvtKernelEvents.cs)，支持 kdebug v2 实时事件、类别与线程筛选；USB 可校准设备时间，独立 RSD 时钟与 v3 解码待补 | P4 |
 | [`developer dvt core-profile-session save`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L367) | 保存原始跟踪 | 已有 | [DvtTraceRecording](../iMobileDevice.Managed/Dvt/DvtTraceRecording.cs) | P4 |
-| [`developer dvt core-profile-session stackshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L556) | 读取线程调用栈快照 | 待实现 | — | P4 |
+| [`developer dvt core-profile-session stackshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L556) | 读取线程调用栈快照 | 部分 | [DvtStackshot](../iMobileDevice.Managed/Dvt/DvtStackshot.cs)，解析 KCDATA 任务、线程、镜像和调用栈，支持 JSON、文件和进程过滤；额外记录类型和符号解析待补 | P4 |
 | [`developer dvt core-profile-session parse-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L713) | 解析实时跟踪 | 部分 | [TraceProfileCommands](../iMobileDevice.Tools/TraceProfileCommands.cs)，按线程关联八类 BSD 文件调用的起止、结果和参数，可输出 JSON 与筛选行；其他事件解码、落后处理和着色待补 | P4 |
 | [`developer dvt core-profile-session events`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L941) | 列出可解析的跟踪事件 | 已有 | [KdebugEvents](../iMobileDevice.Tools/KdebugEvents.cs) | P4 |
 | [`developer dvt core-profile-session callstacks-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L1024) | 接收采样调用栈 | 部分 | [DvtCallStacks](../iMobileDevice.Managed/Dvt/DvtCallStacks.cs)，重组 kdebug v2 用户栈，解析进程内镜像 UUID 与偏移，共享缓存路径和 v3 待补 | P4 |
@@ -251,8 +251,8 @@
 | [`developer core-device display get-media-stream-server-status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1176) | 查询流媒体服务状态 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P5 |
 | [`developer core-device display start-video-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1184) | 采集视频流 | 已有 | [CoreDeviceMedia](../iMobileDevice.Managed/RemoteXpc/CoreDeviceMedia.cs)，保存带长度前缀的 RTP 数据，视频需要 iOS 27+ | P5 |
 | [`developer core-device display start-audio-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1209) | 采集音频流 | 已有 | [CoreDeviceMedia](../iMobileDevice.Managed/RemoteXpc/CoreDeviceMedia.cs)，保存带长度前缀的 RTP 数据，视频需要 iOS 27+ | P5 |
-| [`developer core-device display serve-web`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1234) | 提供浏览器投屏与控制（iOS 27+） | 待实现 | — | P5 |
-| [`developer core-device display serve-vnc`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1383) | 提供 VNC 投屏（iOS 27+、macOS 宿主） | 待实现 | — | P5 |
+| [`developer core-device display serve-web`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1234) | 提供浏览器投屏与控制（iOS 27+） | 部分 | [DisplayVideo](../iMobileDevice.Managed/RemoteXpc/DisplayVideo.cs)，从设备的视频 RTP 重组 HEVC，经 FFmpeg 输出浏览器画面；单观看者，音频、交互和低延迟选项待补 | P5 |
+| [`developer core-device display serve-vnc`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1383) | 提供 VNC 投屏（iOS 27+、macOS 宿主） | 部分 | [VncDisplay](../iMobileDevice.Tools/VncDisplay.cs)，RFB 3.8 支持密码、像素格式和尺寸变化，单观看者；音频、交互、剪贴板和其他编码待补 | P5 |
 | [`developer core-device location available-scenarios`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1488) | 列内置的位置模拟场景 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer wda launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L139) | 启动应用会话 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
 | [`developer wda tap`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L152) | 点击元素 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
@@ -405,7 +405,7 @@
 
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
-| [`remote tunneld`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L102) | 运行共享隧道服务 | 待实现 | — | P1 |
+| [`remote tunneld`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L102) | 运行共享隧道服务 | 部分 | [TunnelDaemon](../iMobileDevice.Tools/TunnelDaemon.cs)，维护已配对 USB 设备的系统 TCP 隧道，在 HTTP 根路径列出 RSD 地址；无线、QUIC、WebSocket 中继和后台模式待补 | P1 |
 | [`remote browse`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L179) | 发现远程设备 | 部分 | [PairedRemoteDiscovery](../iMobileDevice.Managed/Bonjour/PairedRemoteDiscovery.cs)，合并 RSD 与有匹配配对记录的 Wi-Fi 广播，macOS remotepairingd 枚举待补 | P1 |
 | [`remote rsd-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L208) | 读取 RSD 属性和服务表 | 已有 | [可从指定 HOST、PORT 或用户态隧道取得完整握手字典](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs) | P1 |
 | [`remote auxiliary-metadata`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L214) | 读取附加元数据 | 部分 | [RemoteServiceDiscoveryClient](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs)，解析并返回握手附加 plist，macOS 原生配对守护进程的数据源待补 | P1 |
@@ -424,9 +424,9 @@
 | [`restore enter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L568) | 进入恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
 | [`restore exit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L576) | 退出恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
 | [`restore restart`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L630) | 重启设备 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，覆盖正常与 Recovery 模式重启，macOS --vdm 待补 | P6 |
-| [`restore tss`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L678) | 请求固件签名票据 | 待实现 | — | P6 |
+| [`restore tss`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L678) | 请求固件签名票据 | 部分 | [FirmwareSigning](../iMobileDevice.Managed/Recovery/FirmwareSigning.cs)，使用本地 IPSW 在正常模式请求 Apple AP IMG4 票据，支持行为、变体和 plist 导出；外设票据、Recovery 设备及固件下载待补 | P6 |
 | [`restore preflight`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L694) | 读取恢复预检信息 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P6 |
-| [`restore preflight-requests`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L714) | 取得预检请求 | 待实现 | — | P6 |
+| [`restore preflight-requests`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L714) | 取得预检请求 | 部分 | [FirmwarePreflight](../iMobileDevice.Managed/Recovery/FirmwarePreflight.cs)，逐个查询本地 IPSW 的外设请求、标签和失败原因，支持 USB 和 RSD；固件在线选择与下载待补 | P6 |
 | [`restore ramdisk`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L739) | 启动恢复 RAM disk | 待实现 | — | P6 |
 | [`restore update`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L747) | 更新固件或抹除恢复 | 待实现 | — | P6 |
 

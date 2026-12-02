@@ -17,7 +17,7 @@ public sealed partial class DvtClient
     }
 
     private async IAsyncEnumerable<byte[]> ReadTraceBlocksAsync(IEnumerable<int> classes, IEnumerable<int> subclasses, bool callstacks,
-        [EnumeratorCancellation] CancellationToken token)
+        [EnumeratorCancellation] CancellationToken token, bool stackshotOnly = false)
     {
         var filters = new HashSet<long>();
         foreach (int value in classes)
@@ -51,10 +51,14 @@ public sealed partial class DvtClient
             await foreach (var message in events.ReadAllAsync(token).ConfigureAwait(false))
             {
                 if (Volatile.Read(ref dropped) != 0) throw new IOException("Trace output fell behind and a buffer was lost.");
-                if (message.Payload is IDictionary<string, object?> status && status.TryGetValue("notice", out var notice)
+                object? payload = message.Payload;
+                if (payload is byte[] plist && plist.AsSpan().StartsWith("bplist"u8)) payload = NsKeyedArchiver.Unarchive(plist);
+                if (payload is IDictionary<string, object?> status && status.TryGetValue("notice", out var notice)
                     && status.TryGetValue("status", out var code) && Convert.ToInt64(code) != 0) throw new IOException($"Instruments: {notice}");
-                if (message.Payload is not byte[] data || data.Length == 0 || data.AsSpan().StartsWith("bplist"u8)
-                    || (data.Length >= 4 && BinaryPrimitives.ReadUInt32LittleEndian(data) == 0x59a25807)) continue;
+                if (payload is not byte[] data || data.Length < 4) continue;
+                uint magic = BinaryPrimitives.ReadUInt32LittleEndian(data);
+                if (stackshotOnly && magic == 0x55aa0200) throw new IOException("The device produced a kdebug trace before a stackshot.");
+                if (stackshotOnly != (magic == 0x59a25807)) continue;
                 yield return data;
             }
         }

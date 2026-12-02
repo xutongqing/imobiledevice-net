@@ -7,10 +7,13 @@ internal sealed class Arguments
     {
         ["developer core-device display start-video-stream"] = "OUTPUT --display-id=ID --duration=SECONDS --port=PORT --rsd=HOST,PORT",
         ["developer core-device display start-audio-stream"] = "OUTPUT --duration=SECONDS --port=PORT --rsd=HOST,PORT",
+        ["developer core-device display serve-web"] = "--bind=ADDRESS --http-port=PORT --password=PASSWORD --display-id=ID --no-audio --rsd=HOST,PORT",
+        ["developer core-device display serve-vnc"] = "--bind=ADDRESS --port=PORT --password=PASSWORD --display-id=ID --rsd=HOST,PORT",
         ["developer dvt core-profile-session events"] = "[PATTERN] --bsc --dyld --class-filters=CLASS --subclass-filters=SUBCLASS --syscall=NAME --event=NAME --fs --net --proc --io --mem --signal --cred --sync --mach --xpc --dispatch --runloop",
         ["developer dvt core-profile-session live"] = "--count=N --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --tid=TID --timestamp --no-timestamp --event-name --no-event-name --func-qual --no-func-qual --show-tid --no-show-tid --process-name --no-process-name --args --no-args --rsd=HOST,PORT",
         ["developer dvt core-profile-session save"] = "OUTPUT --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --rsd=HOST,PORT",
         ["developer dvt core-profile-session callstacks-live"] = "--count=N --tid=TID --process=PID_OR_NAME --show-tid --no-show-tid --rsd=HOST,PORT",
+        ["developer dvt core-profile-session stackshot"] = "--out=FILE --json --process=PID_OR_NAME --rsd=HOST,PORT",
         ["developer dvt core-profile-session parse-live"] = "--count=N --tid=TID --process=PID_OR_NAME --show-tid --no-show-tid --bsc --syscall=NAME --event=NAME --json --match=TEXT --invert-match=TEXT --match-insensitive=TEXT --invert-match-insensitive=TEXT --regex=PATTERN --insensitive-regex=PATTERN --rsd=HOST,PORT",
         ["developer dvt xcuitest"] = "BUNDLE --target-bundle-id=BUNDLE --output-log=FILE --timeout=SECONDS --env=KEY=VALUE --rsd=HOST,PORT",
         ["developer dvt har"] = "--rsd=HOST,PORT",
@@ -25,6 +28,8 @@ internal sealed class Arguments
         ["developer dvt memgraph"] = "PID OUTPUT --leaked-only --rsd=HOST,PORT",
         ["developer dvt allocations"] = "BUNDLE --duration=SECONDS --kind=KIND --events --rsd=HOST,PORT",
         ["restore shell"] = "--ecid=ID",
+        ["restore tss"] = "--ipsw=FILE --out=FILE --behavior=BEHAVIOR --variant=NAME",
+        ["restore preflight-requests"] = "--ipsw=FILE --updater=NAME --rsd=HOST,PORT",
         ["restore enter-dfu"] = "--ecid=ID --manual",
         ["restore enter"] = "--ecid=ID",
         ["restore exit"] = "--ecid=ID",
@@ -34,6 +39,7 @@ internal sealed class Arguments
         ["pcap"] = "--out=FILE --count=COUNT --process=PID_OR_NAME --interface=IFACE --rsd=HOST,PORT",
         ["btlogger"] = "OUTPUT --format=FORMAT --rsd=HOST,PORT",
         ["remote start-tunnel"] = "--connection-type=TYPE --protocol=PROTOCOL --script-mode --no-native",
+        ["remote tunneld"] = "--host=HOST --port=PORT --protocol=PROTOCOL --usbmux=ENDPOINT",
         ["remote browse"] = "--timeout=SECONDS --no-native",
         ["remote delete-pair"] = "UDID",
         ["bonjour rsd"] = "",
@@ -224,11 +230,46 @@ internal sealed class Arguments
             if (!literal && arg == "--") { literal = true; continue; }
             if (literal || arg == "-" || !arg.StartsWith('-') || (arg.Length > 1 && char.IsDigit(arg[1]))) { positional.Add(arg); continue; }
             string[] pair = arg.Split('=', 2);
-            string key = pair[0] switch {
-                "-m" when Command.EndsWith(" parse-live") => "--match", "-v" when Command.EndsWith(" parse-live") => "--invert-match",
-                "-mi" when Command.EndsWith(" parse-live") => "--match-insensitive", "-vi" when Command.EndsWith(" parse-live") => "--invert-match-insensitive",
-                "-r" when Command.EndsWith(" parse-live") => "--regex", "-ri" when Command.EndsWith(" parse-live") => "--insensitive-regex", "--output-format" when Command is "crash watch" or "developer accessibility notifications" or "developer dvt netstat" or "developer dvt oslog" => "--format", "-t" when Command == "remote start-tunnel" => "--connection-type", "-p" when Command == "remote start-tunnel" => "--protocol", "-i" when Command == "pcap" => "--interface", "-c" when Command == "pcap" || Command.StartsWith("developer dvt core-profile-session ") => "--count", "-f" when Command == "btlogger" => "--format", "-cf" when Command.StartsWith("developer dvt core-profile-session ") => "--class-filters", "-sf" when Command.StartsWith("developer dvt core-profile-session ") => "--subclass-filters", "-x" when Command == "mounter auto-mount" => "--xcode", "-s" when Command is "developer dvt core-profile-session events" or "developer dvt core-profile-session parse-live" => "--syscall", "-e" when Command is "developer dvt core-profile-session events" or "developer dvt core-profile-session parse-live" => "--event", "-xc" when Command.StartsWith("developer wda ") => "--xctrunner", "-s" when Command == "developer dvt signal" => "--signal-name", "-s" when Command.StartsWith("developer wda ") => "--session-id", "-u" when Command == "developer wda tap" => "--using", "-f" when Command == "developer dvt sysmon system" => "--fields", "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "developer dvt ls" => "--recursive", "-r" when Command == "crash watch" => "--raw",
-                "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command is "crash sysdiagnose" or "webinspector opened-tabs" or "webinspector launch" or "webinspector shell" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-i" when Command == "developer dvt network-statistics" => "--interval", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
+            string key = pair[0] switch
+            {
+                "-i" when Command is "restore tss" or "restore preflight-requests" => "--ipsw",
+                "-p" when Command == "remote tunneld" => "--protocol",
+                "--usbmux-address" when Command == "remote tunneld" => "--usbmux",
+                "-m" when Command.EndsWith(" parse-live") => "--match",
+                "-v" when Command.EndsWith(" parse-live") => "--invert-match",
+                "-mi" when Command.EndsWith(" parse-live") => "--match-insensitive",
+                "-vi" when Command.EndsWith(" parse-live") => "--invert-match-insensitive",
+                "-r" when Command.EndsWith(" parse-live") => "--regex",
+                "-ri" when Command.EndsWith(" parse-live") => "--insensitive-regex",
+                "--output-format" when Command is "crash watch" or "developer accessibility notifications" or "developer dvt netstat" or "developer dvt oslog" => "--format",
+                "-t" when Command == "remote start-tunnel" => "--connection-type",
+                "-p" when Command == "remote start-tunnel" => "--protocol",
+                "-i" when Command == "pcap" => "--interface",
+                "-c" when Command == "pcap" || Command.StartsWith("developer dvt core-profile-session ") => "--count",
+                "-f" when Command == "btlogger" => "--format",
+                "-cf" when Command.StartsWith("developer dvt core-profile-session ") => "--class-filters",
+                "-sf" when Command.StartsWith("developer dvt core-profile-session ") => "--subclass-filters",
+                "-x" when Command == "mounter auto-mount" => "--xcode",
+                "-s" when Command is "developer dvt core-profile-session events" or "developer dvt core-profile-session parse-live" => "--syscall",
+                "-e" when Command is "developer dvt core-profile-session events" or "developer dvt core-profile-session parse-live" => "--event",
+                "-xc" when Command.StartsWith("developer wda ") => "--xctrunner",
+                "-s" when Command == "developer dvt signal" => "--signal-name",
+                "-s" when Command.StartsWith("developer wda ") => "--session-id",
+                "-u" when Command == "developer wda tap" => "--using",
+                "-f" when Command == "developer dvt sysmon system" => "--fields",
+                "-f" when Command == "developer arbitration check-in" => "--force",
+                "-f" => "--filter",
+                "-r" when Command == "developer dvt ls" => "--recursive",
+                "-r" when Command == "crash watch" => "--raw",
+                "-e" when Command == "crash sysdiagnose" => "--erase",
+                "-t" when Command is "crash sysdiagnose" or "webinspector opened-tabs" or "webinspector launch" or "webinspector shell" => "--timeout",
+                "-k" or "--keys" => "--key",
+                "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration",
+                "-i" when Command == "developer dvt network-statistics" => "--interval",
+                "-o" => "--output",
+                "--serial" => "--udid",
+                _ => pair[0],
+            };
             if (!allowed.TryGetValue(key, out var form)) throw new ArgumentException($"Unknown option {key} for {Command}.");
             if (!options.TryGetValue(key, out var list)) options[key] = list = [];
             if (!form.Contains('=')) { if (pair.Length > 1) throw new ArgumentException($"{key} takes no value."); flags.Add(key); continue; }

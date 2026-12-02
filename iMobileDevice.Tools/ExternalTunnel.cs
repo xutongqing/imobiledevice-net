@@ -11,7 +11,14 @@ namespace iMobileDevice.Tools;
 /// <summary>Route the negotiated peer's IPv6 address through an OS packet interface for external RSD clients.</summary>
 internal static class ExternalTunnel
 {
-    internal static async Task RunAsync(LockdownClient lockdown, bool script, CancellationToken token)
+    internal static Task RunAsync(LockdownClient lockdown, bool script, CancellationToken token) =>
+        RunAsync(lockdown, (name, p) =>
+        {
+            if (!script) Console.Error.WriteLine($"Tunnel interface {name}. Use --rsd with the address below.");
+            Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
+        }, token);
+
+    internal static async Task RunAsync(LockdownClient lockdown, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token)
     {
         await using var proxy = await CoreDeviceProxyClient.ConnectAsync(lockdown, token);
         var p = proxy.Parameters;
@@ -20,8 +27,7 @@ internal static class ExternalTunnel
             throw new InvalidDataException("Invalid CoreDevice IPv6 tunnel parameters.");
         using PacketInterface adapter = OperatingSystem.IsWindows() ? new WindowsAdapter() : new UnixAdapter();
         await adapter.ConfigureAsync(p, token);
-        if (!script) Console.Error.WriteLine($"Tunnel interface {adapter.Name}. Use --rsd with the address below.");
-        Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
+        ready(adapter.Name, p);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task inbound = FromDevice(), outbound = FromHost();
         await Task.WhenAny(inbound, outbound);

@@ -1,16 +1,12 @@
 namespace iMobileDevice.Managed.Services;
 
 using System.Globalization;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
-using System.Text;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 
 public sealed partial class MobileImageMounterClient
 {
-    private static readonly HttpClient SigningClient = new(new HttpClientHandler { AllowAutoRedirect = false });
-
     public Task MountPersonalizedAsync(string imagePath, string trustCachePath, string manifestPath, CancellationToken token = default) =>
         MountPersonalizedAsync(imagePath, trustCachePath, manifestPath, false, token);
 
@@ -76,22 +72,12 @@ public sealed partial class MobileImageMounterClient
             if (request.ContainsKey(name)) throw new InvalidDataException($"Developer image component collides with a signing parameter: {name}.");
             request[name] = component;
         }
-        using var post = new HttpRequestMessage(HttpMethod.Post, "https://gs.apple.com/TSS/controller?action=2");
-        post.Content = new ByteArrayContent(PlistSerializer.Serialize(request));
-        post.Content.Headers.ContentType = new MediaTypeHeaderValue("text/xml") { CharSet = "utf-8" };
-        post.Headers.UserAgent.ParseAdd("InetURL/1.0");
-        using var response = await SigningClient.SendAsync(post, token).ConfigureAwait(false);
-        response.EnsureSuccessStatusCode();
-        var bytes = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
-        int split = bytes.AsSpan().IndexOf("REQUEST_STRING="u8);
-        var fields = Encoding.UTF8.GetString(bytes, 0, split < 0 ? bytes.Length : split).Split('&', StringSplitOptions.RemoveEmptyEntries);
-        if (split < 0 || !fields.Contains("MESSAGE=SUCCESS") || !fields.Contains("STATUS=0"))
-            throw new IOException($"Apple refused the developer image signing request ({fields.FirstOrDefault(x => x.StartsWith("MESSAGE=")) ?? "missing status"}).");
-        return PlistSerializer.Parse(bytes.AsSpan(split + "REQUEST_STRING=".Length)).AsDictionary().GetData("ApImg4Ticket") is { Length: > 0 } ticket
+        var response = await AppleSigningService.RequestAsync(request, token).ConfigureAwait(false);
+        return response.GetData("ApImg4Ticket") is { Length: > 0 } ticket
             ? ticket : throw new InvalidDataException("Apple returned no IMG4 ticket.");
     }
 
-    private static bool MatchesProductionRule(KeyValuePair<string, PlistNode> condition) =>
+    internal static bool MatchesProductionRule(KeyValuePair<string, PlistNode> condition) =>
         condition.Key is ("ApRawProductionMode" or "ApCurrentProductionMode" or "ApRawSecurityMode" or "ApRequiresImage4")
             && condition.Value is (PlistBoolean { Value: true } or PlistInteger { UInt64Value: 1 });
 
