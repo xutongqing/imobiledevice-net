@@ -4,7 +4,7 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 251 | 33 | 19 | 303 |
+| 252 | 33 | 18 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
@@ -298,7 +298,7 @@
 | [`lockdown remove`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L118) | 删除属性 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown unpair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L129) | 解除主机配对 | 已有 | [UnpairAsync 先请求设备移除指定 HostID，成功后清理匹配的本机记录](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L144) | 配对并记录设备信任 | 已有 | [`PairAsync`](../iMobileDevice.Managed/Lockdown/LockdownClient.cs) 可等待设备信任并保存记录 | P1 |
-| [`lockdown pair-wireless`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L213) | 无线配对 | 待实现 | — | P1 |
+| [`lockdown pair-wireless`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L213) | 无线配对 | 已有 | [WirelessPairing](../iMobileDevice.Managed/Lockdown/WirelessPairing.cs)，可指定主机或从 Bonjour 选择 Apple TV，输入设备 PIN 后完成双向 SRP 证明并保存配对凭据 | P1 |
 | [`lockdown pair-supervised`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L233) | 通过监督身份配对 | 已有 | [LockdownClient](../iMobileDevice.Managed/Lockdown/LockdownClient.cs)，通过已配置的监督身份证书签署设备挑战并保存配对记录 | P1 |
 | [`lockdown save-pair-record`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L250) | 导出配对记录 | 已有 | [保留原始 plist 字节及扩展字段，写入本机指定文件](../iMobileDevice.Tools/Program.cs) | P1 |
 | [`lockdown date`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L263) | 读取设备时间 | 已有 | [GetDateAsync 从设备 Unix 时间戳构造本地时间](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |

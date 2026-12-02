@@ -158,4 +158,18 @@ public sealed class PairRecord
             WiFiMacAddress = wifiMacAddress,
         };
     }
+
+    internal static async Task WriteFileAsync(string path, byte[] data, CancellationToken token)
+    {
+        string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, Path.GetRandomFileName());
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        await using (var stream = new FileStream(temporary, options))
+        {
+            try { await stream.WriteAsync(data, token).ConfigureAwait(false); }
+            catch { stream.Close(); File.Delete(temporary); throw; }
+        }
+        try { File.Move(temporary, path, true); }
+        finally { File.Delete(temporary); }
+    }
 }

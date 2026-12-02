@@ -23,11 +23,11 @@ public sealed class LockdownException : Exception
     public string? ErrorCode { get; }
 }
 
-/// <summary>The device accepted these credentials, but usbmuxd did not confirm saving them.</summary>
+/// <summary>The device accepted these credentials, but the host could not persist them.</summary>
 public sealed class PairRecordSaveException : IOException
 {
-    internal PairRecordSaveException(UsbmuxdDeviceInfo device, PairRecord record, Exception cause)
-        : base("The device accepted pairing. Retry saving the accepted record to usbmuxd.", cause)
+    internal PairRecordSaveException(UsbmuxdDeviceInfo device, PairRecord record, Exception cause, string destination = "usbmuxd")
+        : base($"The device accepted pairing. Retry saving the accepted record to {destination}.", cause)
     {
         Device = device;
         PairRecord = record;
@@ -35,7 +35,7 @@ public sealed class PairRecordSaveException : IOException
 
     public UsbmuxdDeviceInfo Device { get; }
 
-    /// <summary>Contains private keys. Pass this record to UsbmuxdClient.SavePairRecordAsync to retry.</summary>
+    /// <summary>Contains private keys. Use the accepted record to retry persistence in the selected pairing store.</summary>
     public PairRecord PairRecord { get; }
 }
 
@@ -169,7 +169,9 @@ public sealed partial class LockdownClient : IAsyncDisposable
         {
             if (await client.QueryTypeAsync(cancellationToken).ConfigureAwait(false) != "com.apple.mobile.lockdown")
                 throw new LockdownException("Unexpected service on the wireless Lockdown endpoint.");
-            var udid = await client.GetStringValueAsync("UniqueDeviceID", cancellationToken: cancellationToken).ConfigureAwait(false);
+            string? udid = null;
+            try { udid = await client.GetStringValueAsync("UniqueDeviceID", cancellationToken: cancellationToken).ConfigureAwait(false); }
+            catch (LockdownException e) when (record == null && e.ErrorCode is "GetProhibited" or "MissingValue") { }
             client.device = device with { SerialNumber = udid ?? host };
             if (record != null) await client.StartSessionAsync(record, cancellationToken).ConfigureAwait(false);
             return client;

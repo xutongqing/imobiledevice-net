@@ -50,6 +50,7 @@ internal static class Program
         if (command == "developer dvt core-profile-session events") { KdebugEvents.List(args); return 0; }
         if (command == "remote delete-pair") { RemotePairingRecords.Delete(args[0]); return 0; }
         var mux = new UsbmuxdClient();
+        if (command == "lockdown pair-wireless") { await WirelessPairCommand.RunAsync(args, token); return 0; }
         if (command == "remote tunneld") { await TunnelDaemon.RunAsync(args, mux, token); return 0; }
         if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell")
         {
@@ -122,7 +123,7 @@ internal static class Program
         if (command == "lockdown save-pair-record")
         {
             byte[] bytes = await mux.ReadPairRecordDataAsync(device.SerialNumber, token) ?? throw new IOException("No pair record found.");
-            await WritePairRecordAsync(args[0], bytes, token);
+            await PairRecord.WriteFileAsync(args[0], bytes, token);
             return 0;
         }
         await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
@@ -635,19 +636,5 @@ internal static class Program
             }
         }
         return result;
-    }
-
-    private static async Task WritePairRecordAsync(string path, byte[] data, CancellationToken token)
-    {
-        string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, Path.GetRandomFileName());
-        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
-        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        await using (var stream = new FileStream(temporary, options))
-        {
-            try { await stream.WriteAsync(data, token); }
-            catch { stream.Close(); File.Delete(temporary); throw; }
-        }
-        try { File.Move(temporary, path, true); }
-        finally { File.Delete(temporary); }
     }
 }

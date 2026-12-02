@@ -149,7 +149,7 @@ public sealed partial class BonjourClient
         var result = new List<PairRecord>();
         var system = OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Apple", "Lockdown")
             : OperatingSystem.IsMacOS() ? "/var/db/lockdown" : "/var/lib/lockdown";
-        foreach (var folder in path == null ? new[] { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".pymobiledevice3"), system } : new[] { path })
+        foreach (var folder in path == null ? new[] { RemotePairingRecords.DefaultFolder(), system } : new[] { path })
         {
             string[] files;
             try { files = File.Exists(folder) ? [folder] : Directory.GetFiles(folder, "*.plist"); }

@@ -70,6 +70,7 @@ internal sealed class Arguments
         ["idam configuration-inquiry"] = "--rsd=HOST,PORT",
         ["idam enable"] = "--rsd=HOST,PORT",
         ["idam disable"] = "--rsd=HOST,PORT",
+        ["lockdown pair-wireless"] = "[HOST] --pair-records=DIR",
         ["cryptex auto-install"] = "--restore-dir=DIR --rsd=HOST,PORT",
         ["cryptex list"] = "--rsd=HOST,PORT",
         ["cryptex personalization-identifiers"] = "--rsd=HOST,PORT",

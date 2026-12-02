@@ -13,6 +13,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="iMobileDevice.Managed.Tests" />
     <ProjectReference Include="../iMobileDevice.Managed/iMobileDevice.Managed.csproj" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="4.11.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
     <EmbeddedResource Include="Data/IosInterfaceTypes.txt" LogicalName="IosInterfaceTypes.txt" />
