@@ -5,6 +5,9 @@ internal sealed class Arguments
     // Positional arguments are uppercase. Brackets denote optional values and '=' denotes option values.
     internal static readonly Dictionary<string, string> Commands = new()
     {
+        ["mobilesync dump"] = "CLASS --rsd=HOST,PORT",
+        ["mobilesync push"] = "CLASS FILE --rsd=HOST,PORT",
+        ["mobilesync delete"] = "CLASS IDENTIFIER... --rsd=HOST,PORT",
         ["idam configuration-inquiry"] = "--rsd=HOST,PORT",
         ["idam enable"] = "--rsd=HOST,PORT",
         ["idam disable"] = "--rsd=HOST,PORT",
@@ -71,6 +74,8 @@ internal sealed class Arguments
         ["developer dvt name-for-uid"] = "UID --rsd=HOST,PORT",
         ["developer dvt name-for-gid"] = "GID --rsd=HOST,PORT",
         ["developer dvt trace-codes"] = "--rsd=HOST,PORT",
+        ["developer core-device launch-application"] = "BUNDLE [ARG...] --kill-existing --no-kill-existing --suspended --no-suspended --env=KEY=VALUE --console --no-console --rsd=HOST,PORT",
+        ["developer core-device sysdiagnose"] = "OUTPUT --rsd=HOST,PORT",
         ["developer core-device copy"] = "[TEXT] --pasteboard=NAME --rsd=HOST,PORT",
         ["developer core-device paste"] = "--raw --pasteboard=NAME --rsd=HOST,PORT",
         ["developer core-device hid button"] = "NAME [STATE] --rsd=HOST,PORT",
@@ -135,6 +140,8 @@ internal sealed class Arguments
     internal string? Optional => positional.FirstOrDefault();
     internal string? Value(string key) => Values(key).LastOrDefault();
     internal string[] Values(string key) => options.TryGetValue(key, out var values) ? values.ToArray() : [];
+    private readonly List<string> flags = [];
+    internal bool Toggle(string key, bool fallback) => flags.LastOrDefault(f => f == key || f == "--no-" + key[2..]) is { } last ? last == key : fallback;
     internal bool Has(string key) => options.ContainsKey(key);
     internal int Number(string key, int fallback) => Value(key) is { } s ? int.Parse(s, System.Globalization.CultureInfo.InvariantCulture) : fallback;
     internal Arguments(string[] args)
@@ -154,7 +161,7 @@ internal sealed class Arguments
                 "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command == "crash sysdiagnose" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-i" when Command == "developer dvt network-statistics" => "--interval", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
             if (!allowed.TryGetValue(key, out var form)) throw new ArgumentException($"Unknown option {key} for {Command}.");
             if (!options.TryGetValue(key, out var list)) options[key] = list = [];
-            if (!form.Contains('=')) { if (pair.Length > 1) throw new ArgumentException($"{key} takes no value."); continue; }
+            if (!form.Contains('=')) { if (pair.Length > 1) throw new ArgumentException($"{key} takes no value."); flags.Add(key); continue; }
             string v = pair.Length == 2 ? pair[1] : ++i < args.Length ? args[i] : throw new ArgumentException($"Missing value for {key}.");
             if (key == "--rsd" && !v.Contains(',')) v += "," + (++i < args.Length ? args[i] : throw new ArgumentException("Expected --rsd HOST PORT."));
             list.Add(v);

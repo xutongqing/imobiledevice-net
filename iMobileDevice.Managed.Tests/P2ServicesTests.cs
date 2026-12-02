@@ -201,6 +201,69 @@ public class P2ServicesTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await samples.MoveNextAsync());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MobileSyncAcknowledgesEachBatchAndFinishesBeforeReturning(bool push)
+    {
+        const string dataClass = "com.apple.Contacts";
+        const string empty = "___EmptyParameterString___";
+        var responses = new List<PlistArray>
+        {
+            new() { "DLMessageVersionExchange", 400, 100 }, new() { "DLMessageDeviceReady" },
+            new() { "SDMessageSyncDataClassWithComputer", dataClass },
+            new() { "SDMessageProcessChanges", dataClass, new PlistDictionary { ["original"] = new PlistDictionary() }, true },
+            new() { "SDMessageProcessChanges", dataClass, empty, false }, new() { "SDMessageDeviceReadyToReceiveChanges", dataClass }
+        };
+        if (push) responses.Add(new() { "SDMessageRemapRecordIdentifiers", dataClass, new PlistDictionary { ["new"] = "device-id" } });
+        responses.Add(new() { "SDMessageDeviceFinishedSession", dataClass });
+        using var stream = new ScriptedStream(responses.SelectMany(FramePlist).ToArray());
+        var sync = new MobileSyncClient(_ => Task.FromResult<Stream>(stream));
+        if (push)
+        {
+            var changes = new Dictionary<string, PlistDictionary?> { ["new"] = new() { [MobileSyncClient.EntityName] = "person" }, ["delete"] = null };
+            var maps = await sync.PushChangesAsync(dataClass, changes);
+            Assert.Equal("device-id", maps.GetString("new"));
+        }
+        else Assert.True((await sync.GetAllRecordsAsync(dataClass)).ContainsKey("original"));
+        using var captured = new MemoryStream(stream.WrittenBytes);
+        var wire = new PlistServiceWire(captured);
+        var frames = new List<PlistArray>();
+        while (captured.Position < captured.Length) frames.Add((await wire.ReceiveAsync(default)).AsArray());
+        Assert.Equal(106L, frames[1][4].AsInt64());
+        Assert.Equal(push ? "SDMessageGetChangesFromDevice" : "SDMessageGetAllRecordsFromDevice", frames[2][0].AsString());
+        Assert.Equal(2, frames.Count(f => f[0].AsString() == "SDMessageAcknowledgeChangesFromDevice"));
+        if (push)
+        {
+            var change = frames[5];
+            Assert.Equal(empty, change[2].AsDictionary().GetString("delete"));
+            Assert.False(change[3].AsBoolean());
+            Assert.Equal("person", Assert.Single(change[4].AsDictionary().GetArray("SyncDeviceLinkEntityNamesKey")!).AsString());
+        }
+        Assert.Equal("SDMessageFinishSessionOnDevice", frames[^2][0].AsString());
+        Assert.Equal("DLMessageDisconnect", frames[^1][0].AsString());
+    }
+
+    [Theory]
+    [InlineData("SDMessageCancelSession", false)]
+    [InlineData("unexpected", true)]
+    public async Task MobileSyncCancelsOnlyWhenTheDeviceSessionIsStillActive(string reply, bool hostCancels)
+    {
+        var responses = new PlistArray[] { new() { "DLMessageVersionExchange", 400 }, new() { "DLMessageDeviceReady" },
+            new() { "SDMessageSyncDataClassWithComputer" }, new() { reply, "com.apple.Contacts", "error" } };
+        using var stream = new ScriptedStream(responses.SelectMany(FramePlist).ToArray());
+        var client = new MobileSyncClient(_ => Task.FromResult<Stream>(stream));
+        var error = await Record.ExceptionAsync(() => client.GetAllRecordsAsync("com.apple.Contacts"));
+        Assert.NotNull(error);
+        using var captured = new MemoryStream(stream.WrittenBytes);
+        var wire = new PlistServiceWire(captured);
+        var commands = new List<string>();
+        while (captured.Position < captured.Length) commands.Add((await wire.ReceiveAsync(default)).AsArray()[0].AsString());
+        Assert.Equal(hostCancels, commands.Contains("SDMessageCancelSession"));
+        Assert.DoesNotContain("SDMessageFinishSessionOnDevice", commands);
+        Assert.Equal("DLMessageDisconnect", commands[^1]);
+    }
+
     private static byte[] FramePlist(PlistNode node)
     {
         byte[] body = PlistSerializer.WriteXml(node);

@@ -4,7 +4,7 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 204 | 0 | 99 | 303 |
+| 209 | 0 | 94 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
@@ -17,6 +17,8 @@
 **本轮验收**　macOS 通过 USB 连接 iOS 18.7.12，实测了激活状态、恢复预检、镜像与 Cryptex 查询、安装记录、IDAM 配置、伴随设备列表及 DVT 的进程、应用、用户组与 trace code 查询。该设备未挂载 DDI，RSD 未通告 CoreDevice 文件、应用或显示服务；CoreDevice 使用本地双通道协议夹具验证。iOS 27.2+ 的通知状态、真实镜像变更与设备抹除仍待对应环境验收。[协议回归](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
 
 **Instruments 与输入服务验证**　同一台 iPhone 实测通过环境配置列表、设备信息与目录列表、系统快照、CPU 阈值监控、GPU 和帧率、进程能耗及网络采样。GPX 文件解析、剪贴板读写、硬件按键和 HID 报告使用本地样本与模拟服务验证。[采样与路线测试](../iMobileDevice.Managed.Tests/DvtProcessSampleTests.cs) · [输入服务测试](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
+
+**同步与应用启动验证**　MobileSync 的多批次读取、修改及删除、ID 重映射和取消流程使用合成记录验证。CoreDevice 应用启动请求、诊断归档文件名与长度使用模拟服务验证，完整归档下载待挂载 DDI 的设备验收。[MobileSync 测试](../iMobileDevice.Managed.Tests/P2ServicesTests.cs) · [CoreDevice 测试](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
 
 ## activation · 设备激活
 
@@ -209,7 +211,7 @@
 | [`developer core-device stat`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L259) | 读取文件属性 | 已有 | [CoreDeviceFiles](../iMobileDevice.Managed/RemoteXpc/CoreDeviceFiles.cs) | P4 |
 | [`developer core-device write-file`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L273) | 写入文件 | 已有 | [CoreDeviceFiles](../iMobileDevice.Managed/RemoteXpc/CoreDeviceFiles.cs) | P4 |
 | [`developer core-device watch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L287) | 监听文件变化（iOS 27+） | 已有 | [CoreDeviceFiles](../iMobileDevice.Managed/RemoteXpc/CoreDeviceFiles.cs) | P4 |
-| [`developer core-device launch-application`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L303) | 启动应用 | 待实现 | — | P4 |
+| [`developer core-device launch-application`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L303) | 启动应用 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device list-processes`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L348) | 列进程 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device uninstall`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L356) | 卸载应用 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device send-signal-to-process`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L367) | 发送进程信号 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
@@ -225,7 +227,7 @@
 | [`developer core-device list-apps`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L497) | 枚举应用 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device fetch-app-icon`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L505) | 下载应用图标 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device stream-processes`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L534) | 流式读取进程列表 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
-| [`developer core-device sysdiagnose`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L542) | 生成并下载诊断归档 | 待实现 | — | P4 |
+| [`developer core-device sysdiagnose`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L542) | 生成并下载诊断归档 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device screen-capture screenshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L597) | 通过 CoreDevice 截屏 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P5 |
 | [`developer core-device hid button`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L714) | 触发具名硬件按键 | 已有 | [CoreDeviceHid](../iMobileDevice.Managed/RemoteXpc/CoreDeviceHid.cs) | P5 |
 | [`developer core-device hid raw-button`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L733) | 发送原始按键事件 | 已有 | [CoreDeviceHid](../iMobileDevice.Managed/RemoteXpc/CoreDeviceHid.cs) | P5 |
@@ -308,9 +310,9 @@
 
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
-| [`mobilesync dump`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mobilesync.py#L36) | 导出同步数据 | 待实现 | — | P6 |
-| [`mobilesync push`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mobilesync.py#L47) | 写入同步数据 | 待实现 | — | P6 |
-| [`mobilesync delete`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mobilesync.py#L70) | 删除同步数据 | 待实现 | — | P6 |
+| [`mobilesync dump`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mobilesync.py#L36) | 导出同步数据 | 已有 | [MobileSyncClient](../iMobileDevice.Managed/Services/MobileSyncClient.cs) | P6 |
+| [`mobilesync push`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mobilesync.py#L47) | 写入同步数据 | 已有 | [MobileSyncClient](../iMobileDevice.Managed/Services/MobileSyncClient.cs) | P6 |
+| [`mobilesync delete`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mobilesync.py#L70) | 删除同步数据 | 已有 | [MobileSyncClient](../iMobileDevice.Managed/Services/MobileSyncClient.cs) | P6 |
 
 ## mounter · 镜像挂载
 

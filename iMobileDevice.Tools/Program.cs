@@ -93,6 +93,8 @@ internal static class Program
         await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command != "lockdown unpair", cancellationToken: token);
         switch (command)
         {
+            case var _ when command.StartsWith("mobilesync "):
+                await MobileSyncCommands.RunAsync(args, new MobileSyncClient(lockdown), token); break;
             case "activation state": Console.WriteLine(await lockdown.GetActivationStateAsync(token)); break;
             case "activation activate": await lockdown.ActivateAsync(!args.Has("--now"), PromptForActivationAsync, token); break;
             case "activation deactivate": await lockdown.DeactivateAsync(token); break;
@@ -201,6 +203,7 @@ internal static class Program
     private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {
         if (args.Command == "remote rsd-info") Json(rsd.Handshake);
+        else if (args.Command.StartsWith("mobilesync ")) await MobileSyncCommands.RunAsync(args, new MobileSyncClient(rsd), token);
         else if (args.Command.StartsWith("developer core-device ")) await DeviceCommands.CoreAsync(args, rsd, token);
         else if (args.Command.StartsWith("cryptex ")) await DeviceCommands.CryptexAsync(args, new CryptexClient(rsd), token);
         else if (args.Command.StartsWith("idam "))

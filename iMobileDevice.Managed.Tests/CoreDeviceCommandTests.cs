@@ -37,6 +37,46 @@ public class CoreDeviceCommandTests
                 await Send(stream, 1, new() { [streamStatus] = new Map { ["finishStreaming"] = new Map() } }, ct);
             });
 
+    [Fact]
+    public Task LaunchApplicationKeepsArgumentsAndAttachedIoIdentifiers() =>
+        WithPeer("com.apple.coredevice.appservice", ["com.apple.coredevice.feature.launchapplication"],
+            async (rsd, ct) => Assert.Equal("launched", await new CoreDeviceClient(rsd).LaunchApplicationAsync("org.test",
+                ["two words"], false, true, new Dictionary<string, string> { ["KEY"] = "A=B" }, stdioIdentifier: Guid.Empty, token: ct)),
+            async (wire, ct) =>
+            {
+                var request = Assert.IsType<Map>((await ReadRequest(wire, ct)).Body);
+                var input = Assert.IsType<Map>(request["CoreDevice.input"]);
+                var options = Assert.IsType<Map>(input["options"]);
+                Assert.Equal("two words", Assert.Single(Assert.IsType<List<object?>>(options["arguments"])));
+                Assert.Equal("A=B", Assert.IsType<Map>(options["environmentVariables"])["KEY"]);
+                Assert.Equal(false, options["terminateExisting"]);
+                Assert.Equal(true, options["startStopped"]);
+                var io = Assert.IsType<Map>(input["standardIOIdentifiers"]);
+                Assert.Equal(3, io.Count);
+                Assert.All(io.Values, value => Assert.Equal(Guid.Empty, value));
+                await Send(wire, 3, new() { ["CoreDevice.output"] = "launched" }, ct);
+            });
+
+    [Theory]
+    [InlineData("logs.tar.gz", true)]
+    [InlineData("../logs.tar.gz", false)]
+    public Task SysdiagnoseChecksDeviceArchiveNameAndSize(string name, bool safe) =>
+        WithPeer("com.apple.coredevice.diagnosticsservice", ["com.apple.coredevice.feature.capturesysdiagnose"],
+            async (rsd, ct) =>
+            {
+                var capture = new CoreDeviceClient(rsd).CaptureSysdiagnoseAsync(true, ct);
+                if (safe) Assert.Equal((name, 5000000001L), await capture);
+                else await Assert.ThrowsAsync<InvalidDataException>(() => capture);
+            },
+            async (wire, ct) =>
+            {
+                var input = Assert.IsType<Map>(Assert.IsType<Map>((await ReadRequest(wire, ct)).Body)["CoreDevice.input"]);
+                Assert.Equal(true, input["isDryRun"]);
+                Assert.Equal(true, Assert.IsType<Map>(input["options"])["collectFullLogs"]);
+                await Send(wire, 1, new() { ["CoreDevice.output"] = new Map { ["preferredFilename"] = name,
+                    ["fileTransfer"] = new Map { ["expectedLength"] = 5000000001UL } } }, ct);
+            });
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

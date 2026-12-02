@@ -1,6 +1,8 @@
 namespace iMobileDevice.Managed.RemoteXpc;
 
 using System.Runtime.CompilerServices;
+using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.Afc;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
 /// <summary>CoreDevice operations over the device's advertised RemoteXPC services.</summary>
@@ -91,6 +93,47 @@ public sealed class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
         var result = new List<object?>();
         await foreach (var app in StreamAsync("appservice", "streamapplist", input, token).ConfigureAwait(false)) result.Add(app);
         return result;
+    }
+
+    public Task<object> LaunchApplicationAsync(string bundle, IEnumerable<string>? arguments = null, bool killExisting = true,
+        bool startSuspended = false, IReadOnlyDictionary<string, string>? environment = null, PlistDictionary? extraOptions = null,
+        Guid? stdioIdentifier = null, CancellationToken token = default)
+    {
+        var io = new Map();
+        if (stdioIdentifier is Guid id)
+            foreach (string name in new[] { "standardInput", "standardOutput", "standardError" }) io[name] = id;
+        var options = new Map { ["arguments"] = arguments?.ToArray() ?? Array.Empty<string>(),
+            ["environmentVariables"] = environment?.ToDictionary(p => p.Key, p => (object?)p.Value) ?? new Map(),
+            ["standardIOUsesPseudoterminals"] = true, ["startStopped"] = startSuspended, ["terminateExisting"] = killExisting,
+            ["user"] = new Map { ["shortName"] = "mobile" }, ["platformSpecificOptions"] = PlistSerializer.WriteXml(extraOptions ?? new()) };
+        return InvokeAsync("appservice", "launchapplication", new() { ["options"] = options, ["standardIOIdentifiers"] = io,
+            ["applicationSpecifier"] = new Map { ["bundleIdentifier"] = new Map { ["_0"] = bundle } } }, token);
+    }
+
+    /// <summary>Returns the raw standard I/O stream and its device-assigned identifier. The caller owns the stream.</summary>
+    public async Task<(Guid Identifier, Stream Stream)> OpenStdioAsync(CancellationToken token = default)
+    {
+        var socket = await rsd.ConnectToServiceAsync(Service("openstdiosocket"), token).ConfigureAwait(false);
+        try
+        {
+            byte[] uuid = new byte[16];
+            await socket.ReadExactlyAsync(uuid, token).ConfigureAwait(false);
+            return (new Guid(uuid, bigEndian: true), socket);
+        }
+        catch { await socket.DisposeAsync().ConfigureAwait(false); throw; }
+    }
+
+    /// <summary>Requests a diagnostic archive. The named file can be read through the crash report service.</summary>
+    public async Task<(string Filename, long Length)> CaptureSysdiagnoseAsync(bool dryRun = false, CancellationToken token = default)
+    {
+        var input = new Map { ["options"] = new Map { ["collectFullLogs"] = true }, ["isDryRun"] = dryRun };
+        var result = await InvokeAsync("diagnosticsservice", "capturesysdiagnose", input, token).ConfigureAwait(false) as Map;
+        if (result?.GetValueOrDefault("preferredFilename") is not string filename || result.GetValueOrDefault("fileTransfer") is not Map transfer)
+            throw new InvalidDataException("Missing sysdiagnose archive details.");
+        AfcClient.ValidateLocalPathComponent(filename);
+        long length = transfer.GetValueOrDefault("expectedLength") switch { long n when n >= 0 => n, ulong n => checked((long)n),
+            _ => throw new InvalidDataException("Missing sysdiagnose archive length.") };
+        return (filename, length);
     }
 
     public Task UninstallAsync(string bundle, CancellationToken token = default) =>

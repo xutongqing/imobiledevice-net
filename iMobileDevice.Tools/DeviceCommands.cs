@@ -7,6 +7,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using iMobileDevice.Managed.Dvt;
+using iMobileDevice.Managed.Afc;
+using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Usbmuxd;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 using iMobileDevice.Managed.Services;
@@ -116,6 +119,24 @@ internal static class DeviceCommands
         float Dimension(string key, float fallback) => a.Value(key) is { } s ? float.Parse(s, CultureInfo.InvariantCulture) : fallback;
         switch (a.Command["developer core-device ".Length..])
         {
+            case "launch-application":
+                var env = new Dictionary<string, string>();
+                foreach (string entry in a.Values("--env"))
+                {
+                    var parts = entry.Split('=', 2);
+                    if (parts.Length != 2) throw new ArgumentException("Expected --env KEY=VALUE.");
+                    env[parts[0]] = parts[1];
+                }
+                bool attach = a.Toggle("--console", false);
+                var (stdioId, socket) = attach ? await client.OpenStdioAsync(token) : (Guid.Empty, null);
+                await using (socket)
+                {
+                    var result = await client.LaunchApplicationAsync(a[0], a.Positionals.Skip(1), a.Toggle("--kill-existing", true),
+                        a.Toggle("--suspended", false), env, stdioIdentifier: attach ? stdioId : null, token: token);
+                    if (socket == null) Print(result); else await socket.CopyToAsync(Console.OpenStandardOutput(), token);
+                }
+                break;
+            case "sysdiagnose": await DownloadSysdiagnoseAsync(a[0], rsd, client, token); break;
             case "copy":
                 await new CoreDevicePasteboard(rsd).SetTextAsync(a.Optional ?? await Console.In.ReadToEndAsync(token), a.Value("--pasteboard") ?? "general", token);
                 break;
@@ -156,6 +177,36 @@ internal static class DeviceCommands
             case "location available-scenarios": Print(await client.GetLocationScenariosAsync(token)); break;
             default: await CoreFilesAsync(a, rsd, token); break;
         }
+    }
+
+    private static async Task DownloadSysdiagnoseAsync(string output, RemoteServiceDiscoveryClient rsd, CoreDeviceClient client, CancellationToken token)
+    {
+        string target = Path.GetFullPath(output);
+        if (!Directory.Exists(target) && !File.Exists(target)) throw new FileNotFoundException("Specify an existing output file or directory.", target);
+        var (name, length) = await client.CaptureSysdiagnoseAsync(token: token);
+        if (Directory.Exists(target)) target = Path.Combine(target, name);
+        var mux = new UsbmuxdClient();
+        UsbmuxdDeviceInfo? device = null;
+        if (rsd.UniqueDeviceId is { Length: > 0 } udid)
+        {
+            try { device = await mux.SelectDeviceAsync(udid, cancellationToken: token); }
+            catch (Exception ex) when (ex is UsbmuxdException or IOException or System.Net.Sockets.SocketException) { }
+        }
+        await using var lockdown = device == null ? null : await LockdownClient.ConnectAsync(mux, device, cancellationToken: token);
+        await using var afc = new AfcClient(lockdown == null
+            ? await rsd.OpenCheckedServiceAsync(CrashReportsClient.CopyServiceName + ".shim.remote", token)
+            : await lockdown.ConnectToServiceAsync(CrashReportsClient.CopyServiceName, cancellationToken: token));
+        string temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName());
+        await using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            try
+            {
+                await afc.CopyFileToAsync("/DiagnosticLogs/sysdiagnose/" + name, file, token);
+                if (file.Length != length) throw new EndOfStreamException("Sysdiagnose download length does not match the device response.");
+            }
+            catch { file.Close(); File.Delete(temp); throw; }
+        }
+        try { File.Move(temp, target, true); } finally { File.Delete(temp); }
     }
 
     private static HidButtonState ButtonState(string? state) => state switch
