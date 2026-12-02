@@ -14,18 +14,19 @@ public sealed record RsdServiceEntry(
 /// </summary>
 public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
 {
-    private readonly UserspaceTcpTunnel tunnel;
+    private readonly Func<ushort, CancellationToken, Task<Stream>> openPort;
     private readonly RemoteXpcConnection xpc;
     private readonly Dictionary<string, RsdServiceEntry> services;
     private readonly Dictionary<string, object?> peerProperties;
 
     private RemoteServiceDiscoveryClient(
-        UserspaceTcpTunnel tunnel,
+        Func<ushort, CancellationToken, Task<Stream>> openPort,
         RemoteXpcConnection xpc,
         Dictionary<string, RsdServiceEntry> services,
-        Dictionary<string, object?> peerProperties)
+        Dictionary<string, object?> peerProperties, Dictionary<string, object?> handshake)
     {
-        this.tunnel = tunnel;
+        this.openPort = openPort;
+        Handshake = handshake;
         this.xpc = xpc;
         this.services = services;
         this.peerProperties = peerProperties;
@@ -34,15 +35,29 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
     public IReadOnlyDictionary<string, RsdServiceEntry> Services => services;
     public IReadOnlyDictionary<string, object?> PeerProperties => peerProperties;
 
+    public IReadOnlyDictionary<string, object?> Handshake { get; }
+
     public string? OsVersion => PeerProperties.TryGetValue("OSVersion", out object? v) ? v as string : null;
     public string? ProductType => PeerProperties.TryGetValue("ProductType", out object? v) ? v as string : null;
     public string? UniqueDeviceId => PeerProperties.TryGetValue("UniqueDeviceID", out object? v) ? v as string : null;
 
-    public static async Task<RemoteServiceDiscoveryClient> ConnectAsync(UserspaceTcpTunnel tunnel, CancellationToken cancellationToken = default, Action<string>? trace = null)
+    public static Task<RemoteServiceDiscoveryClient> ConnectAsync(UserspaceTcpTunnel tunnel, CancellationToken cancellationToken = default, Action<string>? trace = null)
     {
         ArgumentNullException.ThrowIfNull(tunnel);
 
-        Stream rsdStream = await tunnel.ConnectAsync(tunnel.Parameters.ServerRsdPort, cancellationToken).ConfigureAwait(false);
+        return OpenAsync(tunnel.ConnectAsync, tunnel.Parameters.ServerRsdPort, cancellationToken, trace);
+    }
+
+    public static Task<RemoteServiceDiscoveryClient> ConnectAsync(string host, ushort port, CancellationToken cancellationToken = default, Action<string>? trace = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        return OpenAsync((p, token) => TcpTransport.ConnectAsync(host, p, token), port, cancellationToken, trace);
+    }
+
+    private static async Task<RemoteServiceDiscoveryClient> OpenAsync(Func<ushort, CancellationToken, Task<Stream>> openPort,
+        ushort portNumber, CancellationToken cancellationToken, Action<string>? trace)
+    {
+        Stream rsdStream = await openPort(portNumber, cancellationToken).ConfigureAwait(false);
         RemoteXpcConnection xpc = await RemoteXpcConnection.ConnectAsync(rsdStream, cancellationToken, trace).ConfigureAwait(false);
         try
         {
@@ -78,7 +93,7 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
                 }
             }
 
-            return new RemoteServiceDiscoveryClient(tunnel, xpc, services, props);
+            return new RemoteServiceDiscoveryClient(openPort, xpc, services, props, root);
         }
         catch
         {
@@ -100,7 +115,7 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
     public Task<Stream> ConnectToServiceAsync(string serviceName, CancellationToken cancellationToken = default)
     {
         RsdServiceEntry entry = GetService(serviceName);
-        return tunnel.ConnectAsync(entry.Port, cancellationToken);
+        return openPort(entry.Port, cancellationToken);
     }
 
     private static async Task<Dictionary<string, object?>> WaitForNonEmptyDictAsync(

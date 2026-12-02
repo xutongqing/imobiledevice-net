@@ -3,7 +3,7 @@ namespace iMobileDevice.Managed.Bonjour;
 /// <summary>
 /// Cancellable, timeout-bounded mDNS/DNS-SD discovery client for iOS Bonjour services.
 /// </summary>
-public sealed class BonjourClient
+public sealed partial class BonjourClient
 {
     private static readonly TimeSpan MaxTimeout = TimeSpan.FromMilliseconds(uint.MaxValue - 1);
     private readonly Func<IMdnsTransport> transportFactory;
@@ -166,11 +166,6 @@ public sealed class BonjourClient
     /// <summary>
     /// Discovers advertised Wi-Fi Lockdown (<see cref="BonjourServiceTypes.Mobdev2"/>) mDNS endpoints.
     /// </summary>
-    /// <remarks>
-    /// Partial coverage compared to <c>pymobiledevice3 bonjour mobdev2</c>: returns advertised mDNS endpoints, ports,
-    /// and TXT properties only. Connecting to Wi-Fi Lockdown with pairing credentials to read device summaries and
-    /// performing RSD queries belong to a follow-up PR.
-    /// </remarks>
     public Task<IReadOnlyList<BonjourServiceRecord>> BrowseMobdev2Async(
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default)

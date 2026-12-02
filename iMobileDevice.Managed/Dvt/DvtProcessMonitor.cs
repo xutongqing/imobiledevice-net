@@ -77,6 +77,39 @@ public sealed partial class DvtClient
     public async IAsyncEnumerable<IReadOnlyList<ProcessMeasurement>> WatchProcessesAsync(
         int intervalMilliseconds = 1000, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
+        await foreach (var rows in WatchRowsAsync(DefaultProcessAttributes, ["vmUsedCount"], intervalMilliseconds, true, cancellationToken).ConfigureAwait(false))
+            yield return ToMeasurements(rows);
+    }
+
+    private static readonly string[] DefaultProcessAttributes = ["name", "cpuUsage", "physFootprint", "pid"];
+
+    /// <summary>Uses the attribute names and ordering supplied by this Instruments version.</summary>
+    public async IAsyncEnumerable<IReadOnlyList<Dictionary<string, object?>>> WatchProcessAttributesAsync(
+        int intervalMilliseconds = 1000, bool skipFirst = true, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        uint info = await OpenChannelAsync("com.apple.instruments.server.services.deviceinfo", cancellationToken).ConfigureAwait(false);
+        string[] process, system;
+        try
+        {
+            process = await GetNames("sysmonProcessAttributes").ConfigureAwait(false);
+            system = await GetNames("sysmonSystemAttributes").ConfigureAwait(false);
+        }
+        finally { await CloseChannelAsync(info).ConfigureAwait(false); }
+        await foreach (var rows in WatchRowsAsync(process, system, intervalMilliseconds, skipFirst, cancellationToken).ConfigureAwait(false))
+            yield return rows;
+
+        async Task<string[]> GetNames(string selector)
+        {
+            var message = await dtx.InvokeAsync(info, selector, cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (message.Payload is not List<object?> names || names.Any(v => v is not string))
+                throw new InvalidDataException($"Unexpected Instruments response to {selector}.");
+            return names.Cast<string>().ToArray();
+        }
+    }
+
+    private async IAsyncEnumerable<IReadOnlyList<Dictionary<string, object?>>> WatchRowsAsync(string[] process, string[] system,
+        int intervalMilliseconds, bool skipFirst, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
         ArgumentOutOfRangeException.ThrowIfLessThan(intervalMilliseconds, 1);
         uint channel = await OpenChannelAsync("com.apple.instruments.server.services.sysmontap", cancellationToken).ConfigureAwait(false);
         var inbox = dtx.Subscribe(channel, _ => Interlocked.Increment(ref droppedProcessMessages));
@@ -89,16 +122,16 @@ public sealed partial class DvtClient
                 ["bm"] = 0,
                 ["cpuUsage"] = true,
                 ["physFootprint"] = true,
-                ["procAttrs"] = new object[] { "name", "cpuUsage", "physFootprint", "pid" },
-                ["sysAttrs"] = new object[] { "vmUsedCount" }, // Request one system counter alongside the process rows.
+                ["procAttrs"] = process,
+                ["sysAttrs"] = system,
             };
             await dtx.InvokeAsync(channel, "setConfig:", new[] { DtxAuxArg.Archived(config) }, false, cancellationToken).ConfigureAwait(false);
             await dtx.InvokeAsync(channel, "start", expectsReply: false, cancellationToken: cancellationToken).ConfigureAwait(false);
-            bool warmup = true;
+            bool warmup = skipFirst;
             await foreach (var message in inbox.ReadAllAsync(cancellationToken).ConfigureAwait(false))
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                foreach (var snapshot in DecodeProcessSnapshots(message.Payload))
+                foreach (var snapshot in DecodeRows(message.Payload, process))
                 {
                     // The first sample has no previous CPU counters to compare against.
                     if (warmup)
@@ -136,6 +169,14 @@ public sealed partial class DvtClient
     }
 
     internal static IEnumerable<IReadOnlyList<ProcessMeasurement>> DecodeProcessSnapshots(object? payload)
+        => DecodeRows(payload, DefaultProcessAttributes).Select(ToMeasurements);
+
+    private static IReadOnlyList<ProcessMeasurement> ToMeasurements(IReadOnlyList<Dictionary<string, object?>> rows) =>
+        rows.Select(row => new ProcessMeasurement(Convert.ToInt32(row["pid"]), row["name"] as string,
+            row["cpuUsage"] is null ? null : Convert.ToDouble(row["cpuUsage"], CultureInfo.InvariantCulture),
+            row["physFootprint"] is null ? null : Convert.ToInt64(row["physFootprint"], CultureInfo.InvariantCulture))).ToArray();
+
+    internal static IEnumerable<IReadOnlyList<Dictionary<string, object?>>> DecodeRows(object? payload, string[] attributes)
     {
         if (payload is byte[] bytes)
         {
@@ -163,16 +204,17 @@ public sealed partial class DvtClient
             {
                 continue;
             }
-            var sample = new List<ProcessMeasurement>(processes.Count);
+            var sample = new List<Dictionary<string, object?>>(processes.Count);
             foreach (var (key, value) in processes)
             {
-                if (!int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) || value is not List<object?> attrs || attrs.Count != 4)
+                if (!int.TryParse(key, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) || value is not List<object?> attrs || attrs.Count != attributes.Length)
                 {
                     throw new InvalidDataException("Instruments returned an unexpected sysmontap process record.");
                 }
-                double? cpu = attrs[1] is null ? null : Convert.ToDouble(attrs[1], CultureInfo.InvariantCulture);
-                long? memory = attrs[2] is null ? null : Convert.ToInt64(attrs[2], CultureInfo.InvariantCulture);
-                sample.Add(new ProcessMeasurement(pid, attrs[0] as string, cpu, memory));
+                var process = new Dictionary<string, object?>(StringComparer.Ordinal);
+                for (int i = 0; i < attributes.Length; i++) process.Add(attributes[i], attrs[i]);
+                process["pid"] = (long)pid;
+                sample.Add(process);
             }
             yield return sample;
         }

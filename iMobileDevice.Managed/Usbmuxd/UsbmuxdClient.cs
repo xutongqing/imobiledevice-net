@@ -143,6 +143,13 @@ public sealed class UsbmuxdClient
 
     public async Task<PairRecord?> ReadPairRecordAsync(string udid, CancellationToken cancellationToken = default)
     {
+        byte[]? data = await ReadPairRecordDataAsync(udid, cancellationToken).ConfigureAwait(false);
+        return data is null ? null : PairRecord.FromPlist(PlistSerializer.Parse(data).AsDictionary());
+    }
+
+    /// <summary>Returns the daemon's original plist, including extension fields.</summary>
+    public async Task<byte[]?> ReadPairRecordDataAsync(string udid, CancellationToken cancellationToken = default)
+    {
         ArgumentException.ThrowIfNullOrWhiteSpace(udid);
 
         using var socket = await OpenSocketAsync(cancellationToken).ConfigureAwait(false);
@@ -170,8 +177,7 @@ public sealed class UsbmuxdClient
             throw new UsbmuxdException($"usbmuxd ReadPairRecord('{udid}') reply did not contain PairRecordData.");
         }
 
-        PlistDictionary inner = PlistSerializer.Parse(data).AsDictionary();
-        return PairRecord.FromPlist(inner);
+        return data;
     }
 
     public async Task SavePairRecordAsync(string udid, PairRecord pairRecord, int? deviceId = null, CancellationToken cancellationToken = default)

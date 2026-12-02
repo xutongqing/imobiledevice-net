@@ -51,7 +51,7 @@ public sealed class MobileConfigException : Exception
 /// <summary>
 /// Pure managed client for <c>com.apple.mobile.MCInstall</c> (configuration profiles, supervision escalation, cloud configuration, and device management settings).
 /// </summary>
-public sealed class MobileConfigClient : IAsyncDisposable
+public sealed partial class MobileConfigClient : IAsyncDisposable
 {
     public const string ServiceName = "com.apple.mobile.MCInstall";
 

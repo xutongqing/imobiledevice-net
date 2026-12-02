@@ -32,6 +32,23 @@ public sealed partial class DvtClient : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(udid);
         await using var lockdown = await LockdownClient.ConnectByUdidAsync(udid,
             connectionType: UsbmuxdConnectionType.Usb, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return await ConnectAsync(lockdown, cancellationToken).ConfigureAwait(false);
+    }
+
+    public DtxConnection Connection => dtx;
+
+    public static async Task<DvtClient> ConnectAsync(LockdownClient lockdown, CancellationToken cancellationToken = default)
+    {
+        var productVersion = await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (!int.TryParse(productVersion?.Split('.')[0], out int major))
+            throw new InvalidDataException("Lockdown did not report an iOS version.");
+        if (major < 17)
+        {
+            bool legacy = major < 14;
+            string name = legacy ? "com.apple.instruments.remoteserver" : "com.apple.instruments.remoteserver.DVTSecureSocketProxy";
+            var stream = await lockdown.OpenServiceAsync(name, false, legacy, cancellationToken).ConfigureAwait(false);
+            return await OpenAsync(stream, cancellationToken).ConfigureAwait(false);
+        }
         var proxy = await CoreDeviceProxyClient.ConnectAsync(lockdown, cancellationToken).ConfigureAwait(false);
         UserspaceTcpTunnel? tunnel = null;
         RemoteServiceDiscoveryClient? rsd = null;
@@ -57,6 +74,11 @@ public sealed partial class DvtClient : IAsyncDisposable
         ArgumentNullException.ThrowIfNull(rsd);
 
         Stream stream = await rsd.ConnectToServiceAsync(DtServiceHubName, cancellationToken).ConfigureAwait(false);
+        return await OpenAsync(stream, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static async Task<DvtClient> OpenAsync(Stream stream, CancellationToken cancellationToken)
+    {
         var dtx = new DtxConnection(stream);
         var client = new DvtClient(dtx);
         try

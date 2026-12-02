@@ -15,6 +15,8 @@ public sealed class BackupRestoreOptions
     public string? SourceIdentifier { get; init; }
     public string? Password { get; init; }
     public bool RestoreSystemFiles { get; init; }
+    /// <summary>Ask MobileBackup2 to make its restore copy in addition to host-side snapshot isolation.</summary>
+    public bool Copy { get; init; }
     public bool Reboot { get; init; } = true;
     public bool PreserveSettings { get; init; } = true;
     public bool RemoveItemsNotRestored { get; init; }
@@ -64,8 +66,17 @@ public sealed class MobileBackupClient
     public Task<string> BackupAsync(string directory, bool full = true, IProgress<double>? progress = null, CancellationToken cancellationToken = default) =>
         BackupCoreAsync(directory, full, null, progress, cancellationToken);
 
+    /// <summary>Filters uploads during transfer. An optional manifest editor runs against the unpublished full snapshot.</summary>
+    public Task<string> BackupSelectedAsync(string directory, BackupSelection selection, bool full = false,
+        Func<string, CancellationToken, Task>? editManifest = null, IProgress<double>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        return BackupCoreAsync(directory, full || editManifest != null, null, progress, cancellationToken, selection, editManifest);
+    }
+
     internal async Task<string> BackupCoreAsync(string directory, bool full, Func<string, CancellationToken, Task>? seed,
-        IProgress<double>? progress, CancellationToken cancellationToken)
+        IProgress<double>? progress, CancellationToken cancellationToken,
+        BackupSelection? selection = null, Func<string, CancellationToken, Task>? editManifest = null)
     {
         using var store = new BackupStorage(directory, Target);
         if (seed != null) await seed(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
@@ -78,7 +89,7 @@ public sealed class MobileBackupClient
 
         BackupStorage.CreatePrivateDirectory(store.WorkingSnapshot);
         await using var stream = await lockdown.ConnectToServiceAsync(ServiceName, withEscrowBag: true, cancellationToken).ConfigureAwait(false);
-        var link = new DeviceLink(stream, store.WorkRoot);
+        var link = new DeviceLink(stream, store.WorkRoot, selection);
         await link.HandshakeAsync(cancellationToken).ConfigureAwait(false);
         await using var sync = await BackupSync.AcquireAsync(lockdown, cancellationToken).ConfigureAwait(false);
         var info = await BackupInfo.CreateAsync(lockdown, sync.Afc, cancellationToken).ConfigureAwait(false);
@@ -99,6 +110,8 @@ public sealed class MobileBackupClient
         if (full) request["Options"] = new PlistDictionary { ["ForceFullBackup"] = true };
         await link.ProcessAsync(request, cancellationToken).ConfigureAwait(false);
         await link.RunAsync(progress, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        if (editManifest != null) await editManifest(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         store.Publish();
         await FinishAsync(link).ConfigureAwait(false);
@@ -132,7 +145,7 @@ public sealed class MobileBackupClient
     {
         var settings = new PlistDictionary
         {
-            ["RestoreShouldReboot"] = options.Reboot, ["RestoreDontCopyBackup"] = true, // caller operates on a private copy
+            ["RestoreShouldReboot"] = options.Reboot, ["RestoreDontCopyBackup"] = !options.Copy,
             ["RestorePreserveSettings"] = options.PreserveSettings, ["RestoreSystemFiles"] = options.RestoreSystemFiles,
             ["RemoveItemsNotRestored"] = options.RemoveItemsNotRestored,
         };

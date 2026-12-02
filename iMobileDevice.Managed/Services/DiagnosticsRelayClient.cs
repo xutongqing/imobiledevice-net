@@ -3,6 +3,8 @@ namespace iMobileDevice.Managed.Services;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 
+public sealed record BatterySample(long? InstantAmperage, long? Temperature, long? Voltage, bool? IsCharging, long? CurrentCapacity);
+
 public sealed record BatteryInfo(
     long? CurrentCapacity,
     bool? IsCharging,
@@ -97,6 +99,20 @@ public sealed class DiagnosticsRelayClient : IAsyncDisposable
         EnsureSuccess(reply, "IORegistry");
         PlistDictionary diagnostics = reply.GetDictionary("Diagnostics") ?? new PlistDictionary();
         return diagnostics.GetDictionary("IORegistry") ?? diagnostics;
+    }
+
+    public async IAsyncEnumerable<BatterySample> MonitorBatteryAsync(
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        while (true)
+        {
+            var battery = await GetBatteryInfoAsync(cancellationToken).ConfigureAwait(false);
+            if (battery.RawProperties.Count == 0)
+                throw new DiagnosticsException("The device did not report an IOPMPowerSource entry.");
+            yield return new BatterySample(battery.InstantAmperageMilliamps, battery.TemperatureDeciCelsius,
+                battery.VoltageMillivolts, battery.IsCharging, battery.CurrentCapacity);
+            await Task.Delay(TimeSpan.FromSeconds(1), cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public async Task<BatteryInfo> GetBatteryInfoAsync(CancellationToken cancellationToken = default)

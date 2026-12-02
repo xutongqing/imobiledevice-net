@@ -6,7 +6,7 @@ using iMobileDevice.Managed.Plist;
 /// <summary>
 /// Shared 4-byte big-endian length-prefixed plist framing used by Lockdown-hosted property list services.
 /// </summary>
-internal sealed class PlistServiceWire(Stream stream, PlistFormat sendFormat = PlistFormat.Xml)
+public sealed class PlistServiceWire(Stream stream, PlistFormat sendFormat = PlistFormat.Xml)
 {
     private const uint MaxPayloadLength = 64U * 1024 * 1024;
 

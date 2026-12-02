@@ -3,7 +3,7 @@ namespace iMobileDevice.Managed.Backup;
 using System.Text;
 using iMobileDevice.Managed.Plist;
 
-internal sealed class DeviceLink(Stream stream, string root)
+internal sealed class DeviceLink(Stream stream, string root, BackupSelection? selection = null)
 {
     private const string Empty = "___EmptyParameterString___";
     private const byte Data = 0x0c, RemoteError = 0x0b, LocalError = 0x06;
@@ -190,12 +190,16 @@ internal sealed class DeviceLink(Stream stream, string root)
 
     private async Task UploadAsync(CancellationToken token)
     {
-        while ((await ReadNameAsync(token).ConfigureAwait(false)).Length != 0)
+        string deviceName;
+        while ((deviceName = await ReadNameAsync(token).ConfigureAwait(false)).Length != 0)
         {
-            string dest = BackupStorage.Resolve(root, await ReadNameAsync(token).ConfigureAwait(false));
-            Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            string fileName = await ReadNameAsync(token).ConfigureAwait(false);
+            string dest = BackupStorage.Resolve(root, fileName);
+            bool keep = selection?.KeepUpload(fileName, deviceName) != false;
+            if (keep) Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+            else if (File.Exists(dest)) File.Delete(dest);
             // All transfers are inside an unpublished working snapshot.
-            await using var output = File.Create(dest);
+            await using Stream output = keep ? File.Create(dest) : Stream.Null;
             bool receivedData = false;
             while (true)
             {
@@ -219,7 +223,7 @@ internal sealed class DeviceLink(Stream stream, string root)
                 if (codeByte[0] != RemoteError) throw new InvalidDataException("Unexpected file transfer code.");
                 byte[] detail = await wire.ReadBytesAsync(remaining, 65536, token).ConfigureAwait(false);
                 if (receivedData && detail.Length != 0) throw new IOException("Device interrupted a backup file: " + Utf8.GetString(detail));
-                if (!receivedData)
+                if (keep && !receivedData)
                 {
                     await output.DisposeAsync().ConfigureAwait(false);
                     File.Delete(dest);

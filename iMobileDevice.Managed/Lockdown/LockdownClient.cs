@@ -43,13 +43,14 @@ public sealed class PairRecordSaveException : IOException
 /// Pure managed client for Apple's <c>lockdownd</c> service (port 62078), supporting pairing, TLS sessions,
 /// device property queries, and starting downstream device services.
 /// </summary>
-public sealed class LockdownClient : IAsyncDisposable
+public sealed partial class LockdownClient : IAsyncDisposable
 {
     public const ushort LockdownPort = 62078;
 
     private readonly UsbmuxdClient usbmuxd;
-    private readonly UsbmuxdDeviceInfo device;
+    private UsbmuxdDeviceInfo device;
     private readonly string label;
+    private readonly string? networkHost;
     private readonly Stream baseStream;
     private readonly SemaphoreSlim ioLock = new(1, 1);
     private Stream transport;
@@ -57,13 +58,14 @@ public sealed class LockdownClient : IAsyncDisposable
     private bool transportFaulted;
     private bool disposed;
 
-    private LockdownClient(UsbmuxdClient usbmuxd, UsbmuxdDeviceInfo device, Stream transport, string label)
+    private LockdownClient(UsbmuxdClient usbmuxd, UsbmuxdDeviceInfo device, Stream transport, string label, string? networkHost = null)
     {
         this.usbmuxd = usbmuxd;
         this.device = device;
         this.baseStream = transport;
         this.transport = transport;
         this.label = label;
+        this.networkHost = networkHost;
     }
 
     public UsbmuxdDeviceInfo Device => device;
@@ -154,6 +156,29 @@ public sealed class LockdownClient : IAsyncDisposable
         }
 
         return await ConnectAsync(usbmuxd, target, handshake, autoPair, label, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Connect directly to an advertised wireless Lockdown endpoint using an existing pair record.</summary>
+    public static async Task<LockdownClient> ConnectTcpAsync(string host, ushort port = LockdownPort, PairRecord? record = null,
+        CancellationToken cancellationToken = default)
+    {
+        Stream stream = await TcpTransport.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+        var device = new UsbmuxdDeviceInfo(0, host, 0, UsbmuxdConnectionType.Network);
+        var client = new LockdownClient(new UsbmuxdClient(), device, stream, "iMobileDevice.Managed", host);
+        try
+        {
+            if (await client.QueryTypeAsync(cancellationToken).ConfigureAwait(false) != "com.apple.mobile.lockdown")
+                throw new LockdownException("Unexpected service on the wireless Lockdown endpoint.");
+            var udid = await client.GetStringValueAsync("UniqueDeviceID", cancellationToken: cancellationToken).ConfigureAwait(false);
+            client.device = device with { SerialNumber = udid ?? host };
+            if (record != null) await client.StartSessionAsync(record, cancellationToken).ConfigureAwait(false);
+            return client;
+        }
+        catch
+        {
+            await client.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
     }
 
     public async Task<string> QueryTypeAsync(CancellationToken cancellationToken = default)
@@ -377,8 +402,15 @@ public sealed class LockdownClient : IAsyncDisposable
         bool withEscrowBag = false,
         CancellationToken cancellationToken = default)
     {
+        return await OpenServiceAsync(serviceName, withEscrowBag, handshakeOnly: false, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<Stream> OpenServiceAsync(string serviceName, bool withEscrowBag, bool handshakeOnly, CancellationToken cancellationToken)
+    {
         LockdownServiceDescriptor descriptor = await StartServiceAsync(serviceName, withEscrowBag, cancellationToken).ConfigureAwait(false);
-        Stream serviceStream = await usbmuxd.ConnectAsync(device.DeviceId, descriptor.Port, cancellationToken).ConfigureAwait(false);
+        Stream serviceStream = networkHost is null
+            ? await usbmuxd.ConnectAsync(device.DeviceId, descriptor.Port, cancellationToken).ConfigureAwait(false)
+            : await TcpTransport.ConnectAsync(networkHost, descriptor.Port, cancellationToken).ConfigureAwait(false);
 
         if (descriptor.EnableServiceSsl)
         {
@@ -390,7 +422,11 @@ public sealed class LockdownClient : IAsyncDisposable
 
             try
             {
-                return await WrapStreamWithDeviceSslAsync(serviceStream, PairRecord, cancellationToken).ConfigureAwait(false);
+                var tls = await WrapStreamWithDeviceSslAsync(serviceStream, PairRecord, cancellationToken, handshakeOnly).ConfigureAwait(false);
+                if (!handshakeOnly) return tls;
+                // Legacy Instruments switches to raw DTX immediately after authenticating the TLS handshake.
+                await tls.DisposeAsync().ConfigureAwait(false);
+                return serviceStream;
             }
             catch
             {
@@ -460,12 +496,12 @@ public sealed class LockdownClient : IAsyncDisposable
         sessionCert = null;
     }
 
-    internal static async Task<SslStream> WrapStreamWithDeviceSslAsync(Stream inner, PairRecord pairRecord, CancellationToken cancellationToken)
+    internal static async Task<SslStream> WrapStreamWithDeviceSslAsync(Stream inner, PairRecord pairRecord, CancellationToken cancellationToken, bool leaveOpen = false)
     {
         using var hostCert = pairRecord.CreateHostSslCertificate();
         var ssl = new SslStream(
             inner,
-            leaveInnerStreamOpen: false,
+            leaveInnerStreamOpen: leaveOpen,
             (_, cert, _, _) => pairRecord.VerifyRemoteDeviceCertificate(cert));
 
         try
