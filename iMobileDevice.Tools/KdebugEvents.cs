@@ -1,0 +1,48 @@
+namespace iMobileDevice.Tools;
+
+using System.Globalization;
+using System.IO.Compression;
+
+internal static class KdebugEvents
+{
+    private sealed record Event(uint Code, string Name, bool Decoded, string[] Groups);
+
+    internal static void List(Arguments args)
+    {
+        // Trace codes, decoder membership and groups from pykdebugparser 1.10.0 (MIT).
+        using var resource = typeof(KdebugEvents).Assembly.GetManifestResourceStream("KdebugEvents.tsv.gz")!;
+        using var gzip = new GZipStream(resource, CompressionMode.Decompress);
+        using var reader = new StreamReader(gzip);
+        var catalog = new List<Event>();
+        while (reader.ReadLine() is string line)
+        {
+            var fields = line.Split('\t');
+            catalog.Add(new(uint.Parse(fields[0], NumberStyles.HexNumber, CultureInfo.InvariantCulture), fields[1], fields[2] == "1",
+                fields[3].Split(',', StringSplitOptions.RemoveEmptyEntries)));
+        }
+        var byName = catalog.Select(e => e.Name).ToHashSet(StringComparer.Ordinal);
+        var selected = new HashSet<string>(StringComparer.Ordinal);
+        foreach (string name in args.Values("--event"))
+        {
+            if (!byName.Contains(name)) throw new ArgumentException($"Unknown event: {name}");
+            selected.Add(name);
+        }
+        foreach (string syscall in args.Values("--syscall"))
+        {
+            var matches = new[] { "BSC_" + syscall, "BSC_" + syscall + "_nocancel", "BSC_" + syscall + "_dprotected_np" }.Where(byName.Contains).ToArray();
+            if (matches.Length == 0) throw new ArgumentException($"Unknown syscall: {syscall}");
+            selected.UnionWith(matches);
+        }
+        var classes = args.Values("--class-filters").Select(Program.TraceFilter).ToHashSet();
+        var subclasses = args.Values("--subclass-filters").Select(Program.TraceFilter).ToHashSet();
+        if (args.Has("--dyld")) classes.Add(0x1f);
+        if (args.Has("--bsc")) subclasses.Add(0x40c);
+        var groups = new[] { "fs", "net", "proc", "io", "mem", "signal", "cred", "sync", "mach", "xpc", "dispatch", "runloop" }
+            .Where(g => args.Has("--" + g)).ToHashSet();
+        bool all = selected.Count == 0 && groups.Count == 0 && classes.Count == 0 && subclasses.Count == 0;
+        foreach (string name in catalog.Where(e => all || selected.Contains(e.Name) || e.Groups.Any(groups.Contains) ||
+                     (e.Decoded && (classes.Contains((int)(e.Code >> 24)) || subclasses.Contains((int)(e.Code >> 16)))))
+                 .Select(e => e.Name).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
+            if (args.Optional == null || name.Contains(args.Optional, StringComparison.OrdinalIgnoreCase)) Console.WriteLine(name);
+    }
+}

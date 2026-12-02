@@ -4,9 +4,11 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 223 | 0 | 80 | 303 |
+| 241 | 19 | 43 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
+
+**2026-12-03 实现进度**　本批按固定 Python 基线核对参数和协议，完成 Release 编译。新增操作尚未运行自动化测试或真机验证。WDA 可以连接已运行的服务，按需启动 Runner 目前依赖 macOS 和 Xcode。Recovery 模式通过宿主的 libirecovery 访问。
 
 **验证与条件**　USB 项目使用平台设备服务，配对时需信任。网络发现、开发者隧道、DDI 和恢复模式的宿主条件见[平台矩阵](managed-roadmap.md)。设备监督、WDA Runner 和开发签名应用等要求见各操作的上游链接。[Windows 真机验收记录](managed-windows-validation.md)列出了 CI 制品在 iOS 15.1 和 27.3 上实测的枚举、配对、AFC 与截屏结果，并注明旧系统截屏的限制。其他平台与版本的覆盖需分别验证。
 
@@ -16,7 +18,7 @@
 
 **2026-12-02 验证**　macOS USB 实测通过设备日期、语言和 Wi-Fi 状态读取，AFC 与崩溃报告 Shell，SpringBoard 方向查询，电池监测，RSD 服务发现，DVT 截图、进程快照和定时监测。后台端口转发通过真实 Lockdown 应答验证。恢复、解除配对、监督与安装描述文件的验证使用模拟协议和本地夹具。系统级外部隧道、旧版 iOS DVT 和多平台无线发现仍需对应环境。[命令工具](../iMobileDevice.Tools/Program.cs) · [回归测试](../iMobileDevice.Managed.Tests/ParityCommandTests.cs)
 
-**本轮验收**　macOS 通过 USB 连接 iOS 18.7.12，实测了激活状态、恢复预检、镜像与 Cryptex 查询、安装记录、IDAM 配置、伴随设备列表及 DVT 的进程、应用、用户组与 trace code 查询。该设备未挂载 DDI，RSD 未通告 CoreDevice 文件、应用或显示服务；CoreDevice 使用本地双通道协议夹具验证。iOS 27.2+ 的通知状态、真实镜像变更与设备抹除仍待对应环境验收。[协议回归](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
+**此前的服务验收**　macOS 通过 USB 连接 iOS 18.7.12，实测了激活状态、恢复预检、镜像与 Cryptex 查询、安装记录、IDAM 配置、伴随设备列表及 DVT 的进程、应用、用户组与 trace code 查询。该设备未挂载 DDI，RSD 未通告 CoreDevice 文件、应用或显示服务；CoreDevice 使用本地双通道协议夹具验证。iOS 27.2+ 的通知状态、真实镜像变更与设备抹除仍待对应环境验收。[协议回归](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
 
 **Instruments 与输入服务验证**　同一台 iPhone 实测通过环境配置列表、设备信息与目录列表、系统快照、CPU 阈值监控、GPU 和帧率、进程能耗及网络采样。GPX 文件解析、剪贴板读写、硬件按键和 HID 报告使用本地样本与模拟服务验证。[采样与路线测试](../iMobileDevice.Managed.Tests/DvtProcessSampleTests.cs) · [输入服务测试](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
 
@@ -48,7 +50,7 @@
 
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
-| [`amfi reveal-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L22) | 显示开发者模式设置 | 待实现 | — | P4 |
+| [`amfi reveal-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L22) | 显示开发者模式设置 | 已有 | [DeveloperSettings](../iMobileDevice.Managed/Services/DeveloperSettings.cs) | P4 |
 | [`amfi enable-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L32) | 启用开发者模式 | 待实现 | — | P4 |
 | [`amfi developer-mode-status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L48) | 查询开发者模式 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P4 |
 | [`amfi trust-app-signer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L55) | 信任应用签名者 | 待实现 | — | P4 |
@@ -96,7 +98,7 @@
 | [`bonjour mobdev2`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/bonjour.py#L21) | 发现 Wi-Fi Lockdown 设备 | 已有 | [匹配 MAC 及配对标签，连接可达地址并返回设备摘要](../iMobileDevice.Managed/Bonjour/BonjourDeviceDiscovery.cs) | P1 |
 | [`bonjour remotepairing`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/bonjour.py#L45) | 发现远程配对服务 | 已有 | [按网卡作用域及最长匹配前缀选择地址并输出 hostname、port](../iMobileDevice.Managed/Bonjour/BonjourDeviceDiscovery.cs) | P1 |
 | [`bonjour remotepairing-manual-pairing`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/bonjour.py#L58) | 发现手工配对广播 | 已有 | [使用同一地址筛选并输出广告中的 name](../iMobileDevice.Managed/Bonjour/BonjourDeviceDiscovery.cs) | P1 |
-| [`bonjour rsd`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/bonjour.py#L79) | 发现 RSD 服务 | 待实现 | — | P1 |
+| [`bonjour rsd`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/bonjour.py#L79) | 发现 RSD 服务 | 部分 | [BonjourDeviceDiscovery](../iMobileDevice.Managed/Bonjour/BonjourDeviceDiscovery.cs)，通过 Bonjour 和 RSD 握手识别设备，macOS 原生 USB 枚举待补 | P1 |
 
 ## companion · 伴随设备
 
@@ -142,21 +144,21 @@
 | [`developer dvt is-running-pid`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L167) | 检查 PID 是否运行 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
 | [`developer dvt memlimitoff`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L178) | 调整进程内存限制 | 待实现 | — | P4 |
 | [`developer dvt applist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L189) | 列已安装应用 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
-| [`developer dvt signal`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L234) | 发送进程信号 | 待实现 | — | P4 |
-| [`developer dvt kill`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L271) | 按 PID 终止进程 | 待实现 | — | P4 |
+| [`developer dvt signal`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L234) | 发送进程信号 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
+| [`developer dvt kill`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L271) | 按 PID 终止进程 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
 | [`developer dvt process-id-for-bundle-id`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L282) | 用 Bundle ID 查 PID | 已有 | [DvtApplicationMonitor](../iMobileDevice.Managed/Dvt/DvtApplicationMonitor.cs) | P4 |
-| [`developer dvt pkill`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L312) | 按名称匹配并终止进程 | 待实现 | — | P4 |
-| [`developer dvt launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L343) | 启动应用 | 待实现 | — | P4 |
+| [`developer dvt pkill`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L312) | 按名称匹配并终止进程 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
+| [`developer dvt launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L343) | 启动应用 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
 | [`developer dvt shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L387) | DVT 交互会话 | 已有 | [在 C# 会话中按标识打开 Instruments 通道并调用 DTX 方法](../iMobileDevice.Tools/ServiceShell.cs) | P4 |
 | [`developer dvt ls`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L422) | 通过 DVT 列目录 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
 | [`developer dvt device-information`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L438) | 读取设备和内核信息 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
-| [`developer dvt netstat`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L458) | 监听网络连接 | 待实现 | — | P4 |
+| [`developer dvt netstat`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L458) | 监听网络连接 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
 | [`developer dvt screenshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L484) | 通过 Instruments 截取主屏 PNG | 已有 | [按系统选择旧版 Instruments、SecureSocketProxy 或 RSD，输出 PNG](../iMobileDevice.Managed/Dvt/DvtClient.cs) | P4 |
 | [`developer dvt vm-regions`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L499) | 列可调试应用的虚拟内存区域 | 待实现 | — | P4 |
 | [`developer dvt memgraph`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L511) | 导出应用内存图 | 待实现 | — | P4 |
-| [`developer dvt dyld-metrics`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L536) | 读取动态加载指标 | 待实现 | — | P4 |
+| [`developer dvt dyld-metrics`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L536) | 读取动态加载指标 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
 | [`developer dvt allocations`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L593) | 采集应用内存分配 | 待实现 | — | P4 |
-| [`developer dvt xcuitest`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L656) | 启动 XCTest Runner | 待实现 | — | P5 |
+| [`developer dvt xcuitest`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L656) | 启动 XCTest Runner | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可用 macOS Xcode 启动已安装 Runner，纯托管跨平台运行待补 | P5 |
 | [`developer dvt trace-codes`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L764) | 列内核跟踪代码 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
 | [`developer dvt name-for-uid`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L772) | 通过 UID 查用户 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
 | [`developer dvt name-for-gid`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L782) | 通过 GID 查用户组 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
@@ -172,10 +174,10 @@
 | [`developer dvt sysmon process monitor threshold`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/sysmon/process.py#L468) | 按 CPU 阈值监控 | 已有 | [DvtProcessMonitor](../iMobileDevice.Managed/Dvt/DvtProcessMonitor.cs) | P4 |
 | [`developer dvt sysmon process monitor process`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/sysmon/process.py#L485) | 按筛选条件跟踪单个进程 | 已有 | [交互选择、first/last、进程身份跟踪、重新选择与定时采样](../iMobileDevice.Tools/Sysmon.cs) | P4 |
 | [`developer dvt core-profile-session live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L295) | 接收内核跟踪事件 | 待实现 | — | P4 |
-| [`developer dvt core-profile-session save`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L367) | 保存原始跟踪 | 待实现 | — | P4 |
+| [`developer dvt core-profile-session save`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L367) | 保存原始跟踪 | 已有 | [DvtTraceRecording](../iMobileDevice.Managed/Dvt/DvtTraceRecording.cs) | P4 |
 | [`developer dvt core-profile-session stackshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L556) | 读取线程调用栈快照 | 待实现 | — | P4 |
 | [`developer dvt core-profile-session parse-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L713) | 解析实时跟踪 | 待实现 | — | P4 |
-| [`developer dvt core-profile-session events`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L941) | 列出可解析的跟踪事件 | 待实现 | — | P4 |
+| [`developer dvt core-profile-session events`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L941) | 列出可解析的跟踪事件 | 已有 | [KdebugEvents](../iMobileDevice.Tools/KdebugEvents.cs) | P4 |
 | [`developer dvt core-profile-session callstacks-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L1024) | 接收采样调用栈 | 待实现 | — | P4 |
 | [`developer dvt simulate-location clear`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/simulate_location.py#L20) | 清除模拟位置 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
 | [`developer dvt simulate-location set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/simulate_location.py#L28) | 设定模拟位置 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
@@ -183,8 +185,8 @@
 | [`developer dvt condition list`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L120) | 列环境模拟配置 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
 | [`developer dvt condition clear`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L128) | 清除模拟条件 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
 | [`developer dvt condition set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L136) | 应用模拟条件 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
-| [`developer fetch-symbols list`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/fetch_symbols.py#L32) | 列可下载的符号 | 待实现 | — | P4 |
-| [`developer fetch-symbols download`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/fetch_symbols.py#L123) | 下载设备符号 | 待实现 | — | P4 |
+| [`developer fetch-symbols list`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/fetch_symbols.py#L32) | 列可下载的符号 | 已有 | [DeviceSymbolFiles](../iMobileDevice.Managed/Services/DeviceSymbolFiles.cs) | P4 |
+| [`developer fetch-symbols download`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/fetch_symbols.py#L123) | 下载设备符号 | 部分 | [DeviceSymbolFiles](../iMobileDevice.Managed/Services/DeviceSymbolFiles.cs)，下载共享缓存并保留设备路径，Xcode DeviceSupport 的库拆分和最终布局待补 | P4 |
 | [`developer simulate-location clear`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/simulate_location.py#L23) | 清除旧版位置模拟 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
 | [`developer simulate-location set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/simulate_location.py#L30) | 设置旧版模拟位置 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
 | [`developer simulate-location play`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/simulate_location.py#L45) | 回放旧版 GPX 路线 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
@@ -198,7 +200,7 @@
 | [`developer accessibility settings show`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L23) | 查看辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
 | [`developer accessibility settings set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L31) | 写入辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
 | [`developer accessibility settings reset`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L48) | 重置辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
-| [`developer debugserver applist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L56) | 列出可调试应用 | 待实现 | — | P4 |
+| [`developer debugserver applist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L56) | 列出可调试应用 | 已有 | [DeveloperAppList](../iMobileDevice.Managed/Services/DeveloperAppList.cs) | P4 |
 | [`developer debugserver start-server`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L63) | 启动调试服务 | 待实现 | — | P4 |
 | [`developer debugserver lldb`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L113) | 接入 LLDB | 待实现 | — | P4 |
 | [`developer arbitration version`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/arbitration.py#L23) | 查询仲裁协议版本 | 已有 | [DeviceServiceOperations](../iMobileDevice.Managed/Services/DeviceServiceOperations.cs) | P4 |
@@ -247,21 +249,21 @@
 | [`developer core-device universal-hid-service key`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1127) | 发送键盘按键 | 待实现 | — | P5 |
 | [`developer core-device display get-media-support-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1168) | 查询媒体能力 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P5 |
 | [`developer core-device display get-media-stream-server-status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1176) | 查询流媒体服务状态 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P5 |
-| [`developer core-device display start-video-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1184) | 采集视频流 | 待实现 | — | P5 |
-| [`developer core-device display start-audio-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1209) | 采集音频流 | 待实现 | — | P5 |
+| [`developer core-device display start-video-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1184) | 采集视频流 | 已有 | [CoreDeviceMedia](../iMobileDevice.Managed/RemoteXpc/CoreDeviceMedia.cs)，保存带长度前缀的 RTP 数据，视频需要 iOS 27+ | P5 |
+| [`developer core-device display start-audio-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1209) | 采集音频流 | 已有 | [CoreDeviceMedia](../iMobileDevice.Managed/RemoteXpc/CoreDeviceMedia.cs)，保存带长度前缀的 RTP 数据，视频需要 iOS 27+ | P5 |
 | [`developer core-device display serve-web`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1234) | 提供浏览器投屏与控制（iOS 27+） | 待实现 | — | P5 |
 | [`developer core-device display serve-vnc`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1383) | 提供 VNC 投屏（iOS 27+、macOS 宿主） | 待实现 | — | P5 |
 | [`developer core-device location available-scenarios`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1488) | 列内置的位置模拟场景 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
-| [`developer wda launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L139) | 启动应用会话 | 待实现 | — | P5 |
-| [`developer wda tap`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L152) | 点击元素 | 待实现 | — | P5 |
-| [`developer wda press`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L192) | 触发设备按键 | 待实现 | — | P5 |
-| [`developer wda unlock`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L222) | 调用 WDA 解锁操作 | 待实现 | — | P5 |
-| [`developer wda list-items`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L241) | 列可点击元素 | 待实现 | — | P5 |
-| [`developer wda screenshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L360) | 通过 WDA 截屏 | 待实现 | — | P5 |
-| [`developer wda status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L381) | 查询 Runner 状态 | 待实现 | — | P5 |
-| [`developer wda type`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L392) | 输入文本 | 待实现 | — | P5 |
-| [`developer wda swipe`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L423) | 滑动 | 待实现 | — | P5 |
-| [`developer wda window-size`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L465) | 读取窗口尺寸 | 待实现 | — | P5 |
+| [`developer wda launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L139) | 启动应用会话 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda tap`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L152) | 点击元素 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda press`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L192) | 触发设备按键 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda unlock`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L222) | 调用 WDA 解锁操作 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda list-items`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L241) | 列可点击元素 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda screenshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L360) | 通过 WDA 截屏 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L381) | 查询 Runner 状态 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda type`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L392) | 输入文本 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda swipe`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L423) | 滑动 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
+| [`developer wda window-size`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L465) | 读取窗口尺寸 | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可连接运行中的 WDA，--xctrunner 按需启动需要 macOS 和 Xcode | P5 |
 
 ## diagnostics · 设备诊断
 
@@ -306,7 +308,7 @@
 | [`lockdown device-name`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L304) | 读写设备名 | 已有 | [GetDeviceNameAsync 与 SetDeviceNameAsync](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown wifi-connections`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L317) | 读写 Wi-Fi 连接开关 | 已有 | [GetWifiConnectionsAsync 与 SetWifiConnectionsAsync](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown start-tunnel`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L344) | 启动 Lockdown 隧道 | 已有 | [将 CoreDeviceProxy 的 IPv6 数据包接入系统隧道，供其他进程连接 RSD 和各服务端口](../iMobileDevice.Tools/ExternalTunnel.cs) | P1 |
-| [`lockdown remotepairing`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L373) | 读取 RemotePairing 握手信息，可选择配对 | 待实现 | — | P1 |
+| [`lockdown remotepairing`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L373) | 读取 RemotePairing 握手信息，可选择配对 | 部分 | [RemotePairingHandshake](../iMobileDevice.Managed/RemoteXpc/RemotePairingHandshake.cs)，可读 USB 握手及原始或解码后的设备信息，--pair 建立新记录待补 | P1 |
 | [`lockdown assistive-touch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L418) | 读写辅助触控设置 | 已有 | [GetAssistiveTouchAsync 与 SetAssistiveTouchAsync](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown auto-answer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L434) | 设置来电自动接听 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 
@@ -327,8 +329,8 @@
 | [`mounter umount-developer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L91) | 卸载传统开发者镜像 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter umount-personalized`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L104) | 卸载个性化镜像 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter mount-developer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L121) | 挂载传统镜像 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
-| [`mounter mount-personalized`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L154) | 挂载个性化镜像 | 待实现 | — | P4 |
-| [`mounter auto-mount`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L197) | 自动选择并挂载镜像 | 待实现 | — | P4 |
+| [`mounter mount-personalized`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L154) | 挂载个性化镜像 | 已有 | [PersonalizedDeveloperImage](../iMobileDevice.Managed/Services/PersonalizedDeveloperImage.cs) | P4 |
+| [`mounter auto-mount`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L197) | 自动选择并挂载镜像 | 部分 | [PersonalizedDeveloperImage](../iMobileDevice.Managed/Services/PersonalizedDeveloperImage.cs)，按系统版本选择本机或下载的镜像，自动 Cryptex 安装待补 | P4 |
 | [`mounter query-developer-mode-status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L284) | 读取开发者模式状态 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter query-nonce`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L292) | 查询 nonce | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
 | [`mounter query-personalization-identifiers`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/mounter.py#L309) | 查询个性化标识 | 已有 | [MobileImageMounterClient](../iMobileDevice.Managed/Services/MobileImageMounterClient.cs) | P4 |
@@ -404,13 +406,13 @@
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
 | [`remote tunneld`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L102) | 运行共享隧道服务 | 待实现 | — | P1 |
-| [`remote browse`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L179) | 发现远程设备 | 待实现 | — | P1 |
+| [`remote browse`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L179) | 发现远程设备 | 部分 | [PairedRemoteDiscovery](../iMobileDevice.Managed/Bonjour/PairedRemoteDiscovery.cs)，合并 RSD 与有匹配配对记录的 Wi-Fi 广播，macOS remotepairingd 枚举待补 | P1 |
 | [`remote rsd-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L208) | 读取 RSD 属性和服务表 | 已有 | [可从指定 HOST、PORT 或用户态隧道取得完整握手字典](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs) | P1 |
-| [`remote auxiliary-metadata`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L214) | 读取附加元数据 | 待实现 | — | P1 |
+| [`remote auxiliary-metadata`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L214) | 读取附加元数据 | 部分 | [RemoteServiceDiscoveryClient](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs)，解析并返回握手附加 plist，macOS 原生配对守护进程的数据源待补 | P1 |
 | [`remote start-tunnel`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L349) | 建立远程隧道 | 待实现 | — | P1 |
 | [`remote pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L508) | 远程配对 | 待实现 | — | P1 |
 | [`remote pair-host`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L564) | 广播本机并接受设备发起的配对（iOS 27+） | 待实现 | — | P1 |
-| [`remote delete-pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L639) | 清理远程配对记录 | 待实现 | — | P1 |
+| [`remote delete-pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L639) | 清理远程配对记录 | 已有 | [RemotePairingRecords](../iMobileDevice.Managed/RemoteXpc/RemotePairingRecords.cs) | P1 |
 | [`remote service`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L651) | 连接 RemoteXPC 服务并打开会话 | 已有 | [连接所选 RSD 服务，在 C# 会话中收发 RemoteXPC 消息](../iMobileDevice.Tools/ServiceShell.cs) | P1 |
 
 ## restore · 固件更新与恢复
@@ -419,9 +421,9 @@
 | --- | --- | --- | --- | --- |
 | [`restore enter-dfu`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L548) | 引导进入 DFU | 待实现 | — | P6 |
 | [`restore shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L554) | 打开 Recovery/DFU 的 iBoot 会话 | 待实现 | — | P6 |
-| [`restore enter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L568) | 进入恢复模式 | 待实现 | — | P6 |
-| [`restore exit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L576) | 退出恢复模式 | 待实现 | — | P6 |
-| [`restore restart`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L630) | 重启设备 | 待实现 | — | P6 |
+| [`restore enter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L568) | 进入恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
+| [`restore exit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L576) | 退出恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
+| [`restore restart`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L630) | 重启设备 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，覆盖正常与 Recovery 模式重启，macOS --vdm 待补 | P6 |
 | [`restore tss`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L678) | 请求固件签名票据 | 待实现 | — | P6 |
 | [`restore preflight`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L694) | 读取恢复预检信息 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P6 |
 | [`restore preflight-requests`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L714) | 取得预检请求 | 待实现 | — | P6 |
@@ -459,8 +461,8 @@
 
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
-| [`webinspector opened-tabs`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L220) | 列 Safari/WebView 页面 | 待实现 | — | P5 |
-| [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 待实现 | — | P5 |
+| [`webinspector opened-tabs`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L220) | 列 Safari/WebView 页面 | 已有 | [WebInspectorPages](../iMobileDevice.Managed/Services/WebInspectorPages.cs) | P5 |
+| [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，支持远程自动化打开 HTTP/HTTPS 页面和会话关闭，其他 URL 类型待补 | P5 |
 | [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 待实现 | — | P5 |
 | [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 待实现 | — | P5 |
 | [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 待实现 | — | P5 |

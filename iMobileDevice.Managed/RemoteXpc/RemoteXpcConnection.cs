@@ -31,6 +31,7 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
     private readonly Action<string>? trace;
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private readonly ConcurrentDictionary<uint, SemaphoreSlim> messageWriters = new();
+    private readonly ConcurrentDictionary<uint, Channel<byte[]>> fileReceivers = new();
     private readonly ConcurrentDictionary<uint, MemoryStream> streamBuffers = new();
     private readonly ConcurrentDictionary<ulong, TaskCompletionSource<XpcMessage>> pendingReplies = new();
     private readonly Channel<XpcMessage> rootInbox = Channel.CreateUnbounded<XpcMessage>();
@@ -384,7 +385,9 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                         if (len > 0)
                         {
                             // Deliver complete messages even when the peer closes immediately after its final DATA.
-                            OnDataReceived(streamId, payload);
+                            if (fileReceivers.TryGetValue(streamId, out var queue))
+                                await queue.Writer.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
+                            else OnDataReceived(streamId, payload);
                             byte[] winUp = new byte[4];
                             BinaryPrimitives.WriteUInt32BigEndian(winUp, (uint)len);
                             await SendControlFrameAsync(FrameWindowUpdate, 0, 0, winUp, cancellationToken).ConfigureAwait(false);
@@ -393,6 +396,8 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                                 await SendControlFrameAsync(FrameWindowUpdate, 0, streamId, winUp, cancellationToken).ConfigureAwait(false);
                             }
                         }
+                        if ((flags & 1) != 0 && fileReceivers.TryGetValue(streamId, out var ended))
+                            ended.Writer.TryComplete(new EndOfStreamException("Symbol file stream ended."));
                         break;
 
                     case FrameGoAway:
@@ -404,6 +409,7 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                         {
                             var code = BinaryPrimitives.ReadUInt32BigEndian(payload);
                             trace?.Invoke($"H2 RST_STREAM stream={streamId} errorCode=0x{code:X8}");
+                            if (fileReceivers.TryGetValue(streamId, out var reset)) reset.Writer.TryComplete(new IOException($"File stream reset (0x{code:X8})."));
                             if (streamId is RootStreamId or ReplyStreamId) throw new IOException($"RemoteXPC stream {streamId} was reset (0x{code:X8}).");
                         }
                         break;
@@ -428,8 +434,37 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
         }
     }
 
+    internal async Task CopyAdvertisedFileAsync(int index, long length, Stream destination, CancellationToken token)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfNegative(length);
+        uint streamId = checked(((uint)index + 1) * 2);
+        var queue = Channel.CreateBounded<byte[]>(8);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readerCts.Token);
+        if (!fileReceivers.TryAdd(streamId, queue)) throw new InvalidOperationException("File transfer already active.");
+        try
+        {
+            await SendControlFrameAsync(FrameHeaders, FlagEndHeaders, streamId, Array.Empty<byte>(), linked.Token).ConfigureAwait(false);
+            var open = XpcSerializer.SerializeWrapper(XpcWrapperFlags.FileTxStreamResponse, 0, null);
+            await SendDataWithFlowControlAsync(streamId, open, linked.Token).ConfigureAwait(false);
+            while (length > 0)
+            {
+                var chunk = await queue.Reader.ReadAsync(token).ConfigureAwait(false);
+                if (chunk.LongLength > length) throw new InvalidDataException("Symbol file exceeded its advertised length.");
+                await destination.WriteAsync(chunk, token).ConfigureAwait(false);
+                length -= chunk.Length;
+            }
+        }
+        finally
+        {
+            queue.Writer.TryComplete();
+            fileReceivers.TryRemove(streamId, out _);
+        }
+    }
+
     private void FailPendingWaiters(Exception ex)
     {
+        foreach (var queue in fileReceivers.Values) queue.Writer.TryComplete(ex);
         rootInbox.Writer.TryComplete(ex);
         replyInbox.Writer.TryComplete(ex);
         foreach (var kv in pendingReplies)

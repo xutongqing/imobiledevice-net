@@ -3,6 +3,8 @@ namespace iMobileDevice.Managed.RemoteXpc;
 using System.Buffers.Binary;
 using System.Text;
 
+internal sealed record XpcFileTransfer(ulong Id, IReadOnlyDictionary<string, object?> Attributes);
+
 [Flags]
 public enum XpcWrapperFlags : uint
 {
@@ -224,6 +226,15 @@ public static class XpcSerializer
 
                 offset = endOffset;
                 return list;
+            }
+
+            case 0x0001a000: // XPC file transfer descriptor: message ID followed by a dictionary of attributes.
+            {
+                ulong id = BinaryPrimitives.ReadUInt64LittleEndian(data.Slice(offset, 8));
+                offset += 8;
+                if (ReadObject(data, ref offset) is not Dictionary<string, object?> descriptor)
+                    throw new FormatException("Invalid XPC file transfer descriptor.");
+                return new XpcFileTransfer(id, descriptor);
             }
 
             case TypeDictionary:

@@ -4,14 +4,29 @@ using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 
-/// <summary>Inspect mounted images, request personalization data, and mount a signed classic developer image.</summary>
-public sealed class MobileImageMounterClient
+/// <summary>Inspect mounted images, request personalization data, and mount signed developer images.</summary>
+public sealed partial class MobileImageMounterClient
 {
     public const string ServiceName = "com.apple.mobile.mobile_image_mounter";
     private readonly Func<CancellationToken, Task<Stream>> open;
 
-    public MobileImageMounterClient(LockdownClient lockdown) : this(ct => lockdown.ConnectToServiceAsync(ServiceName, cancellationToken: ct)) { }
-    public MobileImageMounterClient(RemoteServiceDiscoveryClient rsd) : this(ct => rsd.OpenCheckedServiceAsync(ServiceName + ".shim.remote", ct)) { }
+    private readonly Func<CancellationToken, Task<ulong>>? getEcid;
+    private readonly Func<CancellationToken, Task<string?>>? getVersion;
+
+    public MobileImageMounterClient(LockdownClient lockdown) : this(ct => lockdown.ConnectToServiceAsync(ServiceName, cancellationToken: ct))
+    {
+        getEcid = async ct => (await lockdown.GetValueAsync(key: "UniqueChipID", cancellationToken: ct).ConfigureAwait(false))?.AsUInt64()
+            ?? throw new InvalidDataException("Device did not supply its ECID.");
+        getVersion = async ct => (await lockdown.GetValueAsync(key: "ProductVersion", cancellationToken: ct).ConfigureAwait(false))?.AsString();
+    }
+
+    public MobileImageMounterClient(RemoteServiceDiscoveryClient rsd) : this(ct => rsd.OpenCheckedServiceAsync(ServiceName + ".shim.remote", ct))
+    {
+        getEcid = _ => Task.FromResult(rsd.PeerProperties.TryGetValue("UniqueChipID", out var id) && id != null
+            ? Convert.ToUInt64(id, System.Globalization.CultureInfo.InvariantCulture) : throw new InvalidDataException("RSD did not supply its ECID."));
+        getVersion = _ => Task.FromResult(rsd.OsVersion);
+    }
+
     internal MobileImageMounterClient(Func<CancellationToken, Task<Stream>> open) => this.open = open;
 
     private static void EnsureSuccess(PlistDictionary reply, string command)
@@ -113,16 +128,23 @@ public sealed class MobileImageMounterClient
         if (await IsMountedAsync("Developer", cancellationToken).ConfigureAwait(false)) throw new IOException("Developer image is already mounted.");
         await using var image = File.OpenRead(imagePath);
         var signature = await File.ReadAllBytesAsync(signaturePath, cancellationToken).ConfigureAwait(false);
+        await UploadAndMountAsync(image, "Developer", signature, new(), cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task UploadAndMountAsync(FileStream image, string type, byte[] signature, PlistDictionary mount, CancellationToken cancellationToken)
+    {
         await using var stream = await open(cancellationToken).ConfigureAwait(false);
         var wire = new PlistServiceWire(stream);
-        var response = await wire.ExchangeDictionaryAsync(new() { ["Command"] = "ReceiveBytes", ["ImageType"] = "Developer",
+        var response = await wire.ExchangeDictionaryAsync(new() { ["Command"] = "ReceiveBytes", ["ImageType"] = type,
             ["ImageSignature"] = signature, ["ImageSize"] = image.Length }, cancellationToken).ConfigureAwait(false);
         RequireStatus(response, "ReceiveBytesAck");
         await image.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
         RequireStatus((await wire.ReceiveAsync(cancellationToken).ConfigureAwait(false)).AsDictionary(), "Complete");
-        response = await wire.ExchangeDictionaryAsync(new() { ["Command"] = "MountImage", ["ImageType"] = "Developer",
-            ["ImageSignature"] = signature }, cancellationToken).ConfigureAwait(false);
+        mount["Command"] = "MountImage";
+        mount["ImageType"] = type;
+        mount["ImageSignature"] = signature;
+        response = await wire.ExchangeDictionaryAsync(mount, cancellationToken).ConfigureAwait(false);
         RequireStatus(response, "Complete");
     }
 

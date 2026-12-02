@@ -5,6 +5,40 @@ internal sealed class Arguments
     // Positional arguments are uppercase. Brackets denote optional values and '=' denotes option values.
     internal static readonly Dictionary<string, string> Commands = new()
     {
+        ["developer core-device display start-video-stream"] = "OUTPUT --display-id=ID --duration=SECONDS --port=PORT --rsd=HOST,PORT",
+        ["developer core-device display start-audio-stream"] = "OUTPUT --duration=SECONDS --port=PORT --rsd=HOST,PORT",
+        ["developer dvt core-profile-session events"] = "[PATTERN] --bsc --dyld --class-filters=CLASS --subclass-filters=SUBCLASS --syscall=NAME --event=NAME --fs --net --proc --io --mem --signal --cred --sync --mach --xpc --dispatch --runloop",
+        ["developer dvt core-profile-session save"] = "OUTPUT --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --rsd=HOST,PORT",
+        ["developer dvt xcuitest"] = "BUNDLE --target-bundle-id=BUNDLE --output-log=FILE --timeout=SECONDS --env=KEY=VALUE --rsd=HOST,PORT",
+        ["developer dvt launch"] = "COMMAND --env=KEY=VALUE --kill-existing --no-kill-existing --suspended --no-suspended --stream --no-stream --rsd=HOST,PORT",
+        ["developer dvt signal"] = "PID [SIGNAL] --signal-name=NAME --rsd=HOST,PORT",
+        ["developer dvt kill"] = "PID --rsd=HOST,PORT",
+        ["developer dvt pkill"] = "EXPRESSION... --bundle --rsd=HOST,PORT",
+        ["developer dvt netstat"] = "--format=FORMAT --rsd=HOST,PORT",
+        ["developer dvt dyld-metrics"] = "PID --at-main --rsd=HOST,PORT",
+        ["restore enter"] = "--ecid=ID",
+        ["restore exit"] = "--ecid=ID",
+        ["restore restart"] = "--ecid=ID",
+        ["amfi reveal-developer-mode"] = "--rsd=HOST,PORT",
+        ["remote browse"] = "--timeout=SECONDS --no-native",
+        ["remote delete-pair"] = "UDID",
+        ["bonjour rsd"] = "",
+        ["remote auxiliary-metadata"] = "--rsd=HOST,PORT",
+        ["developer fetch-symbols list"] = "--rsd=HOST,PORT",
+        ["developer fetch-symbols download"] = "[OUTPUT] --force --rsd=HOST,PORT",
+        ["developer debugserver applist"] = "--rsd=HOST,PORT",
+        ["webinspector launch"] = "URL --timeout=SECONDS --rsd=HOST,PORT",
+        ["webinspector opened-tabs"] = "--timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda launch"] = "BUNDLE --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda status"] = "--xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda window-size"] = "--session-id=ID --bundle-id=BUNDLE --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda tap"] = "SELECTOR --using=STRATEGY --session-id=ID --bundle-id=BUNDLE --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda press"] = "NAME... --session-id=ID --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda unlock"] = "--session-id=ID --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda type"] = "TEXT --session-id=ID --bundle-id=BUNDLE --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda swipe"] = "X1 Y1 X2 Y2 --duration=SECONDS --session-id=ID --bundle-id=BUNDLE --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda list-items"] = "--session-id=ID --hittable-only --clickable --types=TYPES --with-rect --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
+        ["developer wda screenshot"] = "OUT --session-id=ID --xctrunner=BUNDLE --port=PORT --timeout=SECONDS --rsd=HOST,PORT",
         ["afc webdav"] = "[PATH] --mount --host=HOST --bind-port=PORT --readonly --rsd=HOST,PORT",
         ["apps webdav"] = "BUNDLE [PATH] --documents --mount --host=HOST --bind-port=PORT --readonly --rsd=HOST,PORT",
         ["crash webdav"] = "[PATH] --mount --host=HOST --bind-port=PORT --readonly --rsd=HOST,PORT",
@@ -27,6 +61,7 @@ internal sealed class Arguments
         ["power-assertion"] = "TYPE NAME SECONDS [DETAILS]",
         ["lockdown remove"] = "DOMAIN KEY",
         ["lockdown recovery"] = "",
+        ["lockdown remotepairing"] = "--raw",
         ["lockdown heartbeat"] = "",
         ["lockdown auto-answer"] = "on|off",
         ["restore preflight"] = "",
@@ -50,6 +85,8 @@ internal sealed class Arguments
         ["mounter roll-cryptex-nonce"] = "--rsd=HOST,PORT",
         ["mounter umount-developer"] = "--rsd=HOST,PORT",
         ["mounter umount-personalized"] = "--rsd=HOST,PORT",
+        ["mounter mount-personalized"] = "IMAGE TRUST_CACHE BUILD_MANIFEST --rsd=HOST,PORT",
+        ["mounter auto-mount"] = "--xcode=PATH --version=VERSION --image=TYPE --replace --rsd=HOST,PORT",
         ["mounter mount-developer"] = "IMAGE SIGNATURE --rsd=HOST,PORT",
         ["developer arbitration version"] = "--rsd=HOST,PORT",
         ["developer arbitration check-in"] = "HOSTNAME --force --rsd=HOST,PORT",
@@ -171,8 +208,8 @@ internal sealed class Arguments
             if (!literal && arg == "--") { literal = true; continue; }
             if (literal || !arg.StartsWith('-') || (arg.Length > 1 && char.IsDigit(arg[1]))) { positional.Add(arg); continue; }
             string[] pair = arg.Split('=', 2);
-            string key = pair[0] switch { "--output-format" when Command is "crash watch" or "developer accessibility notifications" => "--format", "-f" when Command == "developer dvt sysmon system" => "--fields", "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "developer dvt ls" => "--recursive", "-r" when Command == "crash watch" => "--raw",
-                "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command == "crash sysdiagnose" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-i" when Command == "developer dvt network-statistics" => "--interval", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
+            string key = pair[0] switch { "--output-format" when Command is "crash watch" or "developer accessibility notifications" or "developer dvt netstat" => "--format", "-cf" when Command.StartsWith("developer dvt core-profile-session ") => "--class-filters", "-sf" when Command.StartsWith("developer dvt core-profile-session ") => "--subclass-filters", "-x" when Command == "mounter auto-mount" => "--xcode", "-s" when Command == "developer dvt core-profile-session events" => "--syscall", "-e" when Command == "developer dvt core-profile-session events" => "--event", "-xc" when Command.StartsWith("developer wda ") => "--xctrunner", "-s" when Command == "developer dvt signal" => "--signal-name", "-s" when Command.StartsWith("developer wda ") => "--session-id", "-u" when Command == "developer wda tap" => "--using", "-f" when Command == "developer dvt sysmon system" => "--fields", "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "developer dvt ls" => "--recursive", "-r" when Command == "crash watch" => "--raw",
+                "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command is "crash sysdiagnose" or "webinspector opened-tabs" or "webinspector launch" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-i" when Command == "developer dvt network-statistics" => "--interval", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
             if (!allowed.TryGetValue(key, out var form)) throw new ArgumentException($"Unknown option {key} for {Command}.");
             if (!options.TryGetValue(key, out var list)) options[key] = list = [];
             if (!form.Contains('=')) { if (pair.Length > 1) throw new ArgumentException($"{key} takes no value."); flags.Add(key); continue; }

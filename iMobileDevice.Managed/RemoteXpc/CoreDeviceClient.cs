@@ -6,7 +6,7 @@ using iMobileDevice.Managed.Afc;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
 /// <summary>CoreDevice operations over the device's advertised RemoteXPC services.</summary>
-public sealed class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
+public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
 {
     private const string Prefix = "com.apple.coredevice.";
     private static string Service(string service) => Prefix + service;

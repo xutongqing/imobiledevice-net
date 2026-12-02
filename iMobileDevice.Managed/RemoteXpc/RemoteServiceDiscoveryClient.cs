@@ -18,6 +18,8 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
 {
     private readonly Func<ushort, CancellationToken, Task<Stream>> openPort;
     private readonly RemoteXpcConnection xpc;
+    internal string? PeerAddress { get; private set; }
+    internal UserspaceTcpTunnel? Tunnel { get; private set; }
     private readonly Dictionary<string, RsdServiceEntry> services;
     private readonly Dictionary<string, object?> peerProperties;
 
@@ -29,6 +31,7 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
     {
         this.openPort = openPort;
         Handshake = handshake;
+        AuxiliaryMetadata = DecodeAuxiliaryMetadata(peerProperties.GetValueOrDefault("deviceKVSData") ?? handshake.GetValueOrDefault("deviceKVSData"));
         this.xpc = xpc;
         this.services = services;
         this.peerProperties = peerProperties;
@@ -39,21 +42,49 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
 
     public IReadOnlyDictionary<string, object?> Handshake { get; }
 
+    public PlistDictionary AuxiliaryMetadata { get; private set; }
+
+    public static PlistDictionary DecodeAuxiliaryMetadata(object? data)
+    {
+        try
+        {
+            byte[]? bytes = data switch { byte[] raw => raw, string base64 => Convert.FromBase64String(base64), _ => null };
+            return bytes is { Length: > 0 } ? PlistSerializer.Parse(bytes) as PlistDictionary ?? new() : new();
+        }
+        catch (Exception e) when (e is FormatException or InvalidDataException or System.Xml.XmlException or
+            ArgumentException or OverflowException or EndOfStreamException or NotSupportedException) { return new(); }
+    }
+
+    /// <summary>Opens an advertised RSD endpoint with metadata supplied by the pairing transport.</summary>
+    public static async Task<RemoteServiceDiscoveryClient> ConnectWithMetadataAsync(string host, ushort port, PlistDictionary metadata,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        var client = await ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+        client.AuxiliaryMetadata = metadata;
+        return client;
+    }
+
     public string? OsVersion => PeerProperties.TryGetValue("OSVersion", out object? v) ? v as string : null;
     public string? ProductType => PeerProperties.TryGetValue("ProductType", out object? v) ? v as string : null;
     public string? UniqueDeviceId => PeerProperties.TryGetValue("UniqueDeviceID", out object? v) ? v as string : null;
 
-    public static Task<RemoteServiceDiscoveryClient> ConnectAsync(UserspaceTcpTunnel tunnel, CancellationToken cancellationToken = default, Action<string>? trace = null)
+    public static async Task<RemoteServiceDiscoveryClient> ConnectAsync(UserspaceTcpTunnel tunnel, CancellationToken cancellationToken = default, Action<string>? trace = null)
     {
         ArgumentNullException.ThrowIfNull(tunnel);
 
-        return OpenAsync(tunnel.ConnectAsync, tunnel.Parameters.ServerRsdPort, cancellationToken, trace);
+        var client = await OpenAsync(tunnel.ConnectAsync, tunnel.Parameters.ServerRsdPort, cancellationToken, trace).ConfigureAwait(false);
+        client.Tunnel = tunnel;
+        client.PeerAddress = tunnel.Parameters.ServerAddress.ToString();
+        return client;
     }
 
-    public static Task<RemoteServiceDiscoveryClient> ConnectAsync(string host, ushort port, CancellationToken cancellationToken = default, Action<string>? trace = null)
+    public static async Task<RemoteServiceDiscoveryClient> ConnectAsync(string host, ushort port, CancellationToken cancellationToken = default, Action<string>? trace = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
-        return OpenAsync((p, token) => TcpTransport.ConnectAsync(host, p, token), port, cancellationToken, trace);
+        var client = await OpenAsync((p, token) => TcpTransport.ConnectAsync(host, p, token), port, cancellationToken, trace).ConfigureAwait(false);
+        client.PeerAddress = host;
+        return client;
     }
 
     private static async Task<RemoteServiceDiscoveryClient> OpenAsync(Func<ushort, CancellationToken, Task<Stream>> openPort,

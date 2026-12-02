@@ -34,6 +34,7 @@ internal static class DeviceCommands
         PlistReal r => r.Value, PlistString s => s.Value, PlistDate d => d.Value, PlistUid uid => uid.Value,
         _ => throw new InvalidDataException("Unknown property list value.")
     };
+    internal static System.Text.Json.Nodes.JsonNode? ToJson(PlistNode node) => JsonSerializer.SerializeToNode(Value(node), JsonOptions);
     internal static void Print(object? value) => Console.WriteLine(JsonSerializer.Serialize(value is PlistNode n ? Value(n) : value, JsonOptions));
     internal static bool OnOff(string value) => value.ToLowerInvariant() switch { "on" => true, "off" => false, _ => throw new ArgumentException("Expected on or off.") };
 
@@ -108,6 +109,8 @@ internal static class DeviceCommands
                 await client.RollNonceAsync(a.Command == "mounter roll-cryptex-nonce", token); break;
             case "mounter umount-developer": case "mounter umount-personalized":
                 await client.UnmountAsync(a.Command == "mounter umount-personalized", token); break;
+            case "mounter mount-personalized": await client.MountPersonalizedAsync(a[0], a[1], a[2], token); break;
+            case "mounter auto-mount": await client.AutoMountAsync(a.Value("--xcode"), a.Value("--version"), a.Value("--image"), a.Toggle("--replace", false), token); break;
             case "mounter mount-developer": await client.MountDeveloperAsync(a[0], a[1], token); break;
             default: throw new ArgumentException(a.Command);
         }
@@ -119,6 +122,26 @@ internal static class DeviceCommands
         float Dimension(string key, float fallback) => a.Value(key) is { } s ? float.Parse(s, CultureInfo.InvariantCulture) : fallback;
         switch (a.Command["developer core-device ".Length..])
         {
+            case "display start-video-stream": case "display start-audio-stream":
+                bool video = a.Command.EndsWith("start-video-stream");
+                double duration = double.Parse(a.Value("--duration") ?? (video ? "5" : "10"), CultureInfo.InvariantCulture);
+                string target = Path.GetFullPath(a[0]);
+                string temp = Path.Combine(Path.GetDirectoryName(target)!, Path.GetRandomFileName());
+                bool ownsTemp = false;
+                try
+                {
+                    await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+                    {
+                        ownsTemp = true;
+                        await client.CaptureMediaAsync(output, video, TimeSpan.FromSeconds(duration),
+                            a.Value("--display-id") is string id ? long.Parse(id, CultureInfo.InvariantCulture) : null,
+                            checked((ushort)a.Number("--port", 0)), token);
+                    }
+                    File.Move(temp, target, overwrite: true);
+                    ownsTemp = false;
+                }
+                finally { if (ownsTemp) File.Delete(temp); }
+                break;
             case "launch-application":
                 var env = new Dictionary<string, string>();
                 foreach (string entry in a.Values("--env"))

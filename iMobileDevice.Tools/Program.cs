@@ -45,13 +45,28 @@ internal static class Program
             await DeviceCommands.CreateKeybagAsync(args[0], args[1], token);
             return 0;
         }
+        if (command == "developer dvt core-profile-session events") { KdebugEvents.List(args); return 0; }
+        if (command == "remote delete-pair") { RemotePairingRecords.Delete(args[0]); return 0; }
         var mux = new UsbmuxdClient();
+        if (command is "restore enter" or "restore exit" or "restore restart")
+        {
+            await RecoveryCommands.RunAsync(args, mux, token);
+            return 0;
+        }
         if (command == "doctor") return await Doctor.RunAsync(args, mux, token);
-        if (command.StartsWith("bonjour "))
+        if (command.StartsWith("bonjour ") || command == "remote browse")
         {
             var bonjour = new BonjourClient();
             var limit = args.Value("--timeout") is { } s ? TimeSpan.FromSeconds(double.Parse(s, CultureInfo.InvariantCulture)) : BonjourClient.DefaultTimeout;
-            if (command != "bonjour mobdev2")
+            if (command == "remote browse")
+            {
+                var wifi = bonjour.FindPairedRemoteDevicesAsync(limit, token);
+                var usb = bonjour.FindRsdDevicesAsync(limit, token);
+                await Task.WhenAll(usb, wifi);
+                Json(new { usb = await usb, wifi = await wifi });
+            }
+            else if (command == "bonjour rsd") Json(await bonjour.FindRsdDevicesAsync(limit, token));
+            else if (command != "bonjour mobdev2")
             {
                 bool manual = command.EndsWith("-manual-pairing");
                 Json((await bonjour.FindRemotePairingAsync(manual, limit, token)).Select(ep => manual
@@ -89,6 +104,7 @@ internal static class Program
         }
         if (command == "usbmux forward") { await ForwardCommand.RunAsync(args, mux, token); return 0; }
         var device = await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
+        if (command.StartsWith("developer wda ") || command == "developer dvt xcuitest") { await WdaCommands.RunAsync(args, mux, device, token); return 0; }
         if (command == "lockdown save-pair-record")
         {
             byte[] bytes = await mux.ReadPairRecordDataAsync(device.SerialNumber, token) ?? throw new IOException("No pair record found.");
@@ -115,6 +131,21 @@ internal static class Program
                     args.Positionals.ElementAtOrDefault(3), token); break;
             case "lockdown set":
                 DeviceCommands.Print(await lockdown.SetPropertyAsync(PlistLiteral.Parse(args[0]), args.Positionals.ElementAtOrDefault(1), args.Positionals.ElementAtOrDefault(2), token));
+                break;
+            case "lockdown remotepairing":
+                var handshake = await RemotePairingHandshake.ReadAsync(lockdown, token);
+                if (!args.Has("--raw") && handshake["peerDeviceInfo"] is System.Text.Json.Nodes.JsonObject peer &&
+                    peer["deviceKVSData"] is System.Text.Json.Nodes.JsonValue field && field.TryGetValue<string>(out var encoded))
+                {
+                    try
+                    {
+                        var kvs = iMobileDevice.Managed.Plist.PlistSerializer.Parse(Convert.FromBase64String(encoded));
+                        peer["deviceKVSData"] = DeviceCommands.ToJson(kvs);
+                    }
+                    catch (Exception e) when (e is FormatException or IOException or System.Xml.XmlException or InvalidCastException or
+                        ArgumentException or NotSupportedException or OverflowException) { Console.Error.WriteLine("Could not decode deviceKVSData."); }
+                }
+                Json(handshake);
                 break;
             case "lockdown heartbeat": await DeviceServiceOperations.RunHeartbeatAsync(lockdown, token); break;
             case "lockdown auto-answer": await lockdown.SetAutoAnswerAsync(DeviceCommands.OnOff(args[0]), token); break;
@@ -177,6 +208,33 @@ internal static class Program
                 await using (var stream = await lockdown.ConnectToServiceAsync(args[0], cancellationToken: token))
                     await ServiceShell.RunAsync<Stream>(stream, token);
                 break;
+            case "webinspector launch": case "webinspector opened-tabs":
+                await using (var stream = await lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: token))
+                    await WebInspectorAsync(args, stream, token);
+                break;
+            case var _ when command.StartsWith("developer fetch-symbols "):
+                var symbolOs = await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: token);
+                if (Version.Parse(symbolOs ?? "1.0").Major >= 17)
+                {
+                    await using var symbolTunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token));
+                    await using var symbolRsd = await RemoteServiceDiscoveryClient.ConnectAsync(symbolTunnel, token);
+                    await RemoteAsync(args, symbolRsd, token);
+                }
+                else
+                {
+                    await using var symbols = await DeviceSymbolFiles.OpenAsync(lockdown, token);
+                    await SymbolFilesAsync(args, symbols, await lockdown.GetStringValueAsync("ProductType", cancellationToken: token),
+                        symbolOs, await lockdown.GetStringValueAsync("BuildVersion", cancellationToken: token), token);
+                }
+                break;
+            case "developer debugserver applist":
+                await using (var stream = await lockdown.ConnectToServiceAsync(DeveloperAppList.ServiceName, cancellationToken: token))
+                    DeviceCommands.Print(await DeveloperAppList.ReadAsync(stream, token));
+                break;
+            case "amfi reveal-developer-mode":
+                await using (var stream = await lockdown.ConnectToServiceAsync(DeveloperSettings.ServiceName, cancellationToken: token))
+                    await DeveloperSettings.RevealDeveloperModeAsync(stream, token);
+                break;
             case "springboard shell":
                 await using (var board = await SpringBoardServicesClient.ConnectAsync(lockdown, token)) await ServiceShell.RunAsync(board, token);
                 break;
@@ -215,7 +273,35 @@ internal static class Program
 
     private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {
-        if (args.Command == "remote rsd-info") Json(rsd.Handshake);
+        if (args.Command.StartsWith("developer wda ") || args.Command == "developer dvt xcuitest")
+        {
+            var mux = new UsbmuxdClient();
+            var id = rsd.UniqueDeviceId ?? throw new InvalidDataException("RSD did not identify the device.");
+            var device = await mux.SelectDeviceAsync(id, cancellationToken: token) ?? throw new IOException("No matching WDA device on usbmux.");
+            await WdaCommands.RunAsync(args, mux, device, token);
+        }
+        else if (args.Command == "amfi reveal-developer-mode")
+        {
+            await using var stream = await rsd.OpenCheckedServiceAsync(DeveloperSettings.ServiceName, token);
+            await DeveloperSettings.RevealDeveloperModeAsync(stream, token);
+        }
+        else if (args.Command.StartsWith("developer fetch-symbols "))
+        {
+            await using var symbols = await DeviceSymbolFiles.OpenAsync(rsd, token);
+            await SymbolFilesAsync(args, symbols, rsd.ProductType, rsd.OsVersion, rsd.PeerProperties.GetValueOrDefault("BuildVersion") as string, token);
+        }
+        else if (args.Command == "remote auxiliary-metadata") DeviceCommands.Print(rsd.AuxiliaryMetadata);
+        else if (args.Command is "webinspector opened-tabs" or "webinspector launch")
+        {
+            await using var stream = await rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", token);
+            await WebInspectorAsync(args, stream, token);
+        }
+        else if (args.Command == "developer debugserver applist")
+        {
+            await using var stream = await rsd.OpenCheckedServiceAsync(DeveloperAppList.ServiceName, token);
+            DeviceCommands.Print(await DeveloperAppList.ReadAsync(stream, token));
+        }
+        else if (args.Command == "remote rsd-info") Json(rsd.Handshake);
         else if (args.Command.EndsWith(" webdav", StringComparison.Ordinal))
             await WebDavCommand.RunAsync(args, name => rsd.OpenCheckedServiceAsync(name + ".shim.remote", token), rsd.UniqueDeviceId, token);
         else if (args.Command.StartsWith("mobilesync ")) await MobileSyncCommands.RunAsync(args, new MobileSyncClient(rsd), token);
@@ -256,6 +342,51 @@ internal static class Program
         else { await using var dvt = await DvtClient.ConnectAsync(rsd, token); await DvtAsync(args, dvt, token); }
     }
 
+    private static async Task WebInspectorAsync(Arguments args, Stream stream, CancellationToken token)
+    {
+        var window = TimeSpan.FromSeconds(double.Parse(args.Value("--timeout") ?? "3", CultureInfo.InvariantCulture));
+        if (args.Command == "webinspector launch")
+        {
+            await WebInspectorPages.OpenSafariUrlAsync(stream, new Uri(args[0], UriKind.Absolute), window, async ct =>
+            {
+                Console.Error.WriteLine($"Safari is showing {args[0]}. Press {(OperatingSystem.IsWindows() ? "Enter" : "Ctrl+C")} to close.");
+                if (OperatingSystem.IsWindows()) await Console.In.ReadLineAsync().WaitAsync(ct);
+                else await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+            }, token);
+            return;
+        }
+        foreach (var page in await WebInspectorPages.ReadAsync(stream, window, token))
+            Console.WriteLine($"<{page.Application}({page.ApplicationId.Split(':').Last()}) TYPE:{page.Type} URL:{page.Url}>");
+    }
+
+    private static async Task SymbolFilesAsync(Arguments args, DeviceSymbolFiles symbols, string? type, string? version,
+        string? build, CancellationToken token)
+    {
+        if (args.Command.EndsWith(" list")) { Json(symbols.Files.Select(f => f.Path)); return; }
+        string? folder = args.Optional;
+        if (folder == null)
+        {
+            if (string.IsNullOrEmpty(type) || string.IsNullOrEmpty(version)) throw new InvalidDataException("Missing device product or OS version.");
+            foreach (string segment in new[] { type, version, build ?? "" }.Where(s => s.Length != 0))
+                if (segment.IndexOfAny(['/', '\\', ':', '\0']) >= 0 || segment is "." or "..") throw new InvalidDataException("Invalid DeviceSupport path component.");
+            var support = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Developer", "Xcode",
+                "iOS DeviceSupport", $"{type} {version} ({build})");
+            folder = Path.Combine(support, "Symbols");
+            if (!args.Has("--force") && File.Exists(Path.Combine(support, ".finalized")) &&
+                Directory.Exists(Path.Combine(folder, "System", "Library", "Frameworks"))) return;
+            Console.Error.WriteLine($"Saving shared caches to {folder}. Xcode framework extraction is pending.");
+        }
+        await symbols.DownloadAsync(folder, args.Has("--force"), token);
+    }
+
+    internal static int TraceFilter(string value)
+    {
+        if (value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return Convert.ToInt32(value[2..], 16);
+        if (value.StartsWith("0o", StringComparison.OrdinalIgnoreCase)) return Convert.ToInt32(value[2..], 8);
+        if (value.StartsWith("0b", StringComparison.OrdinalIgnoreCase)) return Convert.ToInt32(value[2..], 2);
+        return int.Parse(value, CultureInfo.InvariantCulture);
+    }
+
     private static async Task DvtAsync(Arguments args, DvtClient dvt, CancellationToken token)
     {
         if (args.Command.EndsWith(" shell")) await ServiceShell.RunAsync(dvt, token);
@@ -264,6 +395,53 @@ internal static class Program
         {
             case var _ when args.Command.StartsWith("developer dvt simulate-location "):
                 await using (var location = await LocationSimulation.OpenAsync(dvt, token)) await DeviceCommands.LocationAsync(args, location, true, token);
+                break;
+            case "developer dvt core-profile-session save":
+                var classes = args.Values("--class-filters").Select(TraceFilter).ToArray();
+                var subclasses = args.Values("--subclass-filters").Select(TraceFilter).ToList();
+                if (args.Has("--bsc")) subclasses.Add(0x40c);
+                await using (var trace = File.Create(args[0]))
+                    await dvt.SaveKernelTraceAsync(trace, classes, subclasses, token);
+                break;
+            case "developer dvt launch":
+                var words = LaunchArguments.Split(args[0]);
+                var launchEnv = new Dictionary<string, string>();
+                foreach (string assignment in args.Values("--env"))
+                {
+                    int separator = assignment.IndexOf('=');
+                    if (separator < 1) throw new ArgumentException("Expected --env KEY=VALUE.");
+                    launchEnv[assignment[..separator]] = assignment[(separator + 1)..];
+                }
+                await dvt.LaunchApplicationAsync(words[0], words.Skip(1), launchEnv, args.Toggle("--kill-existing", true),
+                    args.Toggle("--suspended", false), pid => Console.WriteLine($"Process launched with pid {pid}"),
+                    args.Toggle("--stream", false) ? (pid, line) => Console.Error.WriteLine($"PID:{pid} {line.Trim()}") : null, token);
+                break;
+            case "developer dvt signal":
+                var name = args.Value("--signal-name");
+                if ((args.Positionals.Count == 2) == (name != null)) throw new ArgumentException("Specify one signal number or --signal-name.");
+                string[] signals = "HUP INT QUIT ILL TRAP ABRT EMT FPE KILL BUS SEGV SYS PIPE ALRM TERM URG STOP TSTP CONT CHLD TTIN TTOU IO XCPU XFSZ VTALRM PROF WINCH INFO USR1 USR2".Split(' ');
+                name = name?.ToUpperInvariant();
+                int sig = name == null ? int.Parse(args[1]) : Array.IndexOf(signals, name.StartsWith("SIG") ? name[3..] : name) + 1;
+                await dvt.SignalProcessAsync(int.Parse(args[0]), sig, token); break;
+            case "developer dvt kill": await dvt.SignalProcessAsync(int.Parse(args[0]), 9, token); break;
+            case "developer dvt pkill":
+                foreach (var expr in args.Positionals)
+                    foreach (var proc in await dvt.ListProcessesAsync(token))
+                        if ((args.Has("--bundle") ? proc.BundleIdentifier : proc.Name)?.Contains(expr, StringComparison.Ordinal) == true)
+                        {
+                            Console.Error.WriteLine($"Killing {proc.Name}({proc.ProcessId})");
+                            await dvt.SignalProcessAsync(proc.ProcessId, 9, token);
+                        }
+                break;
+            case "developer dvt dyld-metrics": Json(await dvt.ReadLoaderMetricsAsync(int.Parse(args[0]), args.Has("--at-main"), token)); break;
+            case "developer dvt netstat":
+                var format = (args.Value("--format") ?? "text").ToLowerInvariant();
+                if (format is not ("text" or "json")) throw new ArgumentException("Expected text or json.");
+                await foreach (var evt in dvt.WatchConnectionsAsync(token))
+                    if (format == "json") Json(new { @event = "connection_detected",
+                        local = new { address = evt.Local.Address, port = evt.Local.Port }, remote = new { address = evt.Remote.Address, port = evt.Remote.Port },
+                        pid = evt.ProcessId, interface_index = evt.InterfaceIndex });
+                    else Console.WriteLine($"Connection detected: {evt.Local.Address}:{evt.Local.Port} -> {evt.Remote.Address}:{evt.Remote.Port}");
                 break;
             case "developer dvt ls":
                 await foreach (string path in dvt.ListDirectoryAsync(args[0], args.Has("--recursive"), token)) Console.WriteLine(path);

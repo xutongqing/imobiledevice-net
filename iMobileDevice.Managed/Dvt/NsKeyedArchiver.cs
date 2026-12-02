@@ -115,6 +115,18 @@ public static class NsKeyedArchiver
                     return new PlistUid((ulong)slot);
                 }
 
+                case IReadOnlySet<long> set:
+                {
+                    int slot = objects.Count;
+                    var placeholder = new PlistDictionary();
+                    objects.Add(placeholder);
+                    var items = new PlistArray();
+                    foreach (long item in set) items.Add(AddObject(item));
+                    placeholder["NS.objects"] = items;
+                    placeholder["$class"] = GetOrAddClass("NSSet", "NSSet", "NSObject");
+                    return new PlistUid((ulong)slot);
+                }
+
                 case IList<object?> list:
                 {
                     int slot = objects.Count;

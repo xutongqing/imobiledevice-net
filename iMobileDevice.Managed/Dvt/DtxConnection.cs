@@ -71,10 +71,10 @@ public sealed class DtxConnection : IAsyncDisposable
 
     internal ChannelReader<DtxMessage>? ControlEvents { get; }
 
-    internal ChannelReader<DtxMessage> Subscribe(uint channelCode, Action<DtxMessage>? onDropped = null)
+    internal ChannelReader<DtxMessage> Subscribe(uint channelCode, Action<DtxMessage>? onDropped = null, int capacity = 4)
     {
         // A slow consumer needs the latest samples. Never block unrelated DTX replies.
-        var queue = Channel.CreateBounded<DtxMessage>(new BoundedChannelOptions(4)
+        var queue = Channel.CreateBounded<DtxMessage>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.DropOldest,
             SingleReader = true,
@@ -164,6 +164,38 @@ public sealed class DtxConnection : IAsyncDisposable
             throw new InvalidOperationException($"DTX invocation '{selector}' on channel {channelCode}: {info?.GetValueOrDefault("NSLocalizedDescription") ?? reply.Payload}");
         }
         return reply;
+    }
+
+    // Instruments uses named primitive keys for metric requests, unlike positional dispatch arguments.
+    internal async Task SendKeyedDataAsync(uint channel, IReadOnlyDictionary<string, object> values, CancellationToken token)
+    {
+        using var aux = new MemoryStream();
+        using var writer = new BinaryWriter(aux, System.Text.Encoding.UTF8, true);
+        writer.Write(AuxMagic);
+        writer.Write(0L);
+        void PutString(string value)
+        {
+            var bytes = System.Text.Encoding.UTF8.GetBytes(value);
+            writer.Write(1U);
+            writer.Write(bytes.Length + 1);
+            writer.Write(bytes);
+            writer.Write((byte)0);
+        }
+        foreach (var (key, value) in values)
+        {
+            PutString(key);
+            if (value is string str) PutString(str);
+            else if (value is long integer) { writer.Write(6U); writer.Write(integer); }
+            else throw new ArgumentException("Expected a DTX string or 64-bit integer.", nameof(values));
+        }
+        aux.Position = 8;
+        writer.Write(aux.Length - 16);
+        uint id = (uint)Interlocked.Increment(ref nextIdentifier);
+        byte[] packet = BuildSingleFragmentPacket(channel, id, 0, 1, false, aux.ToArray(), []);
+        readFailure?.Throw();
+        await writeLock.WaitAsync(token).ConfigureAwait(false);
+        try { await stream.WriteAsync(packet, token).ConfigureAwait(false); await stream.FlushAsync(token).ConfigureAwait(false); }
+        finally { writeLock.Release(); }
     }
 
     private static byte[] BuildSingleFragmentPacket(

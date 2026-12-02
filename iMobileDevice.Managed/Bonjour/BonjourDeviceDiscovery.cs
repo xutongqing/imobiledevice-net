@@ -9,9 +9,13 @@ using System.Security.Cryptography;
 using System.Text;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.RemoteXpc;
 using iMobileDevice.Managed.Usbmuxd;
 
 public sealed record RemotePairingEndpoint(string Hostname, ushort Port, string? Name);
+
+public sealed record RsdDevice([property: System.Text.Json.Serialization.JsonPropertyName("address")] string Address,
+    [property: System.Text.Json.Serialization.JsonPropertyName("port")] ushort Port, string UniqueDeviceID, string? ProductType, string? OSVersion);
 
 public sealed partial class BonjourClient
 {
@@ -29,6 +33,26 @@ public sealed partial class BonjourClient
             timeout, cancellationToken).ConfigureAwait(false);
         return records.SelectMany(record => MappedEndpoints(record).Select(ep =>
             new RemotePairingEndpoint(DisplayHost(ep), ep.Port, manual ? record.Name : null))).ToArray();
+    }
+
+    public async Task<IReadOnlyList<RsdDevice>> FindRsdDevicesAsync(TimeSpan? timeout = null, CancellationToken token = default)
+    {
+        const ushort port = 58783;
+        var records = await BrowseAsync(BonjourServiceTypes.Remoted, timeout, token).ConfigureAwait(false);
+        var devices = new List<RsdDevice>();
+        foreach (var ep in records.SelectMany(MappedEndpoints).DistinctBy(e => e.FormattedAddress))
+        {
+            using var probe = CancellationTokenSource.CreateLinkedTokenSource(token);
+            probe.CancelAfter(timeout ?? DefaultTimeout);
+            try
+            {
+                await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(ep.FormattedAddress, port, probe.Token).ConfigureAwait(false);
+                if (rsd.UniqueDeviceId is { } id) devices.Add(new(DisplayHost(ep), port, id, rsd.ProductType, rsd.OsVersion));
+            }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+            catch (Exception e) when (e is IOException or SocketException or InvalidDataException) { }
+        }
+        return devices;
     }
 
     private static string DisplayHost(BonjourEndpoint ep) => ep.Address.IsIPv6LinkLocal && ep.InterfaceName != null

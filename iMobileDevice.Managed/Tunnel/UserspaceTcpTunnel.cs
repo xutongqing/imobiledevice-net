@@ -23,6 +23,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
     private readonly byte[] serverAddrBytes;
     private readonly int maxSegmentPayload;
     private readonly ConcurrentDictionary<(ushort LocalPort, ushort RemotePort), UserspaceTcpStream> connections = new();
+    private readonly ConcurrentDictionary<ushort, MediaDatagramReceiver> mediaPorts = new();
     private readonly CancellationTokenSource pumpCts = new();
     private readonly Task pumpTask;
     private int nextEphemeralPort = 50000;
@@ -44,6 +45,24 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
     }
 
     public CoreDeviceTunnelParameters Parameters => proxy.Parameters;
+
+    internal MediaDatagramReceiver BindMediaReceiver(ushort requested)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        for (int attempt = 0; attempt < 32768; attempt++)
+        {
+            ushort port = requested != 0 ? requested : (ushort)((Interlocked.Increment(ref nextEphemeralPort) & 0x7fff) | 0x8000);
+            var receiver = new MediaDatagramReceiver(new IPEndPoint(Parameters.ClientAddress, port), Parameters.ServerAddress,
+                () => mediaPorts.TryRemove(port, out _));
+            if (mediaPorts.TryAdd(port, receiver))
+            {
+                if (pumpTask.IsCompleted) { receiver.Dispose(); throw new EndOfStreamException("Device tunnel closed."); }
+                return receiver;
+            }
+            if (requested != 0) throw new IOException($"Media port {port} is already in use.");
+        }
+        throw new IOException("No media ports are available.");
+    }
 
     public async Task<Stream> ConnectAsync(ushort remotePort, CancellationToken cancellationToken = default)
     {
@@ -153,6 +172,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
             {
                 conn.OnTransportFault(ex);
             }
+            foreach (var receiver in mediaPorts.Values) receiver.Complete(ex);
         }
         finally
         {
@@ -160,11 +180,21 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
             {
                 conn.OnTransportClosed();
             }
+            foreach (var receiver in mediaPorts.Values) receiver.Complete(new EndOfStreamException("Device tunnel closed."));
         }
     }
 
     private void ProcessIncomingPacket(byte[] packet)
     {
+        if (packet.Length >= 48 && packet[6] == 17)
+        {
+            var udp = packet.AsSpan(40);
+            int length = BinaryPrimitives.ReadUInt16BigEndian(udp[4..]);
+            if (length >= 8 && length == udp.Length && packet.AsSpan(8, 16).SequenceEqual(serverAddrBytes) &&
+                packet.AsSpan(24, 16).SequenceEqual(clientAddrBytes) && mediaPorts.TryGetValue(BinaryPrimitives.ReadUInt16BigEndian(udp[2..]), out var receiver))
+                receiver.Deliver(packet.AsMemory(48, length - 8));
+            return;
+        }
         if (packet.Length < 60 || packet[6] != NextHeaderTcp)
         {
             return;
