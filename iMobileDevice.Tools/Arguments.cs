@@ -31,7 +31,7 @@ internal sealed class Arguments
         ["backup2 cloud"] = "on|off",
         ["backup2 erase-device"] = "DIRECTORY",
         ["profile create-keybag"] = "PEM ORGANIZATION",
-        ["crash watch"] = "[NAME] --raw --output-format=FORMAT",
+        ["crash watch"] = "[NAME] --raw --format=FORMAT",
         ["crash sysdiagnose"] = "OUTPUT --erase --timeout=SECONDS",
         ["developer screenshot"] = "FILE --rsd=HOST,PORT",
         ["apps install-record"] = "BUNDLE --rsd=HOST,PORT",
@@ -51,6 +51,17 @@ internal sealed class Arguments
         ["developer arbitration version"] = "--rsd=HOST,PORT",
         ["developer arbitration check-in"] = "HOSTNAME --force --rsd=HOST,PORT",
         ["developer arbitration check-out"] = "--rsd=HOST,PORT",
+        ["developer accessibility capabilities"] = "--rsd=HOST,PORT",
+        ["developer accessibility supported-audit-types"] = "--rsd=HOST,PORT",
+        ["developer accessibility run-audit"] = "TYPE... --rsd=HOST,PORT",
+        ["developer accessibility shell"] = "--rsd=HOST,PORT",
+        ["developer accessibility settings show"] = "--rsd=HOST,PORT",
+        ["developer accessibility settings reset"] = "--rsd=HOST,PORT",
+        ["developer accessibility settings set"] = "SETTING VALUE --rsd=HOST,PORT",
+        ["developer accessibility list-items"] = "--rsd=HOST,PORT",
+        ["developer accessibility element-attributes"] = "[ATTRIBUTE...] --direction=DIRECTION --rsd=HOST,PORT",
+        ["developer accessibility notifications"] = "--format=FORMAT --rsd=HOST,PORT",
+        ["lockdown set"] = "VALUE [DOMAIN] [KEY]",
         ["developer dvt device-information"] = "--rsd=HOST,PORT",
         ["developer dvt condition list"] = "--rsd=HOST,PORT",
         ["developer dvt condition set"] = "PROFILE --rsd=HOST,PORT",
@@ -157,7 +168,7 @@ internal sealed class Arguments
             if (!literal && arg == "--") { literal = true; continue; }
             if (literal || !arg.StartsWith('-') || (arg.Length > 1 && char.IsDigit(arg[1]))) { positional.Add(arg); continue; }
             string[] pair = arg.Split('=', 2);
-            string key = pair[0] switch { "-f" when Command == "developer dvt sysmon system" => "--fields", "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "developer dvt ls" => "--recursive", "-r" when Command == "crash watch" => "--raw",
+            string key = pair[0] switch { "--output-format" when Command is "crash watch" or "developer accessibility notifications" => "--format", "-f" when Command == "developer dvt sysmon system" => "--fields", "-f" when Command == "developer arbitration check-in" => "--force", "-f" => "--filter", "-r" when Command == "developer dvt ls" => "--recursive", "-r" when Command == "crash watch" => "--raw",
                 "-e" when Command == "crash sysdiagnose" => "--erase", "-t" when Command == "crash sysdiagnose" => "--timeout", "-k" or "--keys" => "--key", "-d" => Command == "usbmux forward" ? "--daemonize" : "--duration", "-i" when Command == "developer dvt network-statistics" => "--interval", "-o" => "--output", "--serial" => "--udid", _ => pair[0] };
             if (!allowed.TryGetValue(key, out var form)) throw new ArgumentException($"Unknown option {key} for {Command}.");
             if (!options.TryGetValue(key, out var list)) options[key] = list = [];

@@ -108,6 +108,9 @@ internal static class Program
             case "power-assertion":
                 await DeviceServiceOperations.HoldPowerAssertionAsync(lockdown, args[0], args[1], TimeSpan.FromSeconds(int.Parse(args[2])),
                     args.Positionals.ElementAtOrDefault(3), token); break;
+            case "lockdown set":
+                DeviceCommands.Print(await lockdown.SetPropertyAsync(PlistLiteral.Parse(args[0]), args.Positionals.ElementAtOrDefault(1), args.Positionals.ElementAtOrDefault(2), token));
+                break;
             case "lockdown heartbeat": await DeviceServiceOperations.RunHeartbeatAsync(lockdown, token); break;
             case "lockdown auto-answer": await lockdown.SetAutoAnswerAsync(DeviceCommands.OnOff(args[0]), token); break;
             case "lockdown recovery": DeviceCommands.Print(await lockdown.EnterRecoveryAsync(token)); break;
@@ -117,6 +120,9 @@ internal static class Program
             case "backup2 erase-device": await new MobileBackupClient(lockdown).EraseDeviceAsync(args[0], token); break;
             case var _ when command.StartsWith("developer simulate-location "):
                 await using (var location = new LocationSimulation(lockdown)) await DeviceCommands.LocationAsync(args, location, false, token);
+                break;
+            case var _ when command.StartsWith("developer accessibility "):
+                await using (var audit = await AccessibilityAuditClient.ConnectAsync(lockdown, token)) await AccessibilityCommands.RunAsync(args, audit, token);
                 break;
             case "developer screenshot": await File.WriteAllBytesAsync(args[0], await DeviceServiceOperations.TakeScreenshotAsync(lockdown, token), token); break;
             case var _ when command.StartsWith("developer arbitration "):
@@ -130,7 +136,7 @@ internal static class Program
                         args.Value("--timeout") is { } timeout ? TimeSpan.FromSeconds(double.Parse(timeout, CultureInfo.InvariantCulture)) : null, token);
                 break;
             case "crash watch":
-                string format = args.Value("--output-format") ?? "text";
+                string format = args.Value("--format") ?? "text";
                 if (format is not ("json" or "text")) throw new ArgumentException("Expected json or text.");
                 await using (var reports = await CrashReportsClient.ConnectAsync(lockdown, cancellationToken: token))
                     await foreach (var report in reports.WatchReportsAsync(lockdown, args.Optional, token))
@@ -214,6 +220,11 @@ internal static class Program
         else if (args.Command.StartsWith("mounter ")) await DeviceCommands.MounterAsync(args, new MobileImageMounterClient(rsd), token);
         else if (args.Command.StartsWith("developer arbitration "))
             await DeviceCommands.ArbitrationAsync(args, await rsd.ConnectToServiceAsync(DeviceArbitrationClient.ServiceName, token), token);
+        else if (args.Command.StartsWith("developer accessibility "))
+        {
+            await using var audit = await AccessibilityAuditClient.ConnectAsync(rsd, token);
+            await AccessibilityCommands.RunAsync(args, audit, token);
+        }
         else if (args.Command == "developer screenshot")
         {
             await using var stream = await rsd.ConnectToServiceAsync("com.apple.mobile.screenshotr", token);

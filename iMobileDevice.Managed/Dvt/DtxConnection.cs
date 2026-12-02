@@ -55,11 +55,21 @@ public sealed class DtxConnection : IAsyncDisposable
     private int nextIdentifier;
     private bool disposed;
 
-    public DtxConnection(Stream stream)
+    public DtxConnection(Stream stream) : this(stream, false) { }
+
+    internal DtxConnection(Stream stream, bool subscribeControl)
     {
         this.stream = stream ?? throw new ArgumentNullException(nameof(stream));
+        if (subscribeControl)
+        {
+            var control = Channel.CreateUnbounded<DtxMessage>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+            subscribers[0] = control;
+            ControlEvents = control.Reader;
+        }
         readerTask = Task.Run(() => ReadLoopAsync(readerCts.Token));
     }
+
+    internal ChannelReader<DtxMessage>? ControlEvents { get; }
 
     internal ChannelReader<DtxMessage> Subscribe(uint channelCode, Action<DtxMessage>? onDropped = null)
     {

@@ -4,7 +4,7 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 209 | 0 | 94 | 303 |
+| 220 | 0 | 83 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
@@ -19,6 +19,8 @@
 **Instruments 与输入服务验证**　同一台 iPhone 实测通过环境配置列表、设备信息与目录列表、系统快照、CPU 阈值监控、GPU 和帧率、进程能耗及网络采样。GPX 文件解析、剪贴板读写、硬件按键和 HID 报告使用本地样本与模拟服务验证。[采样与路线测试](../iMobileDevice.Managed.Tests/DvtProcessSampleTests.cs) · [输入服务测试](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
 
 **同步与应用启动验证**　MobileSync 的多批次读取、修改及删除、ID 重映射和取消流程使用合成记录验证。CoreDevice 应用启动请求、诊断归档文件名与长度使用模拟服务验证，完整归档下载待挂载 DDI 的设备验收。[MobileSync 测试](../iMobileDevice.Managed.Tests/P2ServicesTests.cs) · [CoreDevice 测试](../iMobileDevice.Managed.Tests/CoreDeviceCommandTests.cs)
+
+**无障碍审核验证**　iOS 18.7.12 真机返回 45 个检查器能力、7 个审核类型，并成功读取无障碍设置。在独立目录安装打包后的 .NET 工具，复查了同一台设备的检查器能力。新旧审核选择器、无问题与对比度问题回包、焦点 ID 和层级元素使用本地协议样本验证。Lockdown 与无障碍设置命令都支持布尔值、进制整数、字符串、字节和容器。命名 Unicode 转义通过 CLI 内置的 Unicode 17.0 字符名和别名表解析。[审核与输入测试](../iMobileDevice.Managed.Tests/AccessibilityCommandTests.cs)
 
 ## activation · 设备激活
 
@@ -184,16 +186,16 @@
 | [`developer simulate-location clear`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/simulate_location.py#L23) | 清除旧版位置模拟 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
 | [`developer simulate-location set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/simulate_location.py#L30) | 设置旧版模拟位置 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
 | [`developer simulate-location play`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/simulate_location.py#L45) | 回放旧版 GPX 路线 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
-| [`developer accessibility run-audit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L90) | 运行无障碍审核 | 待实现 | — | P5 |
-| [`developer accessibility supported-audit-types`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L103) | 查询支持的审核类型 | 待实现 | — | P5 |
-| [`developer accessibility capabilities`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L110) | 查询服务能力 | 待实现 | — | P5 |
-| [`developer accessibility shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L116) | 打开无障碍服务会话 | 待实现 | — | P5 |
-| [`developer accessibility notifications`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L123) | 订阅无障碍事件 | 待实现 | — | P5 |
-| [`developer accessibility list-items`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L142) | 枚举界面元素 | 待实现 | — | P5 |
-| [`developer accessibility element-attributes`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L158) | 读取元素属性 | 待实现 | — | P5 |
-| [`developer accessibility settings show`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L23) | 查看辅助功能设置 | 待实现 | — | P5 |
-| [`developer accessibility settings set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L31) | 写入辅助功能设置 | 待实现 | — | P5 |
-| [`developer accessibility settings reset`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L48) | 重置辅助功能设置 | 待实现 | — | P5 |
+| [`developer accessibility run-audit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L90) | 运行无障碍审核 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility supported-audit-types`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L103) | 查询支持的审核类型 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility capabilities`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L110) | 查询服务能力 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L116) | 打开无障碍服务会话 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility notifications`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L123) | 订阅无障碍事件 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility list-items`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L142) | 枚举界面元素 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility element-attributes`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/__init__.py#L158) | 读取元素属性 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility settings show`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L23) | 查看辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility settings set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L31) | 写入辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
+| [`developer accessibility settings reset`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L48) | 重置辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
 | [`developer debugserver applist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L56) | 列出可调试应用 | 待实现 | — | P4 |
 | [`developer debugserver start-server`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L63) | 启动调试服务 | 待实现 | — | P4 |
 | [`developer debugserver lldb`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L113) | 接入 LLDB | 待实现 | — | P4 |
@@ -288,7 +290,7 @@
 | [`lockdown developer-service`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L67) | 连接开发者服务并打开交互会话 | 已有 | [使用已挂载的开发者镜像打开开发者服务流并进入 REPL](../iMobileDevice.Tools/ServiceShell.cs) | P1 |
 | [`lockdown info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L82) | 读取全部设备属性 | 已有 | [`GetAllValuesAsync`](../iMobileDevice.Managed/Lockdown/LockdownClient.cs) | P1 |
 | [`lockdown get`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L89) | 按域或键读取属性 | 已有 | [`GetValueAsync`](../iMobileDevice.Managed/Lockdown/LockdownClient.cs) | P1 |
-| [`lockdown set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L102) | 写属性 | 待实现 | — | P1 |
+| [`lockdown set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L102) | 写属性 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown remove`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L118) | 删除属性 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown unpair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L129) | 解除主机配对 | 已有 | [UnpairAsync 先请求设备移除指定 HostID，成功后清理匹配的本机记录](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P1 |
 | [`lockdown pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/lockdown.py#L144) | 配对并记录设备信任 | 已有 | [`PairAsync`](../iMobileDevice.Managed/Lockdown/LockdownClient.cs) 可等待设备信任并保存记录 | P1 |
