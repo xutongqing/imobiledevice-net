@@ -589,6 +589,15 @@ public class P2RemainingServicesTests
         Assert.False(cert.HasPrivateKey);
     }
 
+    [Fact]
+    public async Task DoctorRecognizesMountedPersonalizedImageWithEmptyLookupSignature()
+    {
+        using var stream = new ScriptedStream([..FrameXmlPlist(new PlistDictionary { ["ImageSignature"] = new PlistArray() }),
+            ..FrameXmlPlist(new PlistDictionary { ["EntryList"] = new PlistArray { new PlistDictionary { ["DiskImageType"] = "Personalized" } } })]);
+        Assert.True(await iMobileDevice.Tools.Doctor.IsImageMountedAsync(stream, "Personalized", default));
+        Assert.Equal(new[] { "LookupImage", "CopyDevices" }, ReadAllPlistFrames(stream.WrittenBytes).Select(r => r.GetString("Command")));
+    }
+
     private static byte[] FrameOsTracePlist(byte msgType, PlistNode node) =>
         FrameOsTraceRaw(msgType, PlistSerializer.WriteBinary(node));
 

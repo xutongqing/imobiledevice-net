@@ -42,10 +42,13 @@ internal static class ForwardCommand
 
     private static async Task StartBackgroundAsync(CancellationToken token)
     {
-        string name = "imobile-forward-" + Guid.NewGuid().ToString("N");
+        // Darwin limits Unix socket paths to 104 bytes, and TMPDIR can already exceed half of that.
+        string name = Path.Combine("/tmp", "imobile-forward-" + Guid.NewGuid().ToString("N"));
         using var pipe = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
         string executable = Environment.ProcessPath ?? throw new IOException("Cannot locate the running executable.");
-        var start = new ProcessStartInfo(executable) { UseShellExecute = false };
+        var start = new ProcessStartInfo(executable) {
+            UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, RedirectStandardInput = true
+        };
         if (Path.GetFileNameWithoutExtension(executable) == "dotnet") start.ArgumentList.Add(Assembly.GetExecutingAssembly().Location);
         foreach (var value in Environment.GetCommandLineArgs().Skip(1).Where(v => v is not ("--daemonize" or "-d")))
             start.ArgumentList.Add(value);

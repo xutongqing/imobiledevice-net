@@ -12,6 +12,8 @@
 
 **基线复核**　从 [`CLI_GROUPS`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/__main__.py) 进入各模块，沿 `add_typer` 递归取已注册叶子，并按 Typer 的单命令折叠规则还原命令路径。升级时用完整路径比较增删和改名，逐行复核参数、产物和阶段。表中阶段是补齐或回归该操作的目标。
 
+**2026-12-02 验证**　macOS USB 实测通过设备日期、语言和 Wi-Fi 状态读取，AFC 与崩溃报告 Shell，SpringBoard 方向查询，电池监测，RSD 服务发现，DVT 截图、进程快照和定时监测。后台端口转发通过真实 Lockdown 应答验证。恢复、解除配对、监督与安装描述文件的验证使用模拟协议和本地夹具。系统级外部隧道、旧版 iOS DVT 和多平台无线发现仍需对应环境。[命令工具](../iMobileDevice.Tools/Program.cs) · [回归测试](../iMobileDevice.Managed.Tests/ParityCommandTests.cs)
+
 ## activation · 设备激活
 
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
