@@ -3,6 +3,8 @@ namespace iMobileDevice.Managed.Recovery;
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
 
+public sealed record RecoveryModel(string? ProductType, string? HardwareModel, uint BoardId, uint ChipId);
+
 /// <summary>Recovery-mode controls provided by the host's libirecovery USB backend.</summary>
 public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
 {
@@ -14,10 +16,12 @@ public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int OpenDevice(out IntPtr device, ulong ecid);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int CloseDevice(IntPtr device);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int Mode(RecoveryDevice device, out int mode);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int LookupModel(RecoveryDevice device, out IntPtr model);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)] internal delegate int Command(RecoveryDevice device, string command);
         internal static readonly OpenDevice Open = Bind<OpenDevice>("irecv_open_with_ecid");
         internal static readonly CloseDevice Close = Bind<CloseDevice>("irecv_close");
         internal static readonly Mode GetMode = Bind<Mode>("irecv_get_mode");
+        internal static readonly LookupModel GetModel = Bind<LookupModel>("irecv_devices_get_device_by_client");
         internal static readonly Command Send = Bind<Command>("irecv_send_command");
         private static T Bind<T>(string name) where T : Delegate =>
             Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(Module, name));
@@ -54,7 +58,17 @@ public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
 
     public int UsbMode { get { Check(Usb.GetMode(this, out var mode), "read USB mode"); return mode; } }
     public bool IsRecoveryMode => UsbMode is >= 0x1280 and <= 0x1283;
-    public bool IsDfuMode => UsbMode is 0x1222 or 0x1227 or 0x1881;
+    public bool IsDfuMode => UsbMode is 0x1222 or 0x1227 or 0x1881 or 0xf014;
+
+    /// <summary>Looks up the USB device in the host libirecovery model database.</summary>
+    public RecoveryModel ReadModel()
+    {
+        Check(Usb.GetModel(this, out var model), "identify device model");
+        if (model == IntPtr.Zero) throw new InvalidDataException("Recovery USB returned no model.");
+        // The libirecovery device database owns the returned strings and struct.
+        return new(Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(model)), Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(model, IntPtr.Size)),
+            unchecked((uint)Marshal.ReadInt32(model, 2 * IntPtr.Size)), unchecked((uint)Marshal.ReadInt32(model, 2 * IntPtr.Size + 4)));
+    }
 
     public void Reboot(bool enableAutoBoot = false)
     {

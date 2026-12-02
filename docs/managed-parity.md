@@ -4,7 +4,7 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 244 | 23 | 36 | 303 |
+| 248 | 28 | 27 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
@@ -51,7 +51,7 @@
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
 | [`amfi reveal-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L22) | 显示开发者模式设置 | 已有 | [DeveloperSettings](../iMobileDevice.Managed/Services/DeveloperSettings.cs) | P4 |
-| [`amfi enable-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L32) | 启用开发者模式 | 待实现 | — | P4 |
+| [`amfi enable-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L32) | 启用开发者模式 | 部分 | [DeveloperSettings](../iMobileDevice.Managed/Services/DeveloperSettings.cs)，经 Lockdown 请求重启，已启用时跳过；重启后由用户在设备上确认 | P4 |
 | [`amfi developer-mode-status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L48) | 查询开发者模式 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P4 |
 | [`amfi trust-app-signer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L55) | 信任应用签名者 | 待实现 | — | P4 |
 
@@ -154,10 +154,10 @@
 | [`developer dvt device-information`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L438) | 读取设备和内核信息 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
 | [`developer dvt netstat`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L458) | 监听网络连接 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
 | [`developer dvt screenshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L484) | 通过 Instruments 截取主屏 PNG | 已有 | [按系统选择旧版 Instruments、SecureSocketProxy 或 RSD，输出 PNG](../iMobileDevice.Managed/Dvt/DvtClient.cs) | P4 |
-| [`developer dvt vm-regions`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L499) | 列可调试应用的虚拟内存区域 | 待实现 | — | P4 |
-| [`developer dvt memgraph`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L511) | 导出应用内存图 | 待实现 | — | P4 |
+| [`developer dvt vm-regions`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L499) | 列可调试应用的虚拟内存区域 | 已有 | [DvtMemoryDiagnostics](../iMobileDevice.Managed/Dvt/DvtMemoryDiagnostics.cs) | P4 |
+| [`developer dvt memgraph`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L511) | 导出应用内存图 | 已有 | [DvtMemoryDiagnostics](../iMobileDevice.Managed/Dvt/DvtMemoryDiagnostics.cs) | P4 |
 | [`developer dvt dyld-metrics`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L536) | 读取动态加载指标 | 已有 | [DvtProcessDiagnostics](../iMobileDevice.Managed/Dvt/DvtProcessDiagnostics.cs) | P4 |
-| [`developer dvt allocations`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L593) | 采集应用内存分配 | 待实现 | — | P4 |
+| [`developer dvt allocations`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L593) | 采集应用内存分配 | 已有 | [DvtAllocations](../iMobileDevice.Managed/Dvt/DvtAllocations.cs)，支持开发签名应用的分配汇总、逐事件回溯、采样时长与类型筛选 | P4 |
 | [`developer dvt xcuitest`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L656) | 启动 XCTest Runner | 部分 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，可用 macOS Xcode 启动已安装 Runner，纯托管跨平台运行待补 | P5 |
 | [`developer dvt trace-codes`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L764) | 列内核跟踪代码 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
 | [`developer dvt name-for-uid`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L772) | 通过 UID 查用户 | 已有 | [DvtDeviceInformation](../iMobileDevice.Managed/Dvt/DvtDeviceInformation.cs) | P4 |
@@ -168,17 +168,17 @@
 | [`developer dvt notifications`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L899) | 订阅内存和应用状态 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
 | [`developer dvt graphics`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L908) | 采集 GPU 指标 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
 | [`developer dvt fps`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L917) | 采集显示帧率 | 已有 | [DvtTelemetry](../iMobileDevice.Managed/Dvt/DvtTelemetry.cs) | P4 |
-| [`developer dvt har`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L926) | 启用 HTTP 归档日志 | 待实现 | — | P4 |
+| [`developer dvt har`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/__init__.py#L926) | 启用 HTTP 归档日志 | 已有 | [DvtActivityLog](../iMobileDevice.Managed/Dvt/DvtActivityLog.cs)，按 Instruments 会话的生命周期启用设备端 HTTP 归档 | P4 |
 | [`developer dvt sysmon system`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/sysmon/__init__.py#L26) | 采集系统指标快照 | 已有 | [DvtProcessMonitor](../iMobileDevice.Managed/Dvt/DvtProcessMonitor.cs) | P4 |
 | [`developer dvt sysmon process single`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/sysmon/process.py#L416) | 采集进程指标快照 | 已有 | [动态指标、key=value 筛选、execName、派生 CPU、列选择及 JSON 文件](../iMobileDevice.Tools/Sysmon.cs) | P4 |
 | [`developer dvt sysmon process monitor threshold`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/sysmon/process.py#L468) | 按 CPU 阈值监控 | 已有 | [DvtProcessMonitor](../iMobileDevice.Managed/Dvt/DvtProcessMonitor.cs) | P4 |
 | [`developer dvt sysmon process monitor process`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/sysmon/process.py#L485) | 按筛选条件跟踪单个进程 | 已有 | [交互选择、first/last、进程身份跟踪、重新选择与定时采样](../iMobileDevice.Tools/Sysmon.cs) | P4 |
-| [`developer dvt core-profile-session live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L295) | 接收内核跟踪事件 | 部分 | [DvtKernelEvents](../iMobileDevice.Managed/Dvt/DvtKernelEvents.cs)，支持 kdebug v2 实时事件、类别与线程筛选，时间显示为设备计数，v3 解码待补 | P4 |
+| [`developer dvt core-profile-session live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L295) | 接收内核跟踪事件 | 部分 | [DvtKernelEvents](../iMobileDevice.Managed/Dvt/DvtKernelEvents.cs)，支持 kdebug v2 实时事件、类别与线程筛选；USB 可校准设备时间，独立 RSD 时钟与 v3 解码待补 | P4 |
 | [`developer dvt core-profile-session save`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L367) | 保存原始跟踪 | 已有 | [DvtTraceRecording](../iMobileDevice.Managed/Dvt/DvtTraceRecording.cs) | P4 |
 | [`developer dvt core-profile-session stackshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L556) | 读取线程调用栈快照 | 待实现 | — | P4 |
-| [`developer dvt core-profile-session parse-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L713) | 解析实时跟踪 | 待实现 | — | P4 |
+| [`developer dvt core-profile-session parse-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L713) | 解析实时跟踪 | 部分 | [TraceProfileCommands](../iMobileDevice.Tools/TraceProfileCommands.cs)，按线程关联八类 BSD 文件调用的起止、结果和参数，可输出 JSON 与筛选行；其他事件解码、落后处理和着色待补 | P4 |
 | [`developer dvt core-profile-session events`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L941) | 列出可解析的跟踪事件 | 已有 | [KdebugEvents](../iMobileDevice.Tools/KdebugEvents.cs) | P4 |
-| [`developer dvt core-profile-session callstacks-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L1024) | 接收采样调用栈 | 待实现 | — | P4 |
+| [`developer dvt core-profile-session callstacks-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L1024) | 接收采样调用栈 | 部分 | [DvtCallStacks](../iMobileDevice.Managed/Dvt/DvtCallStacks.cs)，重组 kdebug v2 用户栈，解析进程内镜像 UUID 与偏移，共享缓存路径和 v3 待补 | P4 |
 | [`developer dvt simulate-location clear`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/simulate_location.py#L20) | 清除模拟位置 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
 | [`developer dvt simulate-location set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/simulate_location.py#L28) | 设定模拟位置 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
 | [`developer dvt simulate-location play`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/simulate_location.py#L47) | 回放 GPX 路线 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
@@ -420,7 +420,7 @@
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
 | [`restore enter-dfu`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L548) | 引导进入 DFU | 部分 | [DfuGuide](../iMobileDevice.Tools/DfuGuide.cs)，正常模式可辅助重启并按机型引导按键，通过 libirecovery 检测 DFU，原生 KIS 枚举待补 | P6 |
-| [`restore shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L554) | 打开 Recovery/DFU 的 iBoot 会话 | 待实现 | — | P6 |
+| [`restore shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L554) | 打开 Recovery/DFU 的 iBoot 会话 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，交互访问恢复设备的机型、USB 模式和重启操作，完整 iBoot 会话待补 | P6 |
 | [`restore enter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L568) | 进入恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
 | [`restore exit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L576) | 退出恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
 | [`restore restart`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L630) | 重启设备 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，覆盖正常与 Recovery 模式重启，macOS --vdm 待补 | P6 |
@@ -463,7 +463,7 @@
 | --- | --- | --- | --- | --- |
 | [`webinspector opened-tabs`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L220) | 列 Safari/WebView 页面 | 已有 | [WebInspectorPages](../iMobileDevice.Managed/Services/WebInspectorPages.cs) | P5 |
 | [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，支持远程自动化打开 HTTP/HTTPS 页面和会话关闭，其他 URL 类型待补 | P5 |
-| [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 待实现 | — | P5 |
+| [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，可在 Safari 自动化会话中导航、后退、前进、刷新、查询窗口和截图，完整 WebDriver 操作待补 | P5 |
 | [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 待实现 | — | P5 |
 | [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 待实现 | — | P5 |
 

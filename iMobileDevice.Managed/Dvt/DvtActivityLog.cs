@@ -13,14 +13,33 @@ public sealed partial class DvtClient
 {
     public async IAsyncEnumerable<InstrumentLogEntry> WatchActivityLogAsync(int? pid = null, [EnumeratorCancellation] CancellationToken token = default)
     {
+        var decoder = new ActivityRowDecoder();
+        await foreach (var message in WatchActivityMessagesAsync(false, token).ConfigureAwait(false))
+        {
+            object? payload = message.Payload;
+            if (payload is byte[] raw && raw.AsSpan().StartsWith("bplist"u8)) payload = NsKeyedArchiver.Unarchive(raw);
+            if (payload is Dictionary<string, object?> notice) decoder.SetTimeMapping(notice);
+            else if (payload is byte[] bytes)
+                foreach (var entry in decoder.Feed(bytes))
+                    if (pid == null || (long)entry.ProcessId == pid) yield return entry;
+        }
+    }
+
+    /// <summary>Keeps HTTP archive logging enabled on the device for the lifetime of this Instruments session.</summary>
+    public async Task EnableHttpArchiveLoggingAsync(CancellationToken token = default)
+    {
+        await foreach (var _ in WatchActivityMessagesAsync(true, token).ConfigureAwait(false)) { }
+    }
+
+    private async IAsyncEnumerable<DtxMessage> WatchActivityMessagesAsync(bool httpArchive, [EnumeratorCancellation] CancellationToken token)
+    {
         uint channel = await OpenChannelAsync("com.apple.instruments.server.services.activitytracetap", token).ConfigureAwait(false);
         int dropped = 0;
         var events = dtx.Subscribe(channel, _ => Interlocked.Exchange(ref dropped, 1), capacity: 128);
         var config = new Dictionary<string, object?> { ["bm"] = 0, ["combineDataScope"] = 0, ["machTimebaseDenom"] = 3,
-            ["machTimebaseNumer"] = 125, ["onlySignposts"] = 0, ["signpostsAndLogs"] = 1, ["trackPidToExecNameMapping"] = true,
+            ["machTimebaseNumer"] = 125, ["onlySignposts"] = 0, ["pidToInjectCombineDYLIB"] = "-1", ["signpostsAndLogs"] = 1, ["trackPidToExecNameMapping"] = true,
             ["predicate"] = "(messageType == info OR messageType == debug OR messageType == default OR messageType == error OR messageType == fault)",
-            ["targetPID"] = -3, ["trackExpiredPIDs"] = 1, ["ur"] = 500, ["enableHTTPArchiveLogging"] = false };
-        var decoder = new ActivityRowDecoder();
+            ["targetPID"] = -3, ["trackExpiredPIDs"] = 1, ["ur"] = 500, ["enableHTTPArchiveLogging"] = httpArchive };
         try
         {
             await dtx.InvokeAsync(channel, "setConfig:", [DtxAuxArg.Archived(config)], false, token).ConfigureAwait(false);
@@ -28,12 +47,7 @@ public sealed partial class DvtClient
             await foreach (var msg in events.ReadAllAsync(token).ConfigureAwait(false))
             {
                 if (Volatile.Read(ref dropped) != 0) throw new IOException("Activity trace lost a frame. Reopen the stream to resynchronize.");
-                object? payload = msg.Payload;
-                if (payload is byte[] raw && raw.AsSpan().StartsWith("bplist"u8)) payload = NsKeyedArchiver.Unarchive(raw);
-                if (payload is Dictionary<string, object?> notice) decoder.SetTimeMapping(notice);
-                else if (payload is byte[] bytes)
-                    foreach (var entry in decoder.Feed(bytes))
-                        if (pid == null || (long)entry.ProcessId == pid) yield return entry;
+                yield return msg;
             }
         }
         finally

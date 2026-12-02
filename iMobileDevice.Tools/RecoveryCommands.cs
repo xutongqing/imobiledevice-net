@@ -15,7 +15,7 @@ internal static class RecoveryCommands
             ? ulong.Parse(id.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
             : ulong.Parse(id, CultureInfo.InvariantCulture) : 0;
         string? udid = a.Value("--udid");
-        if (a.Command != "restore exit")
+        if (a.Command is not ("restore exit" or "restore shell"))
         {
             IReadOnlyList<UsbmuxdDeviceInfo> devices;
             try { devices = await mux.ListDevicesByConnectionTypeAsync(UsbmuxdConnectionType.Usb, token); }
@@ -69,6 +69,11 @@ internal static class RecoveryCommands
             return;
         }
         using var recovery = await RecoveryDevice.WaitAsync(ecid, token);
+        if (a.Command == "restore shell")
+        {
+            Console.Error.WriteLine("Recovery session: Service.ReadModel(), Service.UsbMode, Service.IsDfuMode, Service.Reboot().");
+            await ServiceShell.RunAsync(recovery, token);
+        }
         if (a.Command is "restore exit" or "restore restart") recovery.Reboot(enableAutoBoot: a.Command == "restore exit");
     }
 }

@@ -257,7 +257,7 @@ public sealed class DtxConnection : IAsyncDisposable
             {
                 case DtxAuxArgKind.ArchivedObject:
                 {
-                    byte[] archived = NsKeyedArchiver.Archive(arg.Value);
+                    byte[] archived = arg.Value == null ? [] : NsKeyedArchiver.Archive(arg.Value);
                     BinaryPrimitives.WriteUInt32LittleEndian(u4, 2);
                     inner.Write(u4);
                     BinaryPrimitives.WriteUInt32LittleEndian(u4, (uint)archived.Length);

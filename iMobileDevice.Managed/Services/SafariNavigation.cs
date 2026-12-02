@@ -14,10 +14,21 @@ public static partial class WebInspectorPages
     }
 
     /// <summary>Open a web URL in an opted-in Safari automation window, keeping it open for the callback's lifetime.</summary>
-    public static async Task OpenSafariUrlAsync(Stream service, Uri url, TimeSpan applicationTimeout,
+    public static Task OpenSafariUrlAsync(Stream service, Uri url, TimeSpan applicationTimeout,
         Func<CancellationToken, Task> whileOpen, CancellationToken token = default)
     {
         if (!url.IsAbsoluteUri || url.Scheme is not ("http" or "https")) throw new ArgumentException("Expected an HTTP or HTTPS URL.", nameof(url));
+        return RunSafariSessionAsync(service, applicationTimeout, async (browser, ct) =>
+        {
+            await browser.NavigateAsync(url, ct).ConfigureAwait(false);
+            await whileOpen(ct).ConfigureAwait(false);
+        }, token);
+    }
+
+    /// <summary>Runs a callback with a new browsing context in the device's opted-in Safari Remote Automation session.</summary>
+    public static async Task RunSafariSessionAsync(Stream service, TimeSpan applicationTimeout,
+        Func<SafariBrowser, CancellationToken, Task> run, CancellationToken token = default)
+    {
         const string safari = "com.apple.mobilesafari";
         var wire = new PlistServiceWire(service);
         var connection = Guid.NewGuid().ToString().ToUpperInvariant();
@@ -101,8 +112,8 @@ public static partial class WebInspectorPages
             var created = await Command("createBrowsingContext", new { }, startup.Token).ConfigureAwait(false);
             handle = (string?)created?["handle"] ?? throw new IOException("Safari did not return a browsing context.");
             startup.CancelAfter(Timeout.InfiniteTimeSpan);
-            await Command("navigateBrowsingContext", new { handle, url = url.AbsoluteUri, pageLoadTimeout = 3000000 }, token).ConfigureAwait(false);
-            await whileOpen(token).ConfigureAwait(false);
+            await using var browser = new SafariBrowser(handle, Command);
+            await run(browser, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && startup.IsCancellationRequested)
         { throw new TimeoutException("Safari did not establish its automation session in time."); }
@@ -120,5 +131,66 @@ public static partial class WebInspectorPages
                 catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
             }
         }
+    }
+}
+
+/// <summary>Navigation and viewport capture within a Safari Remote Automation browsing context.</summary>
+public sealed class SafariBrowser : IAsyncDisposable
+{
+    private readonly string handle;
+    private readonly Func<string, object, CancellationToken, Task<JsonNode?>> send;
+    private readonly SemaphoreSlim commands = new(1);
+    private readonly CancellationTokenSource lifetime = new();
+    private readonly CancellationToken sessionToken;
+    private int closed;
+
+    internal SafariBrowser(string handle, Func<string, object, CancellationToken, Task<JsonNode?>> send)
+    {
+        this.handle = handle;
+        this.send = send;
+        sessionToken = lifetime.Token;
+    }
+
+    private async Task<JsonNode?> InvokeAsync(string method, object parameters, CancellationToken token)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref closed) != 0, this);
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(sessionToken, token);
+        await commands.WaitAsync(deadline.Token).ConfigureAwait(false);
+        try
+        {
+            return await send(method, parameters, deadline.Token).ConfigureAwait(false);
+        }
+        finally { commands.Release(); }
+    }
+
+    public Task NavigateAsync(Uri url, CancellationToken token = default)
+    {
+        if (!url.IsAbsoluteUri || url.Scheme is not ("http" or "https")) throw new ArgumentException("Expected an HTTP or HTTPS URL.", nameof(url));
+        return InvokeAsync("navigateBrowsingContext", new { handle, url = url.AbsoluteUri, pageLoadTimeout = 3000000 }, token);
+    }
+
+    public Task BackAsync(CancellationToken token = default) => NavigateHistoryAsync("goBackInBrowsingContext", token);
+    public Task ForwardAsync(CancellationToken token = default) => NavigateHistoryAsync("goForwardInBrowsingContext", token);
+    public Task ReloadAsync(CancellationToken token = default) => NavigateHistoryAsync("reloadBrowsingContext", token);
+    private Task NavigateHistoryAsync(string method, CancellationToken token) => InvokeAsync(method, new { handle, pageLoadTimeout = 3000000 }, token);
+
+    public async Task<JsonNode> GetContextAsync(CancellationToken token = default) =>
+        (await InvokeAsync("getBrowsingContext", new { handle }, token).ConfigureAwait(false))?["context"]
+            ?? throw new InvalidDataException("Safari returned no browsing context.");
+
+    public async Task<byte[]> ScreenshotAsync(CancellationToken token = default)
+    {
+        var result = await InvokeAsync("takeScreenshot", new { handle, clipToViewport = true }, token).ConfigureAwait(false);
+        var encoded = (string?)result?["data"] ?? throw new InvalidDataException("Safari returned no screenshot.");
+        return Convert.FromBase64String(encoded);
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref closed, 1) != 0) return;
+        await lifetime.CancelAsync().ConfigureAwait(false);
+        await commands.WaitAsync().ConfigureAwait(false);
+        commands.Release();
+        lifetime.Dispose();
     }
 }

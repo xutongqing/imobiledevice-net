@@ -6,18 +6,34 @@ using System.Text;
 
 public sealed record KernelTraceEvent(ulong Timestamp, ulong Thread, uint EventId, int Qualifier, byte[] Arguments, string? Process, long? Pid);
 
+public sealed record KernelTraceClock(DateTimeOffset WallTime, ulong AbsoluteTime, uint Numerator, uint Denominator)
+{
+    public DateTimeOffset ConvertTimestamp(ulong timestamp) =>
+        WallTime.AddTicks(checked((long)(((decimal)timestamp - AbsoluteTime) * Numerator / Denominator / 100)));
+}
+
 public sealed partial class DvtClient
 {
+    public async Task<KernelTraceClock> ReadTraceClockAsync(DateTimeOffset deviceTime, CancellationToken token = default)
+    {
+        var info = await QueryAsync<IReadOnlyList<object?>>(DeviceInfoService, "machTimeInfo", token).ConfigureAwait(false);
+        if (info.Count < 3 || Convert.ToUInt32(info[2]) == 0) throw new InvalidDataException("Invalid Instruments timebase.");
+        return new(deviceTime, Convert.ToUInt64(info[0]), Convert.ToUInt32(info[1]), Convert.ToUInt32(info[2]));
+    }
+
     /// <summary>Streams 64-bit kdebug v2 events, tracking thread and process names as applications launch.</summary>
-    public async IAsyncEnumerable<KernelTraceEvent> WatchKernelEventsAsync(IReadOnlyCollection<int> classes, IReadOnlyCollection<int> subclasses,
-        ulong? thread = null, [EnumeratorCancellation] CancellationToken token = default)
+    public IAsyncEnumerable<KernelTraceEvent> WatchKernelEventsAsync(IReadOnlyCollection<int> classes, IReadOnlyCollection<int> subclasses,
+        ulong? thread = null, CancellationToken token = default) => ReadKernelEventsAsync(classes, subclasses, thread, false, token);
+
+    private async IAsyncEnumerable<KernelTraceEvent> ReadKernelEventsAsync(IReadOnlyCollection<int> classes, IReadOnlyCollection<int> subclasses,
+        ulong? thread, bool sampleStacks, [EnumeratorCancellation] CancellationToken token)
     {
         using var initial = new MemoryStream();
         bool ready = false;
         var threads = new Dictionary<ulong, long>();
         var names = new Dictionary<long, string>();
         long? newThreadPid = null, execPid = null;
-        await foreach (var block in ReadTraceBlocksAsync(classes, subclasses, false, token).ConfigureAwait(false))
+        await foreach (var block in ReadTraceBlocksAsync(classes, subclasses, sampleStacks, token).ConfigureAwait(false))
         {
             var bytes = block;
             int offset = 0;

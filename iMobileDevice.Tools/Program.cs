@@ -48,7 +48,7 @@ internal static class Program
         if (command == "developer dvt core-profile-session events") { KdebugEvents.List(args); return 0; }
         if (command == "remote delete-pair") { RemotePairingRecords.Delete(args[0]); return 0; }
         var mux = new UsbmuxdClient();
-        if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu")
+        if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell")
         {
             await RecoveryCommands.RunAsync(args, mux, token);
             return 0;
@@ -132,6 +132,12 @@ internal static class Program
             case "activation deactivate": await lockdown.DeactivateAsync(token); break;
             case "activation itunes": await lockdown.SetValueAsync(true, "iTunesHasConnected", cancellationToken: token); break;
             case "amfi developer-mode-status": Json(await lockdown.GetDeveloperModeStatusAsync(token)); break;
+            case "amfi enable-developer-mode":
+                if (await lockdown.GetDeveloperModeStatusAsync(token)) { Console.Error.WriteLine("Developer Mode is already enabled."); break; }
+                await using (var stream = await lockdown.ConnectToServiceAsync(DeveloperSettings.ServiceName, cancellationToken: token))
+                    await DeveloperSettings.RequestDeveloperModeAsync(stream, token);
+                Console.Error.WriteLine("When the device restarts, unlock it and confirm Developer Mode on its screen.");
+                break;
             case var _ when command.StartsWith("idam "):
                 await using (var stream = await lockdown.ConnectToServiceAsync(DeviceServiceOperations.IdamService, cancellationToken: token))
                     await DeviceCommands.IdamAsync(args, stream, token);
@@ -230,7 +236,7 @@ internal static class Program
                         command == "btlogger" && args.Value("--format") == "pcapng"
                         ? (await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token))?.AsInt64() ?? 0 : 0, token);
                 break;
-            case "webinspector launch": case "webinspector opened-tabs":
+            case "webinspector launch": case "webinspector opened-tabs": case "webinspector shell":
                 await using (var stream = await lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: token))
                     await WebInspectorAsync(args, stream, token);
                 break;
@@ -282,7 +288,7 @@ internal static class Program
                 await using (var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token)) await RemoteAsync(args, rsd, token);
                 break;
             case var _ when command.StartsWith("developer "):
-                await using (var dvt = await DvtClient.ConnectAsync(lockdown, token)) await DvtAsync(args, dvt, token);
+                await using (var dvt = await DvtClient.ConnectAsync(lockdown, token)) await DvtAsync(args, dvt, token, lockdown);
                 break;
             case var _ when command.StartsWith("backup2 "):
                 await BackupCommands.RunAsync(args, new MobileBackupClient(lockdown), token); break;
@@ -320,7 +326,7 @@ internal static class Program
                 Convert.ToInt64(rsd.PeerProperties.GetValueOrDefault("TimeZoneOffsetFromUTC"), CultureInfo.InvariantCulture), token);
         }
         else if (args.Command == "remote auxiliary-metadata") DeviceCommands.Print(rsd.AuxiliaryMetadata);
-        else if (args.Command is "webinspector opened-tabs" or "webinspector launch")
+        else if (args.Command is "webinspector opened-tabs" or "webinspector launch" or "webinspector shell")
         {
             await using var stream = await rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", token);
             await WebInspectorAsync(args, stream, token);
@@ -374,6 +380,12 @@ internal static class Program
     private static async Task WebInspectorAsync(Arguments args, Stream stream, CancellationToken token)
     {
         var window = TimeSpan.FromSeconds(double.Parse(args.Value("--timeout") ?? "3", CultureInfo.InvariantCulture));
+        if (args.Command == "webinspector shell")
+        {
+            Console.Error.WriteLine("Safari navigation: Service.NavigateAsync(new Uri(url), Token), BackAsync, ForwardAsync, ReloadAsync, GetContextAsync and ScreenshotAsync.");
+            await WebInspectorPages.RunSafariSessionAsync(stream, window, ServiceShell.RunAsync, token);
+            return;
+        }
         if (args.Command == "webinspector launch")
         {
             await WebInspectorPages.OpenSafariUrlAsync(stream, new Uri(args[0], UriKind.Absolute), window, async ct =>
@@ -416,8 +428,15 @@ internal static class Program
         return int.Parse(value, CultureInfo.InvariantCulture);
     }
 
-    private static async Task DvtAsync(Arguments args, DvtClient dvt, CancellationToken token)
+    private static async Task DvtAsync(Arguments args, DvtClient dvt, CancellationToken token, LockdownClient? lockdown = null)
     {
+        async Task<KernelTraceClock?> TraceClock()
+        {
+            if (lockdown == null) return null;
+            long offset = (await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token))?.AsInt64() ?? 0;
+            var date = await lockdown.GetDateAsync(token);
+            return date.ToUnixTimeSeconds() == 0 ? null : await dvt.ReadTraceClockAsync(date.ToOffset(TimeSpan.FromSeconds(offset)), token);
+        }
         if (args.Command.EndsWith(" shell")) await ServiceShell.RunAsync(dvt, token);
         else if (args.Command.EndsWith(" screenshot")) await File.WriteAllBytesAsync(args[0], await dvt.TakeScreenshotAsync(token), token);
         else switch (args.Command)
@@ -431,13 +450,14 @@ internal static class Program
                 if (args.Has("--bsc")) subclasses.Add(0x40c);
                 if (args.Command.EndsWith(" live"))
                 {
+                    var clock = args.Toggle("--timestamp", true) ? await TraceClock() : null;
                     var traceNames = KdebugEvents.TraceNames();
                     foreach (var (code, label) in await dvt.GetTraceCodesAsync(token)) traceNames[code] = label;
                     int emitted = 0, count = args.Number("--count", -1);
                     ulong? tid = args.Value("--tid") is string id ? ulong.Parse(id, CultureInfo.InvariantCulture) : null;
                     await foreach (var e in dvt.WatchKernelEventsAsync(classes, subclasses, tid, token))
                     {
-                        if (args.Toggle("--timestamp", true)) Console.Write($"{e.Timestamp} ");
+                        if (args.Toggle("--timestamp", true)) Console.Write($"{TraceProfileCommands.TimeText(e.Timestamp, clock)} ");
                         if (args.Toggle("--event-name", true)) Console.Write($"{(traceNames.TryGetValue(e.EventId, out var label) ? $"{label} (0x{e.EventId:x})" : $"0x{e.EventId:x}"),-58}");
                         if (args.Toggle("--func-qual", true)) Console.Write($"{(e.Qualifier switch { 1 => "DBG_FUNC_START", 2 => "DBG_FUNC_END", 3 => "DBG_FUNC_ALL", _ => "DBG_FUNC_NONE" }),-15}");
                         if (args.Toggle("--show-tid", true)) Console.Write($"0x{e.Thread:x} ");
@@ -450,6 +470,12 @@ internal static class Program
                 }
                 await using (var trace = File.Create(args[0]))
                     await dvt.SaveKernelTraceAsync(trace, classes, subclasses, token);
+                break;
+            case "developer dvt core-profile-session callstacks-live": case "developer dvt core-profile-session parse-live":
+                await TraceProfileCommands.RunAsync(args, dvt, await TraceClock(), token); break;
+            case "developer dvt har":
+                Console.WriteLine("> Press Ctrl-C to abort");
+                await dvt.EnableHttpArchiveLoggingAsync(token);
                 break;
             case "developer dvt oslog":
                 string outputFormat = (args.Value("--format") ?? "text").ToLowerInvariant();
@@ -493,6 +519,8 @@ internal static class Program
                         }
                 break;
             case "developer dvt dyld-metrics": Json(await dvt.ReadLoaderMetricsAsync(int.Parse(args[0]), args.Has("--at-main"), token)); break;
+            case "developer dvt vm-regions": case "developer dvt memgraph": case "developer dvt allocations":
+                await MemoryDiagnosticsCommands.RunAsync(args, dvt, token); break;
             case "developer dvt netstat":
                 var format = (args.Value("--format") ?? "text").ToLowerInvariant();
                 if (format is not ("text" or "json")) throw new ArgumentException("Expected text or json.");
