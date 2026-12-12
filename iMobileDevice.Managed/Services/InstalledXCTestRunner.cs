@@ -7,14 +7,18 @@ using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 
 /// <summary>Runs an installed, signed XCTest bundle using the selected Xcode installation on macOS.</summary>
-public static class InstalledXCTestRunner
+public static partial class InstalledXCTestRunner
 {
     [DllImport("libc", SetLastError = true)] private static extern int kill(int pid, int signal);
 
     public static async Task RunAsync(LockdownClient lockdown, string runnerBundle, string? targetBundle = null,
         IReadOnlyDictionary<string,string>? environment = null, TextWriter? log = null, CancellationToken token = default)
     {
-        if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("Starting an installed XCTest runner currently requires Xcode on macOS.");
+        if (!OperatingSystem.IsMacOS())
+        {
+            await RunManagedAsync(lockdown, runnerBundle, targetBundle, environment, log, token).ConfigureAwait(false);
+            return;
+        }
         await using var apps = await InstallationProxyClient.ConnectAsync(lockdown, token).ConfigureAwait(false);
         var installed = await apps.QueryAsync(targetBundle == null ? [runnerBundle] : [runnerBundle, targetBundle], cancellationToken: token).ConfigureAwait(false);
         var runner = installed.SingleOrDefault(app => app.BundleIdentifier == runnerBundle) ?? throw new IOException($"XCTest runner is not installed: {runnerBundle}");

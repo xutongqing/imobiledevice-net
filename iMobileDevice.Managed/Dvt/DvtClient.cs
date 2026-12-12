@@ -36,6 +36,7 @@ public sealed partial class DvtClient : IAsyncDisposable
     }
 
     public DtxConnection Connection => dtx;
+    internal RemoteServiceDiscoveryClient? SessionRsd => ownedRsd;
 
     public static Task<DvtClient> ConnectAsync(LockdownClient lockdown, CancellationToken cancellationToken = default) =>
         ConnectInstrumentsAsync(lockdown, null, cancellationToken);
@@ -51,13 +52,9 @@ public sealed partial class DvtClient : IAsyncDisposable
         {
             bool legacy = major < 14;
             string name = legacy ? "com.apple.instruments.remoteserver" : "com.apple.instruments.remoteserver.DVTSecureSocketProxy";
-            if (serviceName != null && serviceName != name)
-                throw new NotSupportedException($"The Instruments service for iOS {productVersion} is {name}.");
-            var stream = await lockdown.OpenServiceAsync(name, false, legacy, cancellationToken).ConfigureAwait(false);
+            var stream = await lockdown.OpenServiceAsync(serviceName ?? name, false, legacy, cancellationToken).ConfigureAwait(false);
             return await OpenAsync(stream, cancellationToken).ConfigureAwait(false);
         }
-        if (serviceName != null && serviceName != DtServiceHubName)
-            throw new NotSupportedException($"The Instruments service for iOS {productVersion} is {DtServiceHubName}.");
         var proxy = await CoreDeviceProxyClient.ConnectAsync(lockdown, cancellationToken).ConfigureAwait(false);
         UserspaceTcpTunnel? tunnel = null;
         RemoteServiceDiscoveryClient? rsd = null;
@@ -65,7 +62,7 @@ public sealed partial class DvtClient : IAsyncDisposable
         {
             tunnel = new UserspaceTcpTunnel(proxy);
             rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, cancellationToken).ConfigureAwait(false);
-            var client = await ConnectAsync(rsd, cancellationToken).ConfigureAwait(false);
+            var client = await ConnectServiceAsync(rsd, serviceName ?? DtServiceHubName, cancellationToken).ConfigureAwait(false);
             client.ownedTunnel = tunnel;
             client.ownedRsd = rsd;
             return client;
@@ -78,17 +75,23 @@ public sealed partial class DvtClient : IAsyncDisposable
         }
     }
 
-    public static async Task<DvtClient> ConnectAsync(RemoteServiceDiscoveryClient rsd, CancellationToken cancellationToken = default)
+    public static Task<DvtClient> ConnectAsync(RemoteServiceDiscoveryClient rsd, CancellationToken cancellationToken = default) =>
+        ConnectServiceAsync(rsd, DtServiceHubName, cancellationToken);
+
+    public static async Task<DvtClient> ConnectServiceAsync(RemoteServiceDiscoveryClient rsd, string serviceName,
+        CancellationToken cancellationToken = default)
     {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceName);
         ArgumentNullException.ThrowIfNull(rsd);
 
-        Stream stream = await rsd.ConnectToServiceAsync(DtServiceHubName, cancellationToken).ConfigureAwait(false);
+        Stream stream = await rsd.ConnectToServiceAsync(serviceName, cancellationToken).ConfigureAwait(false);
         return await OpenAsync(stream, cancellationToken).ConfigureAwait(false);
     }
 
-    private static async Task<DvtClient> OpenAsync(Stream stream, CancellationToken cancellationToken)
+    internal static async Task<DvtClient> OpenAsync(Stream stream, CancellationToken cancellationToken,
+        Func<DtxMessage, object?>? dispatch = null)
     {
-        var dtx = new DtxConnection(stream);
+        var dtx = new DtxConnection(stream, false, dispatch);
         var client = new DvtClient(dtx);
         try
         {

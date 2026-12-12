@@ -3,18 +3,29 @@ namespace iMobileDevice.Tools;
 using System.Globalization;
 using iMobileDevice.Managed.Lockdown;
 using System.Xml;
+using iMobileDevice.Managed.RemoteXpc;
 using System.Xml.Linq;
 using iMobileDevice.Managed.Services;
 using iMobileDevice.Managed.Usbmuxd;
 
 internal static class WdaCommands
 {
-    internal static async Task RunAsync(Arguments a, UsbmuxdClient mux, UsbmuxdDeviceInfo device, CancellationToken token)
+    internal static async Task RunAsync(Arguments a, UsbmuxdClient mux, UsbmuxdDeviceInfo device, CancellationToken token, RemoteServiceDiscoveryClient? rsd = null)
     {
         if (a.Command == "developer dvt xcuitest" || a.Value("--xctrunner") != null)
         {
             await using var lockdown = await LockdownClient.ConnectAsync(mux, device, cancellationToken: token);
             using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
+            Task Start(string bundle, string? target = null, Dictionary<string,string>? environment = null, TextWriter? output = null)
+            {
+                string mode = a.Value("--runner") ?? (OperatingSystem.IsMacOS() && rsd == null ? "xcode" : "managed");
+                return mode switch
+                {
+                    "managed" => InstalledXCTestRunner.RunManagedAsync(lockdown, bundle, target, environment, output, lifetime.Token, rsd),
+                    "xcode" when OperatingSystem.IsMacOS() => InstalledXCTestRunner.RunAsync(lockdown, bundle, target, environment, output, lifetime.Token),
+                    _ => throw new ArgumentException("Select --runner managed or, on macOS, --runner xcode.")
+                };
+            }
             if (a.Command == "developer dvt xcuitest")
             {
                 if (a.Value("--timeout") is { } duration) lifetime.CancelAfter(TimeSpan.FromSeconds(double.Parse(duration, CultureInfo.InvariantCulture)));
@@ -26,10 +37,10 @@ internal static class WdaCommands
                     env[pair[0]] = pair[1];
                 }
                 using var log = a.Value("--output-log") is { } file ? new StreamWriter(file) { AutoFlush = true } : null;
-                await InstalledXCTestRunner.RunAsync(lockdown, a[0], a.Value("--target-bundle-id"), env, log, lifetime.Token);
+                await Start(a[0], a.Value("--target-bundle-id"), env, log);
                 return;
             }
-            var runner = InstalledXCTestRunner.RunAsync(lockdown, a.Value("--xctrunner")!, token: lifetime.Token);
+            var runner = Start(a.Value("--xctrunner")!);
             try
             {
                 using var ready = CancellationTokenSource.CreateLinkedTokenSource(token);

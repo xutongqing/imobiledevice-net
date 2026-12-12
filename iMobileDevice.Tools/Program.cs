@@ -147,10 +147,14 @@ internal static class Program
             case "activation itunes": await lockdown.SetValueAsync(true, "iTunesHasConnected", cancellationToken: token); break;
             case "amfi developer-mode-status": Json(await lockdown.GetDeveloperModeStatusAsync(token)); break;
             case "amfi enable-developer-mode":
+                int reconnect = args.Number("--reconnect-timeout", 180);
+                if (reconnect is <= 0 or > 86400) throw new ArgumentOutOfRangeException("--reconnect-timeout");
                 if (await lockdown.GetDeveloperModeStatusAsync(token)) { Console.Error.WriteLine("Developer Mode is already enabled."); break; }
                 await using (var stream = await lockdown.ConnectToServiceAsync(DeveloperSettings.ServiceName, cancellationToken: token))
                     await DeveloperSettings.RequestDeveloperModeAsync(stream, token);
                 Console.Error.WriteLine("When the device restarts, unlock it and confirm Developer Mode on its screen.");
+                if (args.Toggle("--enable-post-restart", false))
+                    await DeveloperSettings.CompleteAfterRestartAsync(mux, device, TimeSpan.FromSeconds(reconnect), token);
                 break;
             case var _ when command.StartsWith("idam "):
                 await using (var stream = await lockdown.ConnectToServiceAsync(DeviceServiceOperations.IdamService, cancellationToken: token))
@@ -342,7 +346,7 @@ internal static class Program
             var mux = new UsbmuxdClient();
             var id = rsd.UniqueDeviceId ?? throw new InvalidDataException("RSD did not identify the device.");
             var device = await mux.SelectDeviceAsync(id, cancellationToken: token) ?? throw new IOException("No matching WDA device on usbmux.");
-            await WdaCommands.RunAsync(args, mux, device, token);
+            await WdaCommands.RunAsync(args, mux, device, token, rsd);
         }
         else if (args.Command == "restore preflight-requests")
         {
@@ -425,9 +429,9 @@ internal static class Program
         }
         else
         {
-            if (args.Command == "developer shell" && args[0] != DvtClient.DtServiceHubName)
-                throw new NotSupportedException($"The RSD Instruments service is {DvtClient.DtServiceHubName}.");
-            await using var dvt = await DvtClient.ConnectAsync(rsd, token);
+            await using var dvt = args.Command == "developer shell"
+                ? await DvtClient.ConnectServiceAsync(rsd, args[0], token)
+                : await DvtClient.ConnectAsync(rsd, token);
             await DvtAsync(args, dvt, token);
         }
     }

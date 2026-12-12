@@ -7,6 +7,8 @@ using iMobileDevice.Managed.Plist;
 /// </summary>
 public static class NsKeyedArchiver
 {
+    internal sealed record Instance(string Class, Dictionary<string, object?> Fields);
+
     public static byte[] Archive(object? root)
     {
         var objects = new PlistArray { "$null" };
@@ -46,6 +48,25 @@ public static class NsKeyedArchiver
 
             switch (value)
             {
+                case Guid id:
+                    return AddObject(new Instance("NSUUID", new() { ["NS.uuidbytes"] = new PlistData(id.ToByteArray(bigEndian: true)) }));
+                case Instance instance:
+                {
+                    int slot = objects.Count;
+                    var valueObject = new PlistDictionary();
+                    objects.Add(valueObject);
+                    foreach (var (key, field) in instance.Fields)
+                        valueObject[key] = field switch
+                        {
+                            PlistNode raw => raw,
+                            bool flag => new PlistBoolean(flag),
+                            int n => new PlistInteger(n),
+                            _ => AddObject(field)
+                        };
+                    valueObject["$class"] = GetOrAddClass(instance.Class, instance.Class, "NSObject");
+                    return new PlistUid((ulong)slot);
+                }
+
                 case string s:
                 {
                     var uid = new PlistUid((ulong)objects.Count);

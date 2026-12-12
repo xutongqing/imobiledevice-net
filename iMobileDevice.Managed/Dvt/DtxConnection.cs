@@ -45,6 +45,9 @@ public sealed class DtxConnection : IAsyncDisposable
     private const uint FlagError = 0x00000004;
 
     private readonly Stream stream;
+    private readonly Func<DtxMessage, object?>? dispatch;
+    internal Task Completion => readerTask;
+    internal Exception? TerminalError => readFailure?.SourceException;
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private readonly ConcurrentDictionary<uint, TaskCompletionSource<DtxMessage>> pendingReplies = new();
     private readonly ConcurrentDictionary<(uint Channel, uint Id), (MemoryStream Buffer, uint ExpectedLength)> fragmentBuffers = new();
@@ -57,9 +60,10 @@ public sealed class DtxConnection : IAsyncDisposable
 
     public DtxConnection(Stream stream) : this(stream, false) { }
 
-    internal DtxConnection(Stream stream, bool subscribeControl)
+    internal DtxConnection(Stream stream, bool subscribeControl, Func<DtxMessage, object?>? dispatch = null)
     {
         this.stream = stream ?? throw new ArgumentNullException(nameof(stream));
+        this.dispatch = dispatch;
         if (subscribeControl)
         {
             var control = Channel.CreateUnbounded<DtxMessage>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
@@ -371,7 +375,7 @@ public sealed class DtxConnection : IAsyncDisposable
                 // carry private auxiliary types which none of our active subscriptions consume.
                 subscribers.TryGetValue(unchecked(0u - channelCode), out var subscriber);
                 DtxMessage message = ParseCompleteMessage(channelCode, identifier, conversationIndex, expectsReply, fullPayload,
-                    conversationIndex == 0 && subscriber != null);
+                    conversationIndex == 0 && (subscriber != null || dispatch != null));
                 if (conversationIndex >= 1 && pendingReplies.TryRemove(identifier, out var waiter))
                 {
                     waiter.TrySetResult(message);
@@ -380,10 +384,12 @@ public sealed class DtxConnection : IAsyncDisposable
                 {
                     subscriber.Writer.TryWrite(message);
                 }
+                object? response = conversationIndex == 0 ? dispatch?.Invoke(message) : null;
                 if (expectsReply && conversationIndex == 0)
                 {
-                    // Send empty ACK back to server if it expects a reply to a server-initiated notification
-                    byte[] ack = BuildSingleFragmentPacket(channelCode, identifier, conversationIndex: 1, payloadFlags: 0, expectsReply: false, Array.Empty<byte>(), Array.Empty<byte>());
+                    // XCTest asks the IDE for a configuration object on a device-initiated channel.
+                    byte[] ack = BuildSingleFragmentPacket(channelCode, identifier, 1, response == null ? 0 : FlagResponse,
+                        false, [], response == null ? [] : NsKeyedArchiver.Archive(response));
                     await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
                     try
                     {
