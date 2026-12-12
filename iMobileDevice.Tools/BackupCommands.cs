@@ -56,7 +56,7 @@ internal static class BackupCommands
                     await using var output = new FileStream(plain, FileMode.CreateNew, FileAccess.Write, FileShare.None);
                     await MobileBackupClient.CopyManifestDatabaseAsync(input, output, manifest, password, token);
                 }
-                HashSet<string> allowed = PruneDatabase(plain, selection, token);
+                HashSet<string> allowed = PruneDatabase(plain, directory, selection, token);
                 if (encrypted)
                 {
                     await using var input = File.OpenRead(plain);
@@ -82,7 +82,7 @@ internal static class BackupCommands
         }
     }
 
-    private static HashSet<string> PruneDatabase(string database, BackupSelection selection, CancellationToken token)
+    private static HashSet<string> PruneDatabase(string database, string directory, BackupSelection selection, CancellationToken token)
     {
         using var connection = new SqliteConnection(new SqliteConnectionStringBuilder {
             DataSource = database, Mode = SqliteOpenMode.ReadWrite, Pooling = false
@@ -95,9 +95,19 @@ internal static class BackupCommands
         connection.CreateFunction<string,string,bool>("keep_entry", (domain, path) => { token.ThrowIfCancellationRequested(); return selection.KeepEntry(domain, path); });
         command.CommandText = "DELETE FROM Files WHERE NOT keep_entry(domain,relativePath)";
         command.ExecuteNonQuery();
-        command.CommandText = "SELECT fileID FROM Files";
+        command.CommandText = "SELECT fileID, flags, domain, relativePath FROM Files";
         var allowed = new HashSet<string>(StringComparer.Ordinal);
-        using (var rows = command.ExecuteReader()) while (rows.Read()) { token.ThrowIfCancellationRequested(); allowed.Add(rows.GetString(0)); }
+        using (var rows = command.ExecuteReader())
+        while (rows.Read())
+        {
+            token.ThrowIfCancellationRequested();
+            string id = rows.GetString(0);
+            if (id.Length != 40 || !id.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid backup file ID.");
+            allowed.Add(id);
+            if (rows.GetInt64(1) == 1 && !File.Exists(BackupStorage.Resolve(directory, id[..2] + "/" + id)) &&
+                !File.Exists(BackupStorage.Resolve(directory, id)))
+                throw new InvalidDataException($"Missing selected file {rows.GetString(2)}/{rows.GetString(3)} ({id}).");
+        }
         tx.Commit();
         return allowed;
     }

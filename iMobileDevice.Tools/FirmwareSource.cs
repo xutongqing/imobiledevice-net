@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using iMobileDevice.Managed.Backup;
@@ -55,7 +56,7 @@ internal sealed class FirmwareSource(string path, DirectoryInfo? temporary = nul
         {
             folder = temp?.FullName ?? Directory.CreateDirectory(folder!).FullName;
             string target = BackupStorage.Resolve(folder, name);
-            if (!File.Exists(target)) await DownloadAsync(url, folder, name, expected, token);
+            await DownloadAsync(url, folder, name, expected, token);
             return new(target, temp);
         }
         catch { temp?.Delete(true); throw; }
@@ -115,24 +116,43 @@ internal sealed class FirmwareSource(string path, DirectoryInfo? temporary = nul
         string part = BackupStorage.Resolve(folder, name + ".part");
         // A competing downloader may use this cache. Hold a separate lock until the verified file is published.
         using var lease = new FileStream(BackupStorage.Resolve(folder, name + ".download.lock"), FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-        if (File.Exists(target)) return;
+        string receipt = BackupStorage.Resolve(folder, name + ".cache-sha256");
+        // Keep signed query strings and other URL details out of the on-disk receipt.
+        string origin = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(url.AbsoluteUri)));
         using var head = new HttpRequestMessage(HttpMethod.Head, url);
         try
         {
             using var metadata = await Client.SendAsync(head, HttpCompletionOption.ResponseHeadersRead, token);
-            if (metadata.IsSuccessStatusCode && metadata.Headers.TryGetValues("x-amz-meta-digest-sha256", out var hashes))
-                digest = hashes.FirstOrDefault() ?? digest;
+            if (string.IsNullOrWhiteSpace(digest) && metadata.IsSuccessStatusCode &&
+                metadata.Headers.TryGetValues("x-amz-meta-digest-sha256", out var hashes))
+                digest = hashes.FirstOrDefault();
         }
         catch (HttpRequestException) { /* Some origins only serve GET. */ }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-        byte[]? expected = string.IsNullOrWhiteSpace(digest) ? null : Convert.FromHexString(digest.Trim());
-        if (expected != null && expected.Length != 32) throw new InvalidDataException("Invalid published SHA-256.");
+        byte[]? expected = ParseDigest(digest);
+        if (File.Exists(target))
+        {
+            if (expected == null)
+            {
+                if (!File.Exists(receipt) || new FileInfo(receipt).Length != 129 ||
+                    (await File.ReadAllTextAsync(receipt, token)).Split(' ') is not [var source, var saved] ||
+                    source != origin || (expected = ParseDigest(saved)) == null)
+                    throw new InvalidDataException($"Cannot verify the cached source for {name}. Select a fresh cache directory.");
+            }
+            await using var cached = File.OpenRead(target);
+            byte[] cachedHash = await SHA256.HashDataAsync(cached, token);
+            if (!CryptographicOperations.FixedTimeEquals(expected, cachedHash))
+                throw new InvalidDataException($"SHA-256 mismatch for cached {name}. Select a fresh cache directory.");
+            return;
+        }
 
         // Resume only when the complete archive can subsequently be authenticated against a published digest.
         long start = expected != null && File.Exists(part) ? new FileInfo(part).Length : 0;
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         if (start > 0) request.Headers.Range = new RangeHeaderValue(start, null);
         using var reply = await Client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
+        if (expected == null && reply.Headers.TryGetValues("x-amz-meta-digest-sha256", out var responseHashes))
+            expected = ParseDigest(responseHashes.FirstOrDefault());
         bool complete = start > 0 && reply.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable &&
             reply.Content.Headers.ContentRange?.Length == start;
         if (!complete)
@@ -148,17 +168,29 @@ internal sealed class FirmwareSource(string path, DirectoryInfo? temporary = nul
             if (output.Length == 0 || reply.Content.Headers.ContentLength is long length && output.Length - initial != length)
                 throw new EndOfStreamException("Incomplete IPSW download.");
         }
-        if (expected != null)
+        byte[] actual;
+        await using (var downloaded = File.OpenRead(part)) actual = await SHA256.HashDataAsync(downloaded, token);
+        if (expected != null && !CryptographicOperations.FixedTimeEquals(expected, actual))
         {
-            byte[] actual;
-            await using (var downloaded = File.OpenRead(part)) actual = await SHA256.HashDataAsync(downloaded, token);
-            if (!CryptographicOperations.FixedTimeEquals(expected, actual))
-            {
-                File.Delete(part);
-                throw new InvalidDataException($"SHA-256 mismatch for {name}.");
-            }
+            File.Delete(part);
+            throw new InvalidDataException($"SHA-256 mismatch for {name}.");
         }
-        else Console.Error.WriteLine($"No published SHA-256 was available for {name}.");
+        if (expected == null) Console.Error.WriteLine($"No published SHA-256 was available for {name}.");
+        string staging = BackupStorage.Resolve(folder, System.IO.Path.GetRandomFileName());
+        try
+        {
+            await File.WriteAllTextAsync(staging, $"{origin} {Convert.ToHexString(actual)}", token);
+            File.Move(staging, receipt, overwrite: true);
+        }
+        finally { File.Delete(staging); }
         File.Move(part, target);
+    }
+
+    private static byte[]? ParseDigest(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return null;
+        value = value.Trim();
+        if (value.Length != 64 || !value.All(Uri.IsHexDigit)) throw new InvalidDataException("Invalid firmware SHA-256.");
+        return Convert.FromHexString(value);
     }
 }

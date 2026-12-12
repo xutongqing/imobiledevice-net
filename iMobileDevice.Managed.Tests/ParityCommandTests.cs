@@ -73,7 +73,7 @@ public class ParityCommandTests
                 {
                     db.Open();
                     using var cmd = db.CreateCommand();
-                    cmd.CommandText = $"CREATE TABLE Files(fileID,domain,relativePath); INSERT INTO Files VALUES ('{good}','HomeDomain','Library/SMS/sms.db'),('{bad}','Other','a')";
+                    cmd.CommandText = $"CREATE TABLE Files(fileID,domain,relativePath,flags); INSERT INTO Files VALUES ('{good}','HomeDomain','Library/SMS/sms.db',1),('{bad}','Other','a',1)";
                     cmd.ExecuteNonQuery();
                 }
                 await using (var input = File.OpenRead(plain))

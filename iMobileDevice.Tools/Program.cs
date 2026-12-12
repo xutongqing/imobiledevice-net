@@ -105,6 +105,9 @@ internal static class Program
             var parts = endpoint.Split(',');
             if (parts.Length != 2) throw new ArgumentException("Expected --rsd HOST PORT.");
             await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(parts[0], ushort.Parse(parts[1]), token);
+            if (UsbmuxdClient.NormalizeUdid(args.Value("--udid")) is { } expected &&
+                !string.Equals(expected, UsbmuxdClient.NormalizeUdid(rsd.UniqueDeviceId), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("RSD did not confirm the requested device UDID.");
             await RemoteAsync(args, rsd, token);
             return 0;
         }

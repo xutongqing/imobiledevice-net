@@ -40,7 +40,22 @@ public sealed class BackupSelection
     {
         if (Path.GetFileName(fileName) is "Info.plist" or "Manifest.plist" or "Manifest.db" or "Status.plist"
             or "Manifest.db-shm" or "Manifest.db-wal" or "Manifest.mbdb" or "Manifest.mbdx") return true;
-        return IsEmpty || expressions.Any(r => r.IsMatch(deviceName)) || rules.Any(r =>
+        if (IsEmpty || expressions.Any(r => r.IsMatch(deviceName))) return true;
+        // MobileBackup2 supplies either a domain-qualified name or a device path.
+        // Match the same relative and qualified spellings as Files in Manifest.db.
+        string name = deviceName.TrimStart('/');
+        int end = name.IndexOf("Domain", StringComparison.Ordinal);
+        int slash = name.IndexOf('/');
+        if (end >= 0 && (slash < 0 || end < slash))
+        {
+            end += "Domain".Length;
+            if (slash > 0 && KeepEntry(name[..slash], name[(slash + 1)..])) return true;
+            // A domain may itself contain hyphens (AppDomain-<bundle>).
+            for (int i = name.IndexOf('-', end); i >= 0 && (slash < 0 || i < slash); i = name.IndexOf('-', i + 1))
+                if (KeepEntry(name[..i], name[(i + 1)..])) return true;
+            return false;
+        }
+        return expressions.Any(r => r.IsMatch(name)) || rules.Any(r =>
             r.Match(deviceName, r.Path) || r.Match(deviceName, r.Domain + "/" + r.Path) || r.Match(deviceName, r.Domain + "-" + r.Path)
             || deviceName.EndsWith("/" + r.Path, StringComparison.Ordinal) || (r.Recursive && deviceName.Contains("/" + r.Path + "/", StringComparison.Ordinal)));
     }
