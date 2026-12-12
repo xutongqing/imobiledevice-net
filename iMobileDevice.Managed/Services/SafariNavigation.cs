@@ -6,7 +6,7 @@ using iMobileDevice.Managed.Plist;
 
 public static partial class WebInspectorPages
 {
-    private static async Task SendAsync(PlistServiceWire wire, string connection, string selector, PlistDictionary args, CancellationToken ct)
+    internal static async Task SendAsync(PlistServiceWire wire, string connection, string selector, PlistDictionary args, CancellationToken ct)
     {
         args["WIRConnectionIdentifierKey"] = connection;
         await wire.SendAsync(new PlistDictionary { ["__selector"] = selector, ["__argument"] = args }, ct).ConfigureAwait(false);
@@ -139,7 +139,7 @@ internal sealed class SafariCommandException(string message) : IOException(messa
 /// <summary>Navigation and viewport capture within a Safari Remote Automation browsing context.</summary>
 public sealed class SafariBrowser : IAsyncDisposable
 {
-    private readonly string handle;
+    private string handle;
     private readonly Func<string, object, CancellationToken, Task<JsonNode?>> send;
     private readonly SemaphoreSlim commands = new(1);
     private readonly CancellationTokenSource lifetime = new();
@@ -198,6 +198,65 @@ public sealed class SafariBrowser : IAsyncDisposable
         var encoded = (string?)result?["data"] ?? throw new InvalidDataException("Safari returned no screenshot.");
         return Convert.FromBase64String(encoded);
     }
+
+    public string CurrentWindow => handle;
+
+    /// <summary>Send a WebKit Automation command in this browser session.</summary>
+    public Task<JsonNode?> CommandAsync(string operation, object parameters, CancellationToken token = default) =>
+        InvokeAsync(operation, parameters, token);
+
+    public async Task<string[]> WindowsAsync(CancellationToken token = default)
+    {
+        var result = await InvokeAsync("getBrowsingContexts", new { }, token).ConfigureAwait(false);
+        return result?["contexts"]?.AsArray().Select(x => (string)x!["handle"]!).ToArray() ?? [];
+    }
+
+    public async Task<string> NewWindowAsync(bool tab = true, CancellationToken token = default)
+    {
+        var result = await InvokeAsync("createBrowsingContext", new { presentationHint = tab ? "Tab" : "Window" }, token).ConfigureAwait(false);
+        return handle = (string?)result?["handle"] ?? throw new IOException("Safari returned no window handle.");
+    }
+
+    public async Task SwitchWindowAsync(string window, CancellationToken token = default)
+    {
+        await InvokeAsync("switchToBrowsingContext", new { browsingContextHandle = window }, token).ConfigureAwait(false);
+        handle = window;
+    }
+
+    public Task CloseWindowAsync(CancellationToken token = default) => InvokeAsync("closeBrowsingContext", new { handle }, token);
+    public Task SetWindowAsync(int x, int y, int width, int height, CancellationToken token = default) =>
+        InvokeAsync("setWindowFrameOfBrowsingContext", new { handle, origin = new { x,y }, size = new { width,height } }, token);
+
+    public Task<JsonNode?> CookiesAsync(CancellationToken token = default) =>
+        InvokeAsync("getAllCookies", new { browsingContextHandle = handle }, token);
+    public Task SetCookieAsync(object cookie, CancellationToken token = default) =>
+        InvokeAsync("addSingleCookie", new { browsingContextHandle = handle, cookie }, token);
+    public Task DeleteCookiesAsync(string? name = null, CancellationToken token = default) => name == null
+        ? InvokeAsync("deleteAllCookies", new { browsingContextHandle = handle }, token)
+        : InvokeAsync("deleteSingleCookie", new { browsingContextHandle = handle, cookieName = name }, token);
+    public Task<JsonNode?> DialogAsync(CancellationToken token = default) =>
+        InvokeAsync("messageOfCurrentJavaScriptDialog", new { browsingContextHandle = handle }, token);
+    public Task RespondToDialogAsync(bool accept, CancellationToken token = default) =>
+        InvokeAsync(accept ? "acceptCurrentJavaScriptDialog" : "dismissCurrentJavaScriptDialog", new { browsingContextHandle = handle }, token);
+    public Task SendKeysAsync(string text, CancellationToken token = default) =>
+        InvokeAsync("performKeyboardInteractions", new { handle, interactions = new[] { new { type = "InsertByKey", text } } }, token);
+    public Task ClickAsync(int x, int y, CancellationToken token = default) =>
+        InvokeAsync("performMouseInteraction", new { handle, position = new { x, y }, button = "Left", interaction = "SingleClick", modifiers = Array.Empty<string>() }, token);
+
+    public async Task<JsonNode?> ExecuteAsync(string script, object?[] arguments, CancellationToken token = default)
+    {
+        var result = await InvokeAsync("evaluateJavaScriptFunction", new {
+            browsingContextHandle = handle, function = "function(){\n" + script + "\n}",
+            arguments = arguments.Select(a => JsonSerializer.Serialize(a)).ToArray()
+        }, token).ConfigureAwait(false);
+        return JsonNode.Parse((string?)result?["result"] ?? "null");
+    }
+
+    public Task<JsonNode?> FindAsync(string selector, CancellationToken token = default) =>
+        ExecuteAsync("return Array.from(document.querySelectorAll(arguments[0]));", [selector], token);
+
+    public Task<JsonNode?> ClickAsync(string selector, CancellationToken token = default) =>
+        ExecuteAsync("const el=document.querySelector(arguments[0]); if(!el) throw new Error('Element not found'); el.click(); return true;", [selector], token);
 
     public async ValueTask DisposeAsync()
     {

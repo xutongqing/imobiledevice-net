@@ -7,9 +7,10 @@ using System.Text.Json.Nodes;
 using iMobileDevice.Managed.Services;
 
 /// <summary>Chrome target discovery for pages published by the device's Web Inspector.</summary>
-internal sealed class SafariCdpDiscovery
+internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> connect)
 {
     private sealed record Target(string targetId, string type, string title, string url, bool attached = false, bool canAccessOpener = false);
+    private InspectablePage[] listings = [];
     private Target[] pages = [];
     private static readonly object VersionInfo = new { protocolVersion = "1.3", product = "Safari/WebKit", revision = "", userAgent = "WebKit", jsVersion = "" };
 
@@ -21,7 +22,7 @@ internal sealed class SafariCdpDiscovery
         int port = args.Number("--port", 9222);
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException("--port");
         var origin = new UriBuilder("http", ip.ToString(), port).Uri;
-        var service = new SafariCdpDiscovery();
+        var service = new SafariCdpDiscovery(connect);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var server = new HttpListener();
         server.Prefixes.Add(origin.AbsoluteUri);
@@ -29,7 +30,9 @@ internal sealed class SafariCdpDiscovery
         {
             await using var stream = await connect(stop.Token);
             var available = await WebInspectorPages.ReadAsync(stream, TimeSpan.FromSeconds(1), stop.Token);
-            Volatile.Write(ref service.pages, available.Select(p => new Target($"{p.ApplicationId}:{p.Id}",
+            var targets = available.Where(p => p.Type != "WIRTypeAutomation").ToArray();
+            Volatile.Write(ref service.listings, targets);
+            Volatile.Write(ref service.pages, targets.Select(p => new Target($"{p.ApplicationId}:{p.Id}",
                 p.Type switch { "WIRTypeServiceWorker" => "service_worker", "WIRTypeJavaScript" => "worker", _ => "page" },
                 p.Title, p.Url)).ToArray());
         }
@@ -73,19 +76,23 @@ internal sealed class SafariCdpDiscovery
             if (request.HttpMethod != "GET") { context.Response.StatusCode = 405; return; }
             var path = request.Url?.AbsolutePath;
             var socketUrl = new UriBuilder("ws", origin.Host, origin.Port, "/devtools/browser").Uri.AbsoluteUri;
-            if (path == "/devtools/browser" && request.IsWebSocketRequest)
+            const string pagePath = "/devtools/page/";
+            if (request.Headers["Host"] != origin.Authority) { context.Response.StatusCode = 403; return; }
+            var direct = path?.StartsWith(pagePath, StringComparison.Ordinal) == true ? Uri.UnescapeDataString(path[pagePath.Length..]) : null;
+            if ((path == "/devtools/browser" || direct != null) && request.IsWebSocketRequest)
             {
                 var caller = request.Headers["Origin"];
                 if (caller != null && caller != origin.GetLeftPart(UriPartial.Authority) && !caller.StartsWith("devtools://", StringComparison.Ordinal))
                 { context.Response.StatusCode = 403; return; }
                 var upgraded = await context.AcceptWebSocketAsync(null);
                 using var socket = upgraded.WebSocket;
-                await BrowserAsync(socket, token);
+                await BrowserAsync(socket, direct, token);
                 return;
             }
             object value;
             if (path is "/" or "/json" or "/json/" or "/json/list")
-                value = Volatile.Read(ref pages).Select(p => new { id = p.targetId, p.type, p.title, p.url, description = "" });
+                value = Volatile.Read(ref pages).Select(p => new { id = p.targetId, p.type, p.title, p.url, description = "",
+                    webSocketDebuggerUrl = new UriBuilder("ws", origin.Host, origin.Port, pagePath + Uri.EscapeDataString(p.targetId)).Uri.AbsoluteUri });
             else if (path == "/json/version")
                 value = new Dictionary<string, string> { ["Browser"] = "Safari/WebKit", ["Protocol-Version"] = "1.3", ["webSocketDebuggerUrl"] = socketUrl };
             else { context.Response.StatusCode = 404; return; }
@@ -99,9 +106,43 @@ internal sealed class SafariCdpDiscovery
         finally { context.Response.Close(); }
     }
 
-    private async Task BrowserAsync(WebSocket socket, CancellationToken token)
+    private async Task BrowserAsync(WebSocket socket, string? direct, CancellationToken token)
     {
-        Task Send(object message) => socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(message)), WebSocketMessageType.Text, true, token);
+        using var sendLock = new SemaphoreSlim(1);
+        async Task Send(object message)
+        {
+            await sendLock.WaitAsync(token);
+            try { await socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(message)), WebSocketMessageType.Text, true, token); }
+            finally { sendLock.Release(); }
+        }
+        var sessions = new Dictionary<string,(Stream Transport, WebInspectorSession Page, Task Events, string Target)>();
+        async Task<string> Attach(string targetId, bool flat)
+        {
+            var page = Volatile.Read(ref listings).SingleOrDefault(p => $"{p.ApplicationId}:{p.Id}" == targetId)
+                ?? throw new IOException("Target is no longer available.");
+            var transport = await connect(token);
+            WebInspectorSession session;
+            try { session = await WebInspectorSession.AttachAsync(transport, page, TimeSpan.FromSeconds(10), token); }
+            catch { await transport.DisposeAsync(); throw; }
+            string sid = flat ? Guid.NewGuid().ToString("N") : "";
+            async Task Pump()
+            {
+                await foreach (var item in session.Events(token))
+                {
+                    if (flat) item["sessionId"] = sid;
+                    await Send(item);
+                }
+            }
+            sessions.Add(sid, (transport, session, Pump(), targetId));
+            return sid;
+        }
+        async Task Detach(string sid)
+        {
+            if (!sessions.Remove(sid, out var client)) return;
+            try { await client.Page.DisposeAsync(); }
+            finally { await client.Transport.DisposeAsync(); }
+            await client.Events.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+        }
         async Task<JsonObject?> Receive()
         {
             var buffer = new byte[4096];
@@ -129,34 +170,74 @@ internal sealed class SafariCdpDiscovery
             known = current;
         }
 
-        while (socket.State == WebSocketState.Open)
+        try
         {
-            var read = Receive();
-            while (discover && !read.IsCompleted)
+            if (direct != null) await Attach(direct, false);
+            while (socket.State == WebSocketState.Open)
             {
-                if (await Task.WhenAny(read, Task.Delay(1000, token)) == read) break;
-                token.ThrowIfCancellationRequested();
-                await Publish();
+                var read = Receive();
+                while (discover && !read.IsCompleted)
+                {
+                    if (await Task.WhenAny(read, Task.Delay(1000, token)) == read) break;
+                    token.ThrowIfCancellationRequested();
+                    await Publish();
+                }
+                var command = await read;
+                if (command == null) break;
+                if (command["id"] is not JsonValue idNode || !idNode.TryGetValue<int>(out int id)) throw new JsonException("Expected a CDP command ID.");
+                var sessionId = (string?)command["sessionId"] ?? "";
+                if (direct != null || sessionId.Length > 0 && (string?)command["method"] != "Target.detachFromTarget")
+                {
+                    if (!sessions.TryGetValue(sessionId, out var attached))
+                    { await Send(new { id, error = new { code = -32001, message = "Unknown session." } }); continue; }
+                    var method = (string?)command["method"] ?? throw new JsonException();
+                    var parameters = command["params"] as JsonObject ?? new JsonObject();
+                    if (method == "Page.getFrameTree") method = "Page.getResourceTree";
+                    if (method == "Runtime.evaluate") parameters.Remove("userGesture");
+                    using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                    deadline.CancelAfter(TimeSpan.FromSeconds(30));
+                    JsonObject reply;
+                    try { reply = await attached.Page.CommandAsync(method, parameters, deadline.Token); }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                    { reply = new JsonObject { ["error"] = new JsonObject { ["code"] = -32000, ["message"] = "Page timed out or closed." } }; }
+                    reply["id"] = id;
+                    if (sessionId != "") reply["sessionId"] = sessionId;
+                    await Send(reply);
+                    continue;
+                }
+                object result;
+                switch ((string?)command["method"])
+                {
+                    case "Target.attachToTarget":
+                        string targetId = (string?)command["params"]?["targetId"] ?? "";
+                        var info = Volatile.Read(ref pages).FirstOrDefault(t => t.targetId == targetId);
+                        if (info == null) { await Send(new { id, error = new { code = -32602, message = "Unknown target." } }); continue; }
+                        string sid = await Attach(targetId, true);
+                        await Send(new { method = "Target.attachedToTarget", @params = new { sessionId = sid, targetInfo = info with { attached = true }, waitingForDebugger = false } });
+                        result = new { sessionId = sid }; break;
+                    case "Target.detachFromTarget":
+                        var closing = (string?)command["params"]?["sessionId"] ?? sessionId;
+                        await Detach(closing);
+                        await Send(new { method = "Target.detachedFromTarget", @params = new { sessionId = closing } });
+                        result = new { }; break;
+                    case "Browser.getVersion": result = VersionInfo; break;
+                    case "Target.getTargets": result = new { targetInfos = Volatile.Read(ref pages) }; break;
+                    case "Target.getTargetInfo":
+                        var target = Volatile.Read(ref pages).FirstOrDefault(t => t.targetId == (string?)command["params"]?["targetId"]);
+                        if (target == null) { await Send(new { id, error = new { code = -32602, message = "Unknown target." } }); continue; }
+                        result = new { targetInfo = target }; break;
+                    case "Target.setDiscoverTargets":
+                        discover = (bool?)command["params"]?["discover"] == true;
+                        if (discover) await Publish(); else known.Clear();
+                        result = new { }; break;
+                    default: await Send(new { id, error = new { code = -32601, message = "Unsupported discovery method." } }); continue;
+                }
+                await Send(new { id, result });
             }
-            var command = await read;
-            if (command == null) break;
-            if (command["id"] is not JsonValue idNode || !idNode.TryGetValue<int>(out int id)) throw new JsonException("Expected a CDP command ID.");
-            object result;
-            switch ((string?)command["method"])
-            {
-                case "Browser.getVersion": result = VersionInfo; break;
-                case "Target.getTargets": result = new { targetInfos = Volatile.Read(ref pages) }; break;
-                case "Target.getTargetInfo":
-                    var target = Volatile.Read(ref pages).FirstOrDefault(t => t.targetId == (string?)command["params"]?["targetId"]);
-                    if (target == null) { await Send(new { id, error = new { code = -32602, message = "Unknown target." } }); continue; }
-                    result = new { targetInfo = target }; break;
-                case "Target.setDiscoverTargets":
-                    discover = (bool?)command["params"]?["discover"] == true;
-                    if (discover) await Publish(); else known.Clear();
-                    result = new { }; break;
-                default: await Send(new { id, error = new { code = -32601, message = "Unsupported discovery method." } }); continue;
-            }
-            await Send(new { id, result });
+        }
+        finally
+        {
+            foreach (string sid in sessions.Keys.ToArray()) await Detach(sid);
         }
     }
 }

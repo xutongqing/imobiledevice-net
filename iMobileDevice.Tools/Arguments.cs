@@ -52,7 +52,7 @@ internal sealed class Arguments
         ["developer fetch-symbols download"] = "[OUTPUT] --force --rsd=HOST,PORT",
         ["developer debugserver applist"] = "--rsd=HOST,PORT",
         ["webinspector cdp"] = "--host=ADDRESS --port=PORT --rsd=HOST,PORT",
-        ["webinspector js-shell"] = "[URL] --automation --timeout=SECONDS --rsd=HOST,PORT",
+        ["webinspector js-shell"] = "[URL] --automation --page=ID --bundle-id=BUNDLE --timeout=SECONDS --rsd=HOST,PORT",
         ["webinspector shell"] = "--timeout=SECONDS --rsd=HOST,PORT",
         ["webinspector launch"] = "URL --timeout=SECONDS --rsd=HOST,PORT",
         ["webinspector opened-tabs"] = "--timeout=SECONDS --rsd=HOST,PORT",

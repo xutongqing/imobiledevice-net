@@ -274,7 +274,7 @@ internal static class Program
                 break;
             case "webinspector launch": case "webinspector opened-tabs": case "webinspector shell": case "webinspector js-shell":
                 await using (var stream = await lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: token))
-                    await WebInspectorAsync(args, stream, token);
+                    await WebInspectorAsync(args, stream, ct => lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: ct), token);
                 break;
             case var _ when command.StartsWith("developer fetch-symbols "):
                 var symbolOs = await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: token);
@@ -382,7 +382,7 @@ internal static class Program
         else if (args.Command is "webinspector opened-tabs" or "webinspector launch" or "webinspector shell" or "webinspector js-shell")
         {
             await using var stream = await rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", token);
-            await WebInspectorAsync(args, stream, token);
+            await WebInspectorAsync(args, stream, ct => rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", ct), token);
         }
         else if (args.Command == "developer debugserver applist")
         {
@@ -443,12 +443,20 @@ internal static class Program
         DeviceCommands.Print(await FirmwarePreflight.CollectAsync(rsd, hardware, firmware.Path, updaters.Length == 0 ? null : updaters, token));
     }
 
-    private static async Task WebInspectorAsync(Arguments args, Stream stream, CancellationToken token)
+    private static async Task WebInspectorAsync(Arguments args, Stream stream, Func<CancellationToken,Task<Stream>> connect, CancellationToken token)
     {
         var window = TimeSpan.FromSeconds(double.Parse(args.Value("--timeout") ?? (args.Command == "webinspector js-shell" ? "10" : "3"), CultureInfo.InvariantCulture));
         if (args.Command == "webinspector js-shell")
         {
-            if (!args.Has("--automation")) throw new NotSupportedException("Use --automation to start an opted-in Safari automation window.");
+            if (!args.Has("--automation"))
+            {
+                var pages = await WebInspectorPages.ReadAsync(stream, window, token);
+                var page = InspectorCommands.Select(pages, args.Optional, args.Value("--bundle-id"), args.Value("--page"));
+                await using var transport = await connect(token);
+                await using var inspector = await WebInspectorSession.AttachAsync(transport, page, window, token);
+                await InspectorCommands.RunAsync(inspector, token);
+                return;
+            }
             await WebInspectorPages.RunSafariSessionAsync(stream, window, async (browser, ct) =>
             {
                 if (args.Positionals.Count != 0) await browser.NavigateAsync(new Uri(args[0], UriKind.Absolute), ct);
@@ -466,7 +474,7 @@ internal static class Program
         }
         if (args.Command == "webinspector shell")
         {
-            Console.Error.WriteLine("Safari navigation: Service.NavigateAsync(new Uri(url), Token), BackAsync, ForwardAsync, ReloadAsync, GetContextAsync and ScreenshotAsync.");
+            Console.Error.WriteLine("Safari automation supports NavigateAsync, WindowsAsync, FindAsync, ClickAsync, SendKeysAsync, ExecuteAsync, ScreenshotAsync and CommandAsync.");
             await WebInspectorPages.RunSafariSessionAsync(stream, window, ServiceShell.RunAsync, token);
             return;
         }
