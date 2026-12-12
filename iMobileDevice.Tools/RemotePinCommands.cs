@@ -10,7 +10,7 @@ using iMobileDevice.Managed.Bonjour;
 
 internal static class RemotePinCommands
 {
-    private static string HostIdentifier()
+    internal static string HostIdentifier()
     {
         // uuid3(NAMESPACE_DNS, hostname), as used by the Python pairing record.
         byte[] ns = new Guid("6ba7b810-9dad-11d1-80b4-00c04fd430c8").ToByteArray(bigEndian: true);

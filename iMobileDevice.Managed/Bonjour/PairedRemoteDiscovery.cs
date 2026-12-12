@@ -11,7 +11,10 @@ using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 
 public sealed record PairedRemoteEndpoint([property: JsonPropertyName("address")] string Address,
-    [property: JsonPropertyName("port")] ushort Port, [property: JsonPropertyName("identifier")] string Identifier);
+    [property: JsonPropertyName("port")] ushort Port, [property: JsonPropertyName("identifier")] string Identifier)
+{
+    internal string? SavedUdid { get; init; }
+}
 
 public sealed partial class BonjourClient
 {
@@ -20,14 +23,14 @@ public sealed partial class BonjourClient
     {
         var folder = RemotePairingRecords.DefaultFolder();
         if (!Directory.Exists(folder)) return [];
-        var identities = new Dictionary<string, byte[]>();
+        var identities = new Dictionary<string, (byte[] Key, string? Udid)>();
         foreach (var file in Directory.EnumerateFiles(folder, "remote_*.plist"))
         {
             try
             {
                 var plist = PlistSerializer.Parse(await File.ReadAllBytesAsync(file, token).ConfigureAwait(false));
                 if (plist is PlistDictionary record && record.GetData("peer_alt_irk") is { Length: 16 } key)
-                    identities[Path.GetFileNameWithoutExtension(file)["remote_".Length..]] = key;
+                    identities[Path.GetFileNameWithoutExtension(file)["remote_".Length..]] = (key, record.GetString("peer_udid"));
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or InvalidDataException or
                 System.Xml.XmlException or ArgumentException or OverflowException or NotSupportedException) { }
@@ -42,7 +45,7 @@ public sealed partial class BonjourClient
             var tag = new byte[6];
             if (!Convert.TryFromBase64String(encoded, tag, out int len) || len != tag.Length) continue;
             byte[] name = Encoding.UTF8.GetBytes(identifier);
-            string? deviceId = identities.FirstOrDefault(pair => MatchesAdvertisement(pair.Value, name, tag)).Key;
+            string? deviceId = identities.FirstOrDefault(pair => MatchesAdvertisement(pair.Value.Key, name, tag)).Key;
             if (deviceId == null) continue;
             foreach (var ep in MappedEndpoints(record))
             {
@@ -53,7 +56,8 @@ public sealed partial class BonjourClient
                 {
                     await socket.ConnectAsync(ep.Address, ep.Port, probe.Token).ConfigureAwait(false);
                     var info = await RemotePairingHandshake.ReadAsync(socket.GetStream(), probe.Token).ConfigureAwait(false);
-                    if ((string?)info["peerDeviceInfo"]?["identifier"] == deviceId) found.Add(new(DisplayHost(ep), ep.Port, deviceId));
+                    if ((string?)info["peerDeviceInfo"]?["identifier"] == deviceId || (string?)info["peerDeviceInfo"]?["udid"] == deviceId)
+                        found.Add(new(DisplayHost(ep), ep.Port, deviceId) { SavedUdid = identities[deviceId].Udid });
                 }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
                 catch (Exception e) when (e is IOException or SocketException or InvalidDataException or JsonException or InvalidOperationException) { }

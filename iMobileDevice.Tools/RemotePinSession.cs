@@ -11,7 +11,7 @@ using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Security;
 
-internal sealed class RemotePinSession(Stream stream, bool responder, string hostId, string name, string model, byte[] hostIrk) : IDisposable
+internal sealed partial class RemotePinSession(Stream stream, bool responder, string hostId, string name, string model, byte[] hostIrk) : IDisposable
 {
     private Ed25519PrivateKeyParameters identity = new(new SecureRandom());
     private PlistDictionary? previous;
@@ -61,13 +61,13 @@ internal sealed class RemotePinSession(Stream stream, bool responder, string hos
         return SendAsync(new { @event = new { _0 = new { pairingData = new { _0 = payload } } } }, token);
     }
 
-    private async Task<Dictionary<byte, byte[]>> ReceiveStepAsync(byte state, CancellationToken token)
+    private async Task<Dictionary<byte, byte[]>> ReceiveStepAsync(byte state, CancellationToken token, string expectedKind = "setupManualPairing")
     {
         var body = (await ReceiveAsync(token))["event"]?["_0"];
         if (state == 2 && body?["awaitingUserConsent"] != null) body = (await ReceiveAsync(token))["event"]?["_0"];
         if (body?["pairingRejectedWithError"] != null) throw new IOException("The device declined pairing.");
         var packet = body?["pairingData"]?["_0"];
-        if ((string?)packet?["kind"] is string kind && kind != "setupManualPairing") throw new InvalidDataException("Unexpected pairing exchange.");
+        if ((string?)packet?["kind"] is string kind && kind != expectedKind) throw new InvalidDataException("Unexpected pairing exchange.");
         var raw = (string?)packet?["data"] ?? throw new InvalidDataException("Missing pairing data.");
         var fields = PairingWire.ReadTlv(Convert.FromBase64String(raw));
         if (fields.TryGetValue(7, out var error)) throw new IOException($"Device rejected pairing (code {Convert.ToHexString(error)}).");
@@ -205,7 +205,8 @@ internal sealed class RemotePinSession(Stream stream, bool responder, string hos
         string path = RecordPath(identifier);
         var record = new PlistDictionary { ["public_key"] = identity.GeneratePublicKey().GetEncoded(), ["private_key"] = identity.GetEncoded(),
             ["remote_unlock_host_key"] = "", ["host_identifier"] = hostId, ["host_alt_irk"] = hostIrk,
-            ["peer_public_key"] = (byte[])peer["public_key"], ["peer_name"] = peer.GetValueOrDefault("name") as string ?? "",
+            ["peer_public_key"] = (byte[])peer["public_key"], ["peer_identifier"] = (string)peer["accountID"],
+            ["peer_name"] = peer.GetValueOrDefault("name") as string ?? "",
             ["peer_model"] = peer.GetValueOrDefault("model") as string ?? "", ["peer_udid"] = peer.GetValueOrDefault("remotepairing_udid") as string ?? "" };
         if (previous != null)
             foreach (var (key, value) in previous)

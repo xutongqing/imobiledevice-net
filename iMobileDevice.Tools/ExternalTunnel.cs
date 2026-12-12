@@ -21,6 +21,12 @@ internal static class ExternalTunnel
     internal static async Task RunAsync(LockdownClient lockdown, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token)
     {
         await using var proxy = await CoreDeviceProxyClient.ConnectAsync(lockdown, token);
+        await RunAsync(proxy, ready, token);
+    }
+
+    internal static async Task RunAsync(CoreDeviceProxyClient proxy, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token,
+        Action? interruptTransport = null)
+    {
         var p = proxy.Parameters;
         if (p.ClientAddress.AddressFamily != AddressFamily.InterNetworkV6 || p.ServerAddress.AddressFamily != AddressFamily.InterNetworkV6
             || p.ServerRsdPort == 0 || p.Mtu is < 1280 or > 65535)
@@ -29,7 +35,8 @@ internal static class ExternalTunnel
         await adapter.ConfigureAsync(p, token);
         ready(adapter.Name, p);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-        Task inbound = FromDevice(), outbound = FromHost();
+        using var interrupt = interruptTransport == null ? default : lifetime.Token.Register(interruptTransport);
+        Task inbound = Task.Run(FromDevice), outbound = FromHost();
         await Task.WhenAny(inbound, outbound);
         lifetime.Cancel();
         try { await Task.WhenAll(inbound, outbound); }

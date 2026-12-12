@@ -113,11 +113,16 @@ internal static class Program
         }
         if (command == "remote start-tunnel")
         {
-            if (!string.Equals(args.Value("--connection-type") ?? "usb", "usb", StringComparison.OrdinalIgnoreCase) ||
-                !string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
-                throw new NotSupportedException("The CoreDevice proxy supports USB with the TCP transport.");
-            var usb = await mux.SelectDeviceAsync(args.Value("--udid"), UsbmuxdConnectionType.Usb, token)
-                ?? throw new IOException("No matching USB device.");
+            string connection = (args.Value("--connection-type") ?? "usb").ToLowerInvariant();
+            if (connection is "wifi" or "wi-fi")
+            {
+                await WirelessTunnel.RunAsync(args, token);
+                return 0;
+            }
+            if (connection is not ("usb" or "network") || !string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
+                throw new NotSupportedException("Select usb, network (usbmux) or wifi (RemotePairing). The Lockdown proxy requires TCP.");
+            var usb = await mux.SelectDeviceAsync(args.Value("--udid"), connection == "usb" ? UsbmuxdConnectionType.Usb : UsbmuxdConnectionType.Network, token)
+                ?? throw new IOException("No matching device on the selected connection.");
             await using var transport = await LockdownClient.ConnectAsync(mux, usb, cancellationToken: token);
             await ExternalTunnel.RunAsync(transport, args.Has("--script-mode"), token);
             return 0;

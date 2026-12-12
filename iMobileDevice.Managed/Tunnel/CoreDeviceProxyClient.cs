@@ -38,6 +38,11 @@ public sealed class CoreDeviceProxyClient : IAsyncDisposable
     {
         ArgumentNullException.ThrowIfNull(lockdown);
         Stream serviceStream = await lockdown.ConnectToServiceAsync(ServiceName, cancellationToken: cancellationToken).ConfigureAwait(false);
+        return await OpenAsync(serviceStream, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<CoreDeviceProxyClient> OpenAsync(Stream serviceStream, CancellationToken cancellationToken)
+    {
         try
         {
             CoreDeviceTunnelParameters parameters = await PerformHandshakeAsync(serviceStream, cancellationToken).ConfigureAwait(false);
