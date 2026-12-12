@@ -90,6 +90,10 @@ internal static class TraceProfileCommands
         var classes = names.Where(x => selected.Contains(x.Value)).Select(x => (int)(x.Key >> 16)).ToHashSet();
         if (bsc) classes.Add(0x040c);
         classes.Add(0x0702);
+        bool lookup = bsc || classes.Contains(0x040c);
+        bool images = selected.Any(n => n.StartsWith("DYLD_") || n.StartsWith("DBG_DYLD_"));
+        if (lookup) classes.Add(0x0301);
+        if (images) classes.Add(0x0701);
         var include = args.Values("--match");
         var exclude = args.Values("--invert-match");
         var includeI = args.Values("--match-insensitive");
@@ -100,7 +104,7 @@ internal static class TraceProfileCommands
         if (maxLag.HasValue && (!double.IsFinite(maxLag.Value) || maxLag <= 0)) throw new ArgumentOutOfRangeException("--max-lag");
         bool skip = args.Toggle("--skip-behind", true);
         long skipped = 0;
-        var starts = new Dictionary<(ulong, uint), KernelTraceEvent>();
+        var decoder = new TraceEventDecoder();
         await foreach (var e in dvt.WatchKernelEventsAsync([], classes, null, token))
         {
             if (maxLag.HasValue)
@@ -110,37 +114,33 @@ internal static class TraceProfileCommands
                 if (lag > maxLag.Value)
                 {
                     if (!skip) throw new IOException($"Trace stream is {lag:F1}s behind.");
-                    if (skipped++ == 0) starts.Clear();
+                    if (skipped++ == 0) decoder.Clear();
                     continue;
                 }
                 if (skipped > 0) { Console.Error.WriteLine($"Skipped {skipped} late events."); skipped = 0; }
             }
-            if (e.EventId == 0x07020008 || starts.Count > 65536)
+            if (e.EventId == 0x07020008 || decoder.Full)
             {
-                starts.Clear();
+                decoder.Clear();
                 Console.Error.WriteLine("Trace gap. Discarded unfinished events.");
-                if (e.EventId == 0x07020008) continue;
+                if (e.EventId == 0x07020008 && !selected.Contains("TRACE_LOST_EVENTS")) continue;
             }
-            if (tid.HasValue && tid != e.Thread || !names.TryGetValue(e.EventId, out var name)) continue;
-            bool syscall = name.StartsWith("BSC_", StringComparison.Ordinal);
-            if (!(bsc && syscall) && !selected.Contains(name)) continue;
-            var key = (e.Thread, e.EventId);
-            if (e.Qualifier == 1) { starts[key] = e; continue; }
-            KernelTraceEvent start = e;
-            if (e.Qualifier == 2)
-            {
-                if (!starts.Remove(key, out var entered)) continue;
-                start = entered;
-            }
+            if (!names.TryGetValue(e.EventId, out var name)) continue;
+            bool disk = e.EventId >> 16 == 0x0302;
+            if (!disk && tid.HasValue && tid != e.Thread && name != "TRACE_STRING_GLOBAL") continue;
+            bool show = selected.Contains(name) || bsc && name.StartsWith("BSC_", StringComparison.Ordinal);
+            if (!show && !(lookup && name == "VFS_LOOKUP") && !(images && name == "TRACE_STRING_GLOBAL") && !disk) continue;
+            var record = decoder.Feed(e, name);
+            if (record == null || !(show || disk && selected.Contains(record.Name))) continue;
+            var (start, eventName, fields, text) = record;
+            if (tid.HasValue && tid != start.Thread) continue;
             if (process != null && process != start.Process && process != start.Pid?.ToString(CultureInfo.InvariantCulture)) continue;
-            var (fields, text) = syscall && e.Qualifier == 2 ? Describe(name[4..], start.Arguments, e.Arguments)
-                : DescribeEvent(name, start.Arguments, e.Qualifier == 2 ? e.Arguments : null);
             string line = $"{TimeText(start.Timestamp, clock, start.WallTime)} {(showTid ? start.Thread + " " : "")}{start.Process}({start.Pid}) {text}";
             if (include.Any(p => !line.Contains(p, StringComparison.Ordinal)) || exclude.Any(p => line.Contains(p, StringComparison.Ordinal))
                 || includeI.Any(p => !line.Contains(p, StringComparison.OrdinalIgnoreCase)) || excludeI.Any(p => line.Contains(p, StringComparison.OrdinalIgnoreCase))
                 || expressions.Length > 0 && !expressions.Any(p => p.IsMatch(line))) continue;
             if (args.Has("--json")) Program.Json(new { timestamp = start.Timestamp, time = start.WallTime ?? clock?.ConvertTimestamp(start.Timestamp),
-                tid = start.Thread, pid = start.Pid, process = start.Process ?? "", @event = name, fields, text });
+                tid = start.Thread, pid = start.Pid, process = start.Process ?? "", @event = eventName, fields, text });
             else Console.WriteLine(color ? $"\u001b[36m{line[..^text.Length]}\u001b[0m{text}" : line);
             if (remaining > 0 && --remaining == 0) break;
         }
@@ -150,22 +150,6 @@ internal static class TraceProfileCommands
         RegexOptions.CultureInvariant | (ignoreCase ? RegexOptions.IgnoreCase : RegexOptions.None), TimeSpan.FromSeconds(1));
 
     private static string BaseName(string name) => name.EndsWith("_nocancel", StringComparison.Ordinal) ? name[..^9] : name;
-
-    private static (Dictionary<string, object> Fields, string Text) DescribeEvent(string name, byte[] input, byte[]? output)
-    {
-        static ulong[] Values(byte[] data) => Enumerable.Range(0, 4).Select(i => BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(8 * i))).ToArray();
-        static string Format(ulong[] values) => string.Join(", ", values.Select(v => $"0x{v:x}"));
-        var args = Values(input);
-        var fields = new Dictionary<string, object> { ["arguments"] = args };
-        string text = $"{name}({Format(args)})";
-        if (output != null)
-        {
-            var result = Values(output);
-            fields["output"] = result;
-            text += $" -> {Format(result)}";
-        }
-        return (fields, text);
-    }
 
     internal static (Dictionary<string, object> Fields, string Text) Describe(string name, byte[] input, byte[] output)
     {
@@ -205,18 +189,20 @@ internal static class TraceProfileCommands
                 "listen" => ["fd", "backlog"], "accept" => ["fd", "address", "lengthPointer"],
                 "kill" => ["pid", "signal"], "dup" => ["fd"], "dup2" => ["fd", "newFd"],
                 "getpid" or "getppid" or "fork" => [], "ioctl" => ["fd", "request", "data"],
-                _ => ["arg1", "arg2", "arg3", "arg4"]
+                _ => TraceEventDecoder.Layout("BSC_" + name) ?? ["arg1", "arg2", "arg3", "arg4"]
             };
             args.Clear();
             for (int i = 0; i < labels.Length; i++)
             {
+                if (labels[i] == "-") continue;
                 fields[labels[i]] = Arg(i);
                 args.Add($"{labels[i]}=0x{Arg(i):x}");
             }
-            fields["errno"] = error;
-            fields["return"] = unchecked((long)returned);
+
             result = $"return: {unchecked((long)returned)}";
         }
+        fields["errno"] = error;
+        fields["return"] = unchecked((long)returned);
         if (op is not ("lseek" or "ftruncate")) fields["no_cancel"] = op != name;
         if (error != 0) result = $"errno: {unchecked((long)error)}";
         fields["result"] = result;

@@ -1,0 +1,568 @@
+# kdebug field names for input slots 1-4 and, where available, output slots 1-4.
+# A dash marks an unused slot. BSD status and return values are decoded separately.
+# Derived from pykdebugparser 1.10.0 trace_handlers (see KdebugEvents-LICENSE.txt).
+# Syscall argument names checked by number and name against XNU bsd/kern/syscalls.master.
+BSC_abort_with_payload	reason_namespace	reason_code	payload	payload_size
+BSC_accept	s	name	anamelen
+BSC_accept_nocancel	s	name	anamelen
+BSC_access	path	flags
+BSC_access_extended	entries	size	results	uid
+BSC_acct	path
+BSC_adjtime	delta	olddelta
+BSC_aio_cancel	fd	aiocbp
+BSC_aio_error	aiocbp
+BSC_aio_fsync	op	aiocbp
+BSC_aio_read	aiocbp
+BSC_aio_readv	aiocbp
+BSC_aio_return	aiocbp
+BSC_aio_suspend	aiocblist	nent	timeoutp
+BSC_aio_suspend_nocancel	aiocblist	nent	timeoutp
+BSC_aio_write	aiocbp
+BSC_aio_writev	aiocbp
+BSC_audit	record	length
+BSC_audit_session_join	port
+BSC_audit_session_port	asid	portnamep
+BSC_audit_session_self	-
+BSC_auditctl	path
+BSC_auditon	cmd	data	length
+BSC_bind	s	name	namelen
+BSC_bsdthread_create	func	func_arg	stack	pthread
+BSC_bsdthread_ctl	cmd	arg1	arg2	arg3
+BSC_bsdthread_register	threadstart	wqthread	flags	stack_addr_hint
+BSC_bsdthread_terminate	stackaddr	freesize	port	sema_or_ulock
+BSC_change_fdguard_np	fd	guard	guardflags	nguard
+BSC_channel_get_info	c	cinfo	cinfolen
+BSC_channel_get_opt	c	opt	aoptval	aoptlen
+BSC_channel_open	init	init_len
+BSC_channel_set_opt	c	opt	aoptval	optlen
+BSC_channel_sync	c	mode	flags
+BSC_chdir	path
+BSC_chflags	path	flags
+BSC_chmod	path	mode
+BSC_chmod_extended	path	uid	gid	mode
+BSC_chown	path	uid	gid
+BSC_chroot	path
+BSC_clonefileat	src_dirfd	src	dst_dirfd	dst
+BSC_coalition	operation	cid	flags
+BSC_coalition_info	flavor	cid	buffer	bufsize
+BSC_coalition_ledger	operation	cid	buffer	bufsize
+BSC_connect	s	name	namelen
+BSC_connect_nocancel	s	name	namelen
+BSC_connectx	socket	endpoints	associd	flags
+BSC_copyfile	from	to	mode	flags
+BSC_csops	pid	ops	useraddr	usersize
+BSC_csops_audittoken	pid	ops	useraddr	usersize
+BSC_csrctl	op	useraddr	usersize
+BSC_debug_syscall_reject	packed_selectors
+BSC_delete	path
+BSC_disable_threadsignal	value
+BSC_disconnectx	s	aid	cid
+BSC_exchangedata	path1	path2	options
+BSC_execve	fname	argp	envp
+BSC_exit	rval
+BSC_faccessat	fd	path	amode	flag
+BSC_fchdir	fd
+BSC_fchflags	fd	flags
+BSC_fchflagsat	fd	path	flags	atflag
+BSC_fchmod	fd	mode
+BSC_fchmod_extended	fd	uid	gid	mode
+BSC_fchmodat	fd	path	mode	flag
+BSC_fchown	fd	uid	gid
+BSC_fchownat	fd	path	uid	gid
+BSC_fclonefileat	src_fd	dst_dirfd	dst	flags
+BSC_fdatasync	fd
+BSC_ffsctl	fd	cmd	data	options
+BSC_fgetattrlist	fd	alist	attributeBuffer	bufferSize
+BSC_fgetxattr	fd	attrname	value	size
+BSC_fhopen	u_fhp	flags
+BSC_flistxattr	fd	namebuf	bufsize	options
+BSC_fmount	type	fd	flags	data
+BSC_fork	-
+BSC_freadlink	fd	buf	bufsize
+BSC_fremovexattr	fd	attrname	options
+BSC_fs_snapshot	op	dirfd	name1	name2
+BSC_fsctl	path	cmd	data	options
+BSC_fsetattrlist	fd	alist	attributeBuffer	bufferSize
+BSC_fsetxattr	fd	attrname	value	size
+BSC_fsgetpath	buf	bufsize	fsid	objid
+BSC_fsgetpath_ext	buf	bufsize	fsid	objid
+BSC_fstatat	fd	path	ub	flag
+BSC_fstatat64	fd	path	ub	flag
+BSC_fstatfs	fd	buf
+BSC_fstatfs64	fd	buf
+BSC_fsync	fd
+BSC_fsync_nocancel	fd
+BSC_ftruncate	fd	length
+BSC_funmount	fd	flags
+BSC_futimes	fd	tptr
+BSC_getattrlist	path	alist	attributeBuffer	bufferSize
+BSC_getattrlistat	fd	path	alist	attributeBuffer
+BSC_getattrlistbulk	dirfd	alist	attributeBuffer	bufferSize
+BSC_getaudit_addr	auditinfo_addr	length
+BSC_getauid	auid
+BSC_getdirentries	fd	buf	count	basep
+BSC_getdirentries64	fd	buf	bufsize	position
+BSC_getdirentriesattr	fd	alist	buffer	buffersize
+BSC_getegid	-
+BSC_getentropy	buffer	size
+BSC_geteuid	-
+BSC_getfh	fname	fhp
+BSC_getfsstat	buf	bufsize	flags
+BSC_getfsstat64	buf	bufsize	flags
+BSC_getgid	-
+BSC_getgroups	gidsetsize	gidset
+BSC_gethostuuid	uuid_buf	timeoutp
+BSC_getitimer	which	itv
+BSC_getlogin	namebuf	namelen
+BSC_getpeername	fdes	asa	alen
+BSC_getpgid	pid
+BSC_getpgrp	-
+BSC_getpid	-
+BSC_getppid	-
+BSC_getpriority	which	who
+BSC_getrlimit	which	rlp
+BSC_getrusage	who	rusage
+BSC_getsgroups	setlen	guidset
+BSC_getsid	pid
+BSC_getsockname	fdes	asa	alen
+BSC_getsockopt	s	level	name	val
+BSC_gettid	uidp	gidp
+BSC_gettimeofday	tp	tzp	mach_absolute_time
+BSC_getuid	-
+BSC_getumask	-
+BSC_getwgroups	setlen	guidset
+BSC_getxattr	path	attrname	value	size
+BSC_grab_pgo_data	uuid	flags	buffer	size
+BSC_graftdmg	dmg_fd	mountdir	graft_type	gda
+BSC_guarded_close_np	fd	guard
+BSC_guarded_kqueue_np	guard	guardflags
+BSC_guarded_open_dprotected_np	path	guard	guardflags	flags
+BSC_guarded_open_np	path	guard	guardflags	flags
+BSC_guarded_pwrite_np	fd	guard	buf	nbyte
+BSC_guarded_write_np	fd	guard	cbuf	nbyte
+BSC_guarded_writev_np	fd	guard	iovp	iovcnt
+BSC_identitysvc	opcode	message
+BSC_initgroups	gidsetsize	gidset	gmuid
+BSC_ioctl	fd	com	data
+BSC_iopolicysys	cmd	arg
+BSC_issetugid	-
+BSC_kas_info	selector	value	size
+BSC_kdebug_trace	code	arg1	arg2	arg3
+BSC_kdebug_trace64	code	arg1	arg2	arg3
+BSC_kdebug_trace_string	debugid	str_id	str
+BSC_kdebug_typefilter	addr	size
+BSC_kevent	fd	changelist	nchanges	eventlist
+BSC_kevent64	fd	changelist	nchanges	eventlist
+BSC_kevent_id	id	changelist	nchanges	eventlist
+BSC_kevent_qos	fd	changelist	nchanges	eventlist
+BSC_kill	pid	signal	posix
+BSC_kqueue	-
+BSC_kqueue_workloop_ctl	cmd	options	addr	sz
+BSC_lchown	path	owner	group
+BSC_ledger	cmd	arg1	arg2	arg3
+BSC_link	path	link
+BSC_linkat	fd1	path	fd2	link
+BSC_lio_listio	mode	aiocblist	nent	sigp
+BSC_listen	s	backlog
+BSC_listxattr	path	namebuf	bufsize	options
+BSC_log_data	tag	flags	buffer	size
+BSC_lseek	fd	offset	whence
+BSC_lstat	path	ub
+BSC_lstat64	path	ub
+BSC_lstat64_extended	path	ub	xsecurity	xsecurity_size
+BSC_lstat_extended	path	ub	xsecurity	xsecurity_size
+BSC_mac_execve	fname	argp	envp	mac_p
+BSC_mac_get_fd	fd	mac_p
+BSC_mac_get_file	path_p	mac_p
+BSC_mac_get_link	path_p	mac_p
+BSC_mac_get_mount	path	mac_p
+BSC_mac_get_pid	pid	mac_p
+BSC_mac_get_proc	mac_p
+BSC_mac_getfsstat	buf	bufsize	mac	macsize
+BSC_mac_mount	type	path	flags	data
+BSC_mac_set_fd	fd	mac_p
+BSC_mac_set_file	path_p	mac_p
+BSC_mac_set_link	path_p	mac_p
+BSC_mac_set_proc	mac_p
+BSC_mac_syscall	policy	call	arg
+BSC_mach_bridge_remote_time	local_timestamp
+BSC_mach_eventlink_signal	eventlink_port	signal_count
+BSC_mach_eventlink_signal_wait_until	eventlink_port	wait_count	signal_count	deadline
+BSC_mach_eventlink_wait_until	eventlink_port	wait_count	deadline	clock_id
+BSC_madvise	addr	len	behav
+BSC_map_with_linking_np	regions	region_count	link_info	link_info_size
+BSC_memorystatus_available_memory	-
+BSC_memorystatus_control	command	pid	flags	buffer
+BSC_memorystatus_get_level	level
+BSC_microstackshot	tracebuf	tracebuf_size	flags
+BSC_mincore	addr	len	vec
+BSC_minherit	addr	len	inherit
+BSC_mkdir	path	mode
+BSC_mkdir_extended	path	uid	gid	mode
+BSC_mkdirat	fd	path	mode
+BSC_mkfifo	path	mode
+BSC_mkfifo_extended	path	uid	gid	mode
+BSC_mkfifoat	fd	path	mode
+BSC_mknod	path	mode	dev
+BSC_mknodat	fd	path	mode	dev
+BSC_mlock	addr	len
+BSC_mlockall	how
+BSC_mmap	addr	len	prot	flags
+BSC_mount	type	path	flags	data
+BSC_mprotect	addr	len	prot
+BSC_mremap_encrypted	addr	len	cryptid	cputype
+BSC_msgctl	msqid	cmd	buf
+BSC_msgget	key	msgflg
+BSC_msgrcv	msqid	msgp	msgsz	msgtyp
+BSC_msgrcv_nocancel	msqid	msgp	msgsz	msgtyp
+BSC_msgsnd	msqid	msgp	msgsz	msgflg
+BSC_msgsnd_nocancel	msqid	msgp	msgsz	msgflg
+BSC_msgsys	which	a2	a3	a4
+BSC_msync	addr	len	flags
+BSC_msync_nocancel	addr	len	flags
+BSC_munlock	addr	len
+BSC_munlockall	how
+BSC_munmap	addr	len
+BSC_necp_client_action	necp_fd	action	client_id	client_id_len
+BSC_necp_match_policy	parameters	parameters_size	returned_result
+BSC_necp_open	flags
+BSC_necp_session_action	necp_fd	action	in_buffer	in_buffer_length
+BSC_necp_session_open	flags
+BSC_net_qos_guideline	param	param_len
+BSC_netagent_trigger	agent_uuid	agent_uuidlen
+BSC_nexus_create	ctl	prov_uuid	prov_uuid_len	nx_uuid
+BSC_nexus_deregister	ctl	prov_uuid	prov_uuid_len
+BSC_nexus_destroy	ctl	nx_uuid	nx_uuid_len
+BSC_nexus_get_opt	ctl	opt	aoptval	aoptlen
+BSC_nexus_open	init	init_len
+BSC_nexus_register	ctl	reg	reg_len	prov_uuid
+BSC_nexus_set_opt	ctl	opt	aoptval	optlen
+BSC_nfssvc	flag	argp
+BSC_ntp_adjtime	tp
+BSC_ntp_gettime	ntvp
+BSC_objc_bp_assist_cfg_np	adr	ctl
+BSC_obs_killpg	pgrp	sig
+BSC_open	path	flags	mode
+BSC_open_dprotected_np	path	flags	class	dpflags
+BSC_open_extended	path	flags	uid	gid
+BSC_open_nocancel	path	flags	mode
+BSC_openat	fd	path	flags	mode
+BSC_openat_dprotected_np	fd	path	flags	class
+BSC_openat_nocancel	fd	path	flags	mode
+BSC_openbyid_np	fsid	objid	oflags
+BSC_os_fault_with_payload	reason_namespace	reason_code	payload	payload_size
+BSC_oslog_coproc	buff	buff_len	type	uuid
+BSC_oslog_coproc_reg	uuid	file_path	file_path_len
+BSC_pathconf	path	name
+BSC_peeloff	s	aid
+BSC_persona	operation	flags	info	id
+BSC_pid_hibernate	pid
+BSC_pid_resume	pid
+BSC_pid_shutdown_sockets	pid	level
+BSC_pid_suspend	pid
+BSC_pipe	-
+BSC_pipe2	fildes	flags
+BSC_pivot_root	new_rootfs_path_before	old_rootfs_path_after
+BSC_poll	fds	nfds	timeout
+BSC_poll_nocancel	fds	nfds	timeout
+BSC_posix_spawn	pid	path	adesc	argv
+BSC_pread	fd	buf	nbyte	offset
+BSC_pread_nocancel	fd	buf	nbyte	offset
+BSC_proc_info	callnum	pid	flavor	arg
+BSC_proc_info_extended_id	callnum	pid	flavor	flags
+BSC_proc_rlimit_control	pid	flavor	arg
+BSC_proc_trace_log	pid	uniqueid
+BSC_proc_uuid_policy	operation	uuid	uuidlen	flags
+BSC_process_policy	scope	action	policy	policy_subtype
+BSC_pselect	nd	in	ou	ex
+BSC_pselect_nocancel	nd	in	ou	ex
+BSC_psynch_cvbroad	cv	cvlsgen	cvudgen	flags
+BSC_psynch_cvclrprepost	cv	cvgen	cvugen	cvsgen
+BSC_psynch_cvsignal	cv	cvlsgen	cvugen	thread_port
+BSC_psynch_cvwait	cv	cvlsgen	cvugen	mutex
+BSC_psynch_mutexdrop	mutex	mgen	ugen	tid
+BSC_psynch_mutexwait	mutex	mgen	ugen	tid
+BSC_psynch_rw_downgrade	rwlock	lgenval	ugenval	rw_wc
+BSC_psynch_rw_longrdlock	rwlock	lgenval	ugenval	rw_wc
+BSC_psynch_rw_rdlock	rwlock	lgenval	ugenval	rw_wc
+BSC_psynch_rw_unlock	rwlock	lgenval	ugenval	rw_wc
+BSC_psynch_rw_unlock2	rwlock	lgenval	ugenval	rw_wc
+BSC_psynch_rw_upgrade	rwlock	lgenval	ugenval	rw_wc
+BSC_psynch_rw_wrlock	rwlock	lgenval	ugenval	rw_wc
+BSC_psynch_rw_yieldwrlock	rwlock	lgenval	ugenval	rw_wc
+BSC_pthread_canceled	action
+BSC_pthread_chdir	path
+BSC_pthread_fchdir	fd
+BSC_pthread_kill	thread_port	sig
+BSC_pthread_markcancel	thread_port
+BSC_pthread_sigmask	how	set	oset
+BSC_ptrace	req	pid	addr	data
+BSC_pwrite	fd	buf	nbyte	offset
+BSC_pwrite_nocancel	fd	buf	nbyte	offset
+BSC_quotactl	path	cmd	uid	arg
+BSC_read	fd	cbuf	nbyte
+BSC_read_nocancel	fd	cbuf	nbyte
+BSC_readlink	path	buf	count
+BSC_readlinkat	fd	path	buf	bufsize
+BSC_readv	fd	iovp	iovcnt
+BSC_readv_nocancel	fd	iovp	iovcnt
+BSC_reboot	opt	msg
+BSC_recvfrom	s	buf	len	flags
+BSC_recvfrom_nocancel	s	buf	len	flags
+BSC_recvmsg	s	msg	flags
+BSC_recvmsg_nocancel	s	msg	flags
+BSC_recvmsg_x	s	msgp	cnt	flags
+BSC_removexattr	path	attrname	options
+BSC_rename	from	to
+BSC_renameat	fromfd	from	tofd	to
+BSC_renameatx_np	fromfd	from	tofd	to
+BSC_revoke	path
+BSC_rmdir	path
+BSC_searchfs	path	searchblock	nummatches	scriptcode
+BSC_select	nd	in	ou	ex
+BSC_select_nocancel	nd	in	ou	ex
+BSC_sem_close	sem
+BSC_sem_open	name	oflag	mode	value
+BSC_sem_post	sem
+BSC_sem_trywait	sem
+BSC_sem_unlink	name
+BSC_sem_wait	sem
+BSC_sem_wait_nocancel	sem
+BSC_semctl	semid	semnum	cmd	arg
+BSC_semget	key	nsems	semflg
+BSC_semop	semid	sops	nsops
+BSC_semsys	which	a2	a3	a4
+BSC_semwait_signal	cond_sem	mutex_sem	timeout	relative
+BSC_semwait_signal_nocancel	cond_sem	mutex_sem	timeout	relative
+BSC_sendfile	fd	s	offset	nbytes
+BSC_sendmsg	s	msg	flags
+BSC_sendmsg_nocancel	s	msg	flags
+BSC_sendmsg_x	s	msgp	cnt	flags
+BSC_sendto	s	buf	len	flags
+BSC_sendto_nocancel	s	buf	len	flags
+BSC_setattrlist	path	alist	attributeBuffer	bufferSize
+BSC_setattrlistat	fd	path	alist	attributeBuffer
+BSC_setaudit_addr	auditinfo_addr	length
+BSC_setauid	auid
+BSC_setegid	egid
+BSC_seteuid	euid
+BSC_setgid	gid
+BSC_setgroups	gidsetsize	gidset
+BSC_setitimer	which	itv	oitv
+BSC_setlogin	namebuf
+BSC_setpgid	pid	pgid
+BSC_setpriority	which	who	prio
+BSC_setprivexec	flag
+BSC_setregid	rgid	egid
+BSC_setreuid	ruid	euid
+BSC_setrlimit	which	rlp
+BSC_setsgroups	setlen	guidset
+BSC_setsid	-
+BSC_setsockopt	s	level	name	val
+BSC_settid	uid	gid
+BSC_settid_with_pid	pid	assume
+BSC_settimeofday	tv	tzp
+BSC_setuid	uid
+BSC_setwgroups	setlen	guidset
+BSC_setxattr	path	attrname	value	size
+BSC_sfi_ctl	operation	sfi_class	time	out_time
+BSC_sfi_pidctl	operation	pid	sfi_flags	out_sfi_flags
+BSC_shared_region_check_np	start_address
+BSC_shared_region_map_and_slide_2_np	files_count	files	mappings_count	mappings_u
+BSC_shared_region_map_and_slide_np	fd	count	mappings	slide
+BSC_shm_open	name	oflag	mode
+BSC_shm_unlink	name
+BSC_shmat	shmid	shmaddr	shmflg
+BSC_shmctl	shmid	cmd	buf
+BSC_shmdt	shmaddr
+BSC_shmget	key	size	shmflg
+BSC_shmsys	which	a2	a3	a4
+BSC_shutdown	s	how
+BSC_sigaction	signum	nsa	osa
+BSC_sigaltstack	nss	oss
+BSC_sigpending	osv
+BSC_sigprocmask	how	mask	omask
+BSC_sigreturn	uctx	infostyle	token
+BSC_sigsuspend	mask
+BSC_sigsuspend_nocancel	mask
+BSC_sigwait	set	sig
+BSC_sigwait_nocancel	set	sig
+BSC_socket	domain	type	protocol
+BSC_socket_delegate	domain	type	protocol	epid
+BSC_socketpair	domain	type	protocol	rsv
+BSC_stack_snapshot_with_config	stackshot_config_version	stackshot_config	stackshot_config_size
+BSC_stat	path	ub
+BSC_stat64	path	ub
+BSC_stat64_extended	path	ub	xsecurity	xsecurity_size
+BSC_stat_extended	path	ub	xsecurity	xsecurity_size
+BSC_statfs	path	buf
+BSC_statfs64	path	buf
+BSC_swapon	-
+BSC_symlink	path	link
+BSC_symlinkat	path1	fd	path2
+BSC_sync	-
+BSC_sys_close	fd
+BSC_sys_close_nocancel	fd
+BSC_sys_coalition_policy_get	cid	flavor
+BSC_sys_coalition_policy_set	cid	flavor	value
+BSC_sys_crossarch_trap	name
+BSC_sys_debug_syscall_reject_config	packed_selectors1	packed_selectors2	flags
+BSC_sys_dup	fd
+BSC_sys_dup2	from	to
+BSC_sys_dup3	fildes	fildes2	flags
+BSC_sys_fcntl	fd	cmd	arg
+BSC_sys_fcntl_nocancel	fd	cmd	arg
+BSC_sys_fileport_makefd	port
+BSC_sys_fileport_makeport	fd	portnamep
+BSC_sys_flock	fd	how
+BSC_sys_fpathconf	fd	name
+BSC_sys_fstat	fd	ub
+BSC_sys_fstat64	fd	ub
+BSC_sys_fstat64_extended	fd	ub	xsecurity	xsecurity_size
+BSC_sys_fstat_extended	fd	ub	xsecurity	xsecurity_size
+BSC_sys_getdtablesize	-
+BSC_sys_panic_with_data	uuid	addr	len	flags
+BSC_sys_preadv	fd	iovp	iovcnt	offset
+BSC_sys_preadv_nocancel	fd	iovp	iovcnt	offset
+BSC_sys_pwritev	fd	iovp	iovcnt	offset
+BSC_sys_pwritev_nocancel	fd	iovp	iovcnt	offset
+BSC_sys_record_system_event	type	subsystem	event	payload
+BSC_sys_sysctlbyname	name	namelen	old	oldlenp
+BSC_sysctl	name	namelen	old	oldlenp
+BSC_system_override	timeout	flags
+BSC_task_inspect_for_pid	target_tport	pid	t
+BSC_task_read_for_pid	target_tport	pid	t
+BSC_telemetry	cmd	deadline	interval	leeway
+BSC_terminate_with_payload	pid	reason_namespace	reason_code	payload
+BSC_thread_selfcounts	kind	buf	size
+BSC_thread_selfid	-
+BSC_thread_selfusage	-
+BSC_tracker_action	action	buffer	buffer_size
+BSC_truncate	path	length
+BSC_ulock_wait	operation	addr	value	timeout
+BSC_ulock_wait2	operation	addr	value	timeout
+BSC_ulock_wake	operation	addr	wake_value
+BSC_umask	newmask
+BSC_umask_extended	newmask	xsecurity
+BSC_undelete	path
+BSC_ungraftdmg	mountdir	flags
+BSC_unlink	path
+BSC_unlinkat	fd	path	flag
+BSC_unmount	path	flags
+BSC_usrctl	flags
+BSC_utimes	path	tptr
+BSC_vfork	-
+BSC_vfs_purge	-
+BSC_vm_pressure_monitor	wait_for_pressure	nsecs_monitored	pages_reclaimed
+BSC_wait4	pid	status	options	rusage
+BSC_wait4_nocancel	pid	status	options	rusage
+BSC_waitid	idtype	id	infop	options
+BSC_waitid_nocancel	idtype	id	infop	options
+BSC_work_interval_ctl	operation	work_interval_id	arg	len
+BSC_workq_kernreturn	options	item	affinity	prio
+BSC_workq_open	-
+BSC_write	fd	cbuf	nbyte
+BSC_write_nocancel	fd	cbuf	nbyte
+BSC_writev	fd	iovp	iovcnt
+BSC_writev_nocancel	fd	iovp	iovcnt
+DBG_DYLD_TIMING_DLADDR	-	addr	-	-	-	ret
+DBG_DYLD_TIMING_DLCLOSE	-	handle
+DBG_DYLD_TIMING_DLOPEN	-	pathId	flags	-	-	handle
+DBG_DYLD_TIMING_DLOPEN_PREFLIGHT	-	pathId	-	-	-	compatible
+DBG_DYLD_TIMING_DLSYM	-	handle	symbolId	-	-	address
+DBG_DYLD_TIMING_FUNC_FOR_ADD_IMAGE	-	image	func
+DBG_DYLD_TIMING_FUNC_FOR_REMOVE_IMAGE	-	image	func
+DBG_DYLD_TIMING_LAUNCH_EXECUTABLE	-	main_executable_mh
+DBG_DYLD_TIMING_MAP_IMAGE	-	pathId
+DBG_DYLD_TIMING_OBJC_INIT	-	image
+DBG_DYLD_TIMING_STATIC_INITIALIZER	-	image	func
+DecrSet	decr	-	deadline	queue_count
+DecrTrap	latency	pc	user_mode
+INTERRUPT	-	pc	is_user	type
+Kernel_Data_Abort_Same_EL_Exc_ARM	esr	far	pc	-	-	-	-	-
+Kernel_Uncategorized_Exc_ARM	esr	far	pc	-	-	-	-	-
+MACH_BLOCK	reason	continuation
+MACH_DISPATCH	tid	reason	state	runnable_threads
+MACH_IDLE	-	-	-	-	from_	process_state	to	reason
+MACH_MKRUNNABLE	tid	sched_pri	wait_result	runnable_threads
+MACH_Pageout	size
+MACH_SCHED	reason	to	from_sched_pri	to_sched_pri
+MACH_STKHANDOFF	reason	to	from_sched_pri	to_sched_pri
+MACH_WAIT	event
+MACH_task_resume	target_id
+MACH_task_suspend	target_id	user_stop_count	pidsuspended
+MACH_thread_resume	target_id
+MACH_thread_set_voucher	tid	port	voucher	persona_id
+MACH_thread_suspend	target_id	user_stop_count	pidsuspended
+MACH_vmfault	-	addr	kernel	-	-	-	result
+MSC_host_create_mach_voucher_trap	host	recipes	recipes_size	voucher
+MSC_host_self_trap	-	-	-	-	result
+MSC_iokit_user_client	user_client_ref	index	p1	p2
+MSC_kern_mach_vm_purgable_control_trap	target	address	control	state
+MSC_mach_generate_activity_id	target	count	activity_id
+MSC_mach_msg2_trap	data	option64	header	send_size
+MSC_mach_port_allocate_trap	target	right	name
+MSC_mach_port_construct_trap	target	options	context	name
+MSC_mach_port_deallocate_trap	target	name
+MSC_mach_port_destruct_trap	target	name	srdelta	guard
+MSC_mach_port_extract_member_trap	target	name	pset
+MSC_mach_port_get_attributes_trap	target	name	flavor	port_info_out
+MSC_mach_port_guard_trap	target	name	guard	strict
+MSC_mach_port_insert_member_trap	target	name	pset
+MSC_mach_port_insert_right_trap	target	name	poly	poly_poly
+MSC_mach_port_mod_refs_trap	target	name	right	delta
+MSC_mach_port_request_notification_trap	task	name	msgid	sync
+MSC_mach_port_type_trap	task	name	ptype
+MSC_mach_port_unguard_trap	target	name	guard
+MSC_mach_reply_port	-	-	-	-	result
+MSC_mach_timebase_info	info
+MSC_mach_vm_allocate_trap	target	address	size	flags
+MSC_mach_vm_deallocate_trap	target	address	size
+MSC_mach_vm_map_trap	target	address	size	mask
+MSC_mach_vm_protect_trap	target	address	size	set_maximum
+MSC_mach_wait_until	deadline
+MSC_mk_timer_arm	name	expire_time
+MSC_mk_timer_arm_leeway	name	mk_timer_flags	mk_timer_expire_time	mk_timer_leeway
+MSC_mk_timer_cancel	name	result_time
+MSC_mk_timer_create	-	-	-	-	timer_port
+MSC_mk_timer_destroy	name
+MSC_pid_for_task	task	pid_addr	-	-	result
+MSC_semaphore_signal_trap	signal_name
+MSC_semaphore_timedwait_trap	wait_name	sec	nsec	-	result
+MSC_semaphore_wait_trap	wait_name
+MSC_task_for_pid	target_tport	pid	t	-	result
+MSC_task_name_for_pid	target_tport	pid	tn	-	result
+MSC_task_self_trap	-	-	-	-	result
+MSC_thread_get_special_reply_port	-	-	-	-	result
+MSC_thread_self_trap	-	-	-	-	result
+MSC_thread_switch	thread_name	option	option_time
+PERF_Event	sample_what	actionid
+PERF_STK_UData	frame0	frame1	frame2	frame3
+PERF_STK_UHdr	flags	nframes
+PERF_THD_CSwitch	tid	pid
+PERF_THD_Data	pid	tid	dq_addr	runmode
+SCHED_CLUTCH_CPU_THREAD_SELECT	tid	tgid	scb_bucket
+SCHED_CLUTCH_TG_BUCKET_PRI	tgid	scb_bucket	priority	interactive_score
+THREAD_GROUP_SET	current_tgid	target_tgid	tid	home_tgid
+TRACE_DATA_EXEC	pid	fsid	fileid
+TRACE_DATA_NEWTHREAD	tid	pid	is_exec_copy	uniqueid
+TRACE_DATA_THREAD_TERMINATE	tid
+TRACE_DATA_THREAD_TERMINATE_PID	pid	uniqueid
+TURNSTILE_thread_added_to_turnstile_waitq	turnstile	tid	priority
+TURNSTILE_thread_moved_in_turnstile_waitq	dst_turnstile	tid	priority	thread_link_priority
+TURNSTILE_thread_not_waiting_on_turnstile	tid	turnstile_max_hop	thread_hop
+TURNSTILE_thread_removed_from_turnstile_waitq	turnstile	tid
+TURNSTILE_thread_user_promotion_change	tid	user_promotion_basepri	thread_user_promotion_basepri
+TURNSTILE_turnstile_added_to_thread_heap	tid	turnstile	priority
+TURNSTILE_turnstile_added_to_turnstile_heap	dst_turnstile	src_turnstile	src_ts_priority
+TURNSTILE_turnstile_complete	turnstile	proprietor	type_
+TURNSTILE_turnstile_moved_in_thread_heap	tid	turnstile	turnstile_ts_priority	turnstile_link_priority
+TURNSTILE_turnstile_moved_in_turnstile_heap	dst_turnstile	src_turnstile	src_ts_priority	src_turnstile_link_priority
+TURNSTILE_turnstile_prepare	turnstile	proprietor	type_
+TURNSTILE_turnstile_priority_change	turnstile	new_priority	old_priority
+TURNSTILE_turnstile_removed_from_thread_heap	tid	turnstile
+TURNSTILE_turnstile_removed_from_turnstile_heap	dst_turnstile	src_turnstile
+User_Data_Abort_Lower_EL_Exc_ARM	esr	far	pc	-	-	-	-	-
+User_Instr_Abort_Lower_EL_Exc_ARM	esr	far	pc	-	-	-	-	-
+User_SVC64_Exc_ARM	esr	far	pc	-	-	-	-	-
+proc_exit	pid	status

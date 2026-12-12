@@ -20,6 +20,7 @@
     <EmbeddedResource Include="Data/Mirror.html" LogicalName="Mirror.html" />
     <EmbeddedResource Include="Data/IosInterfaceTypes.txt" LogicalName="IosInterfaceTypes.txt" />
     <EmbeddedResource Include="Data/KdebugEvents.tsv.gz" LogicalName="KdebugEvents.tsv.gz" />
+    <EmbeddedResource Include="Data/KdebugFields.tsv" LogicalName="KdebugFields.tsv" />
     <None Update="Data/KdebugEvents-LICENSE.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" />
     <EmbeddedResource Include="Data/UnicodeNames.gz" LogicalName="UnicodeNames.gz" />
     <None Update="Data/Unicode-LICENSE.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" />
