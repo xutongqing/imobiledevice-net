@@ -20,6 +20,16 @@ using Xunit;
 public class WirelessTunnelTests
 {
     [Fact]
+    public async Task WirelessDaemonRequiresExplicitTargetBeforeBinding()
+    {
+        var args = new Arguments(["remote", "tunneld", "--connection-type", "wifi"]);
+        var error = await Assert.ThrowsAsync<ArgumentException>(() => TunnelDaemon.RunAsync(args, new(), default));
+        Assert.Contains("--udid", error.Message);
+        var unsupported = new Arguments(["remote", "start-tunnel", "--connection-type", "wifi", "--protocol", "quic"]);
+        await Assert.ThrowsAsync<NotSupportedException>(() => WirelessTunnel.RunAsync(unsupported, default));
+    }
+
+    [Fact]
     public void WirelessSelectionGroupsAddressesButNeverPicksAnotherDevice()
     {
         var a = new PairedRemoteEndpoint("::1", 2, "P1") { SavedUdid = "AAA-01" };

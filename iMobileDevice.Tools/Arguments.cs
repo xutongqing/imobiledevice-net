@@ -43,7 +43,7 @@ internal sealed class Arguments
         ["pcap"] = "--out=FILE --count=COUNT --process=PID_OR_NAME --interface=IFACE --rsd=HOST,PORT",
         ["btlogger"] = "OUTPUT --format=FORMAT --rsd=HOST,PORT",
         ["remote start-tunnel"] = "--connection-type=TYPE --protocol=PROTOCOL --script-mode --no-native",
-        ["remote tunneld"] = "--host=HOST --port=PORT --protocol=PROTOCOL --usbmux=ENDPOINT",
+        ["remote tunneld"] = "--connection-type=TYPE --host=HOST --port=PORT --protocol=PROTOCOL --usbmux=ENDPOINT",
         ["remote browse"] = "--timeout=SECONDS --no-native",
         ["remote delete-pair"] = "UDID",
         ["bonjour rsd"] = "",

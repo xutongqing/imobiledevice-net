@@ -6,7 +6,9 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Text.Json;
+using iMobileDevice.Managed.Bonjour;
 using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Tunnel;
 using iMobileDevice.Managed.Usbmuxd;
 
 internal static class TunnelDaemon
@@ -16,7 +18,13 @@ internal static class TunnelDaemon
     internal static async Task RunAsync(Arguments args, UsbmuxdClient mux, CancellationToken token)
     {
         if (!string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
-            throw new NotSupportedException("USB CoreDeviceProxy tunnels use TCP.");
+            throw new NotSupportedException("The tunnel daemon supports TCP.");
+        var connection = (args.Value("--connection-type") ?? "usb").ToLowerInvariant();
+        if (connection is not ("usb" or "network" or "wifi" or "wi-fi"))
+            throw new ArgumentException("Select usb, network or wifi.");
+        var udid = UsbmuxdClient.NormalizeUdid(args.Value("--udid"));
+        bool wifi = connection is "wifi" or "wi-fi";
+        if (wifi && udid == null) throw new ArgumentException("Specify --udid for automatic Wi-Fi reconnection.");
         string host = args.Value("--host") ?? "127.0.0.1";
         if (host == "localhost") host = "127.0.0.1";
         if (!IPAddress.TryParse(host, out var address)) throw new ArgumentException("Expected a local IP address for --host.");
@@ -27,9 +35,10 @@ internal static class TunnelDaemon
         var prefix = new UriBuilder("http", address.ToString(), port).Uri.AbsoluteUri;
         server.Prefixes.Add(address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ? $"http://*:{port}/" : prefix);
         server.Start();
-        Console.Error.WriteLine($"USB tunnel listing at {prefix}");
+        Console.Error.WriteLine($"{connection} tunnel listing at {prefix}");
         var listings = new ConcurrentDictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);
-        var monitor = MonitorAsync(mux, args.Value("--udid"), listings, lifetime.Token);
+        var monitor = wifi ? MonitorWifiAsync(udid!, listings, lifetime.Token) :
+            MonitorAsync(mux, udid, connection == "usb" ? UsbmuxdConnectionType.Usb : UsbmuxdConnectionType.Network, listings, lifetime.Token);
         try
         {
             while (true)
@@ -63,7 +72,47 @@ internal static class TunnelDaemon
         }
     }
 
-    private static async Task MonitorAsync(UsbmuxdClient mux, string? udid, ConcurrentDictionary<string, object[]> listings, CancellationToken token)
+    private static object[] Listing(string name, CoreDeviceTunnelParameters p) =>
+        [new Dictionary<string, object?> {
+            ["tunnel-address"] = p.ServerAddress.ToString(), ["tunnel-port"] = p.ServerRsdPort,
+            ["interface"] = name, ["auxiliary-metadata"] = null, ["origin"] = null
+        }];
+
+    private static async Task MonitorWifiAsync(string udid, ConcurrentDictionary<string, object[]> listings, CancellationToken token)
+    {
+        var browser = new BonjourClient();
+        string? lastError = null, pinned = null;
+        while (true)
+        {
+            try
+            {
+                var endpoints = await browser.FindPairedRemoteDevicesAsync(token: token);
+                var device = WirelessTunnel.Select(endpoints, udid);
+                if (pinned != null && device.Identifier != pinned)
+                    throw new InvalidDataException("The paired device identifier changed during reconnect.");
+                pinned = device.Identifier;
+                string serial = string.IsNullOrEmpty(device.SavedUdid) ? device.Identifier : device.SavedUdid;
+                try
+                {
+                    await WirelessTunnel.RunAsync(device, (name, p) =>
+                    {
+                        listings[serial] = Listing(name, p);
+                        lastError = null;
+                    }, token);
+                }
+                finally { listings.TryRemove(serial, out _); }
+            }
+            catch (Exception e) when (e is IOException or SocketException or TimeoutException)
+            {
+                if (lastError != e.Message) Console.Error.WriteLine(e.Message);
+                lastError = e.Message;
+            }
+            await Task.Delay(5000, token);
+        }
+    }
+
+    private static async Task MonitorAsync(UsbmuxdClient mux, string? udid, UsbmuxdConnectionType connection,
+        ConcurrentDictionary<string, object[]> listings, CancellationToken token)
     {
         var workers = new Dictionary<string, Worker>(StringComparer.OrdinalIgnoreCase);
         try
@@ -71,13 +120,13 @@ internal static class TunnelDaemon
             while (true)
             {
                 IReadOnlyList<UsbmuxdDeviceInfo> devices;
-                try { devices = await mux.ListDevicesByConnectionTypeAsync(UsbmuxdConnectionType.Usb, token); }
+                try { devices = await mux.ListDevicesByConnectionTypeAsync(connection, token); }
                 catch (Exception e) when (e is SocketException or IOException or UsbmuxdException)
                 {
                     await Task.Delay(2000, token);
                     continue;
                 }
-                var connected = devices.Where(d => udid == null || d.SerialNumber.Equals(udid, StringComparison.OrdinalIgnoreCase))
+                var connected = UsbmuxdClient.MatchingDevices(devices, udid, connection)
                     .ToDictionary(d => d.SerialNumber, StringComparer.OrdinalIgnoreCase);
                 foreach (var (id, worker) in workers.ToArray())
                 {
@@ -112,10 +161,7 @@ internal static class TunnelDaemon
                     await using var lockdown = await LockdownClient.ConnectAsync(mux, device, autoPair: false, cancellationToken: ct);
                     await ExternalTunnel.RunAsync(lockdown, (name, p) =>
                     {
-                        listings[device.SerialNumber] = [new Dictionary<string, object?> {
-                            ["tunnel-address"] = p.ServerAddress.ToString(), ["tunnel-port"] = p.ServerRsdPort,
-                            ["interface"] = name, ["auxiliary-metadata"] = null, ["origin"] = null
-                        }];
+                        listings[device.SerialNumber] = Listing(name, p);
                         lastError = null;
                     }, ct);
                 }

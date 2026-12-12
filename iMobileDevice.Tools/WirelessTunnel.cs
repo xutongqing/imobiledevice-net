@@ -38,6 +38,15 @@ internal static class WirelessTunnel
         if (!string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
             throw new NotSupportedException("The Wi-Fi tunnel requires a device supporting TCP.");
         var device = Select(await new BonjourClient().FindPairedRemoteDevicesAsync(token: token), args.Value("--udid"));
+        await RunAsync(device, (name, p) =>
+        {
+            if (!args.Has("--script-mode")) Console.Error.WriteLine($"Wi-Fi tunnel interface {name}.");
+            Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
+        }, token);
+    }
+
+    internal static async Task RunAsync(PairedRemoteEndpoint device, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token)
+    {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = deadline.Token;
@@ -55,11 +64,7 @@ internal static class WirelessTunnel
             CryptographicOperations.ZeroMemory(key);
             await using var proxy = await CoreDeviceProxyClient.OpenAsync(tls.Stream, ct);
             deadline.CancelAfter(Timeout.InfiniteTimeSpan);
-            await ExternalTunnel.RunAsync(proxy, (name, p) =>
-            {
-                if (!args.Has("--script-mode")) Console.Error.WriteLine($"Wi-Fi tunnel interface {name}.");
-                Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
-            }, token, socket.Dispose);
+            await ExternalTunnel.RunAsync(proxy, ready, token, socket.Dispose);
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
         catch (Exception ex) when (ct.IsCancellationRequested) { throw new TimeoutException("Wi-Fi tunnel setup timed out.", ex); }
