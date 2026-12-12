@@ -25,7 +25,10 @@ public class WirelessTunnelTests
         var args = new Arguments(["remote", "tunneld", "--connection-type", "wifi"]);
         var error = await Assert.ThrowsAsync<ArgumentException>(() => TunnelDaemon.RunAsync(args, new(), default));
         Assert.Contains("--udid", error.Message);
-        var unsupported = new Arguments(["remote", "start-tunnel", "--connection-type", "wifi", "--protocol", "quic"]);
+        var quic = new Arguments(["remote", "start-tunnel", "--connection-type", "wifi", "--protocol", "quic"]);
+        Assert.Null(QuicPacketStream.ParseProtocol(quic, out var enabled));
+        Assert.True(enabled);
+        var unsupported = new Arguments(["remote", "start-tunnel", "--connection-type", "wifi", "--protocol", "udp"]);
         await Assert.ThrowsAsync<NotSupportedException>(() => WirelessTunnel.RunAsync(unsupported, default));
     }
 

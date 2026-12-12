@@ -41,11 +41,11 @@ public sealed class CoreDeviceProxyClient : IAsyncDisposable
         return await OpenAsync(serviceStream, cancellationToken).ConfigureAwait(false);
     }
 
-    internal static async Task<CoreDeviceProxyClient> OpenAsync(Stream serviceStream, CancellationToken cancellationToken)
+    internal static async Task<CoreDeviceProxyClient> OpenAsync(Stream serviceStream, CancellationToken cancellationToken, int requestedMtu = 16000)
     {
         try
         {
-            CoreDeviceTunnelParameters parameters = await PerformHandshakeAsync(serviceStream, cancellationToken).ConfigureAwait(false);
+            CoreDeviceTunnelParameters parameters = await PerformHandshakeAsync(serviceStream, cancellationToken, requestedMtu).ConfigureAwait(false);
             return new CoreDeviceProxyClient(serviceStream, parameters);
         }
         catch
@@ -55,10 +55,10 @@ public sealed class CoreDeviceProxyClient : IAsyncDisposable
         }
     }
 
-    private static async Task<CoreDeviceTunnelParameters> PerformHandshakeAsync(Stream stream, CancellationToken cancellationToken)
+    private static async Task<CoreDeviceTunnelParameters> PerformHandshakeAsync(Stream stream, CancellationToken cancellationToken, int requestedMtu)
     {
         // Send client CDTunnel handshake request
-        byte[] requestJson = Encoding.UTF8.GetBytes("{\"type\":\"clientHandshakeRequest\",\"mtu\":16000}");
+        byte[] requestJson = JsonSerializer.SerializeToUtf8Bytes(new { type = "clientHandshakeRequest", mtu = requestedMtu });
         byte[] requestPacket = new byte[HandshakeMagic.Length + 2 + requestJson.Length];
         HandshakeMagic.CopyTo(requestPacket);
         BinaryPrimitives.WriteUInt16BigEndian(requestPacket.AsSpan(8, 2), (ushort)requestJson.Length);
@@ -90,7 +90,8 @@ public sealed class CoreDeviceProxyClient : IAsyncDisposable
         JsonElement clientParams = root.GetProperty("clientParameters");
         IPAddress clientAddr = IPAddress.Parse(clientParams.GetProperty("address").GetString()!);
         string? netmask = clientParams.TryGetProperty("netmask", out JsonElement nm) ? nm.GetString() : null;
-        int mtu = clientParams.TryGetProperty("mtu", out JsonElement mtuEl) ? mtuEl.GetInt32() : 16000;
+        int mtu = clientParams.TryGetProperty("mtu", out JsonElement mtuEl) ? mtuEl.GetInt32() : requestedMtu;
+        if (mtu < 1280 || mtu > requestedMtu) throw new InvalidDataException("Invalid negotiated tunnel MTU.");
         IPAddress serverAddr = IPAddress.Parse(root.GetProperty("serverAddress").GetString()!);
         ushort rsdPort = root.GetProperty("serverRSDPort").GetUInt16();
 

@@ -18,13 +18,13 @@ internal static class TunnelDaemon
 
     internal static async Task RunAsync(Arguments args, UsbmuxdClient mux, CancellationToken token)
     {
-        if (!string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
-            throw new NotSupportedException("The tunnel daemon supports TCP.");
+        var pin = QuicPacketStream.ParseProtocol(args, out bool quic);
         var connection = (args.Value("--connection-type") ?? "usb").ToLowerInvariant();
         if (connection is not ("usb" or "network" or "wifi" or "wi-fi"))
             throw new ArgumentException("Select usb, network or wifi.");
         var udid = UsbmuxdClient.NormalizeUdid(args.Value("--udid"));
         bool wifi = connection is "wifi" or "wi-fi";
+        if (!wifi && quic) throw new NotSupportedException("QUIC requires --connection-type wifi.");
         if (wifi && udid == null) throw new ArgumentException("Specify --udid for automatic Wi-Fi reconnection.");
         string host = args.Value("--host") ?? "127.0.0.1";
         if (host == "localhost") host = "127.0.0.1";
@@ -44,7 +44,7 @@ internal static class TunnelDaemon
         await ForwardCommand.SignalReadyAsync(ready, token);
         Console.Error.WriteLine($"{connection} tunnel listing at {prefix}");
         var listings = new ConcurrentDictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);
-        var monitor = wifi ? MonitorWifiAsync(udid!, listings, lifetime.Token) :
+        var monitor = wifi ? MonitorWifiAsync(udid!, listings, lifetime.Token, quic, pin) :
             MonitorAsync(mux, udid, connection == "usb" ? UsbmuxdConnectionType.Usb : UsbmuxdConnectionType.Network, listings, lifetime.Token);
         try
         {
@@ -161,7 +161,7 @@ internal static class TunnelDaemon
             ["interface"] = name, ["auxiliary-metadata"] = null, ["origin"] = null
         }];
 
-    private static async Task MonitorWifiAsync(string udid, ConcurrentDictionary<string, object[]> listings, CancellationToken token)
+    private static async Task MonitorWifiAsync(string udid, ConcurrentDictionary<string, object[]> listings, CancellationToken token, bool quic, byte[]? pin)
     {
         var browser = new BonjourClient();
         string? lastError = null, pinned = null;
@@ -181,7 +181,7 @@ internal static class TunnelDaemon
                     {
                         listings[serial] = Listing(name, p);
                         lastError = null;
-                    }, token);
+                    }, token, quic, pin);
                 }
                 finally { listings.TryRemove(serial, out _); }
             }

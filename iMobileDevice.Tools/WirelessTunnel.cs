@@ -35,17 +35,17 @@ internal static class WirelessTunnel
 
     internal static async Task RunAsync(Arguments args, CancellationToken token)
     {
-        if (!string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
-            throw new NotSupportedException("The Wi-Fi tunnel requires a device supporting TCP.");
+        var pin = QuicPacketStream.ParseProtocol(args, out bool quic);
         var device = Select(await new BonjourClient().FindPairedRemoteDevicesAsync(token: token), args.Value("--udid"));
         await RunAsync(device, (name, p) =>
         {
             if (!args.Has("--script-mode")) Console.Error.WriteLine($"Wi-Fi tunnel interface {name}.");
             Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
-        }, token);
+        }, token, quic, pin);
     }
 
-    internal static async Task RunAsync(PairedRemoteEndpoint device, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token)
+    internal static async Task RunAsync(PairedRemoteEndpoint device, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token,
+        bool quic = false, byte[]? pin = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
@@ -55,7 +55,18 @@ internal static class WirelessTunnel
         var key = new byte[32];
         try
         {
-            ushort port = await session.OpenListenerAsync(device.Identifier, key, ct);
+            using var identity = quic ? RSA.Create(2048) : null;
+            ushort port = await session.OpenListenerAsync(device.Identifier, key, ct, identity?.ExportSubjectPublicKeyInfo());
+            if (identity != null)
+            {
+                CryptographicOperations.ZeroMemory(key);
+                var remote = new System.Net.IPEndPoint(System.Net.IPAddress.Parse(device.Address), port);
+                await using var quicStream = new QuicPacketStream(remote, identity, pin);
+                await using var quicTunnel = await CoreDeviceProxyClient.OpenAsync(quicStream, ct, 1420);
+                deadline.CancelAfter(Timeout.InfiniteTimeSpan);
+                await ExternalTunnel.RunAsync(quicTunnel, ready, token);
+                return;
+            }
             await using var socket = await TcpTransport.ConnectAsync(device.Address, port, ct);
             // The TLS engine uses blocking socket I/O. Closing the socket also interrupts a pending read.
             using var stop = ct.Register(socket.Dispose);
@@ -82,25 +93,25 @@ internal static class WirelessTunnel
 
 internal sealed partial class RemotePinSession
 {
-    internal async Task<ushort> OpenListenerAsync(string identifier, byte[] secret, CancellationToken token)
+    internal async Task<ushort> OpenListenerAsync(string identifier, byte[] secret, CancellationToken token, byte[]? quicKey = null)
     {
         await LoadIdentityAsync(identifier, token);
         if (previous?.GetData("peer_public_key") is not { Length: 32 } peerKey)
             throw new InvalidDataException("Missing device public key. Repeat PIN pairing before opening a Wi-Fi tunnel.");
-        return await VerifyAndListenAsync(identifier, peerKey, previous.GetString("peer_identifier"), secret, token);
+        return await VerifyAndListenAsync(identifier, peerKey, previous.GetString("peer_identifier"), secret, token, quicKey);
     }
 
-    internal async Task<ushort> VerifyAndListenAsync(string identifier, byte[] peerKey, string? peerAccount, byte[] secret, CancellationToken token)
+    internal async Task<ushort> VerifyAndListenAsync(string identifier, byte[] peerKey, string? peerAccount, byte[] secret, CancellationToken token, byte[]? quicKey = null)
     {
         await VerifyAsync(identifier, peerKey, peerAccount, secret, token);
         // Each direction has its own key. createListener is the first and only encrypted request.
         using var client = Derive(secret, "ClientEncrypt-main");
         using var server = Derive(secret, "ServerEncrypt-main");
-        var listener = new { key = secret, transportProtocolType = "tcp",
+        var listener = new { key = quicKey ?? secret, transportProtocolType = quicKey == null ? "tcp" : "quic",
             peerConnectionsInfo = new[] { new { owningPID = Environment.ProcessId, owningProcessName = "CoreDeviceService" } } };
         var reply = await FirstRequestAsync(client, server, new { createListener = listener }, token);
         var port = (int?)reply?["createListener"]?["port"];
-        return port is > 0 and <= 65535 ? (ushort)port.Value : throw new InvalidDataException("Device did not provide a TCP listener.");
+        return port is > 0 and <= 65535 ? (ushort)port.Value : throw new InvalidDataException("Device did not provide the requested tunnel listener.");
     }
 
     private async Task VerifyAsync(string identifier, byte[] peerKey, string? peerAccount, byte[] secret, CancellationToken token)
