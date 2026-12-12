@@ -20,5 +20,7 @@
   href: managed-backup.md
 - name: 逻辑采集与离线复核
   href: managed-collection.md
+- name: 无线隧道、原生输入与投屏验收
+  href: managed-input-validation.md
 - name: API Documentation
   href: api/

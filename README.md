@@ -162,6 +162,8 @@ dotnet run -c Release --project iMobileDevice.Tools -- apps afc com.example.app 
 
 `lockdown start-tunnel --script-mode` 输出可供其他进程使用的 `HOST PORT`。`remote rsd-info --rsd HOST PORT` 可直接使用该端点。系统隧道需要网络管理员权限。Linux 使用 TUN 和 iproute2，macOS 使用 utun，Windows 需要与进程架构匹配的官方 Wintun DLL。[Wintun 安装说明](https://www.wintun.net/)
 
+`remote start-tunnel` 和 `remote tunneld` 支持已配对的 Wi-Fi 设备。Universal HID 支持触摸、键盘及连续手势。浏览器和 VNC 投屏默认只读，可在本机显式开启控制。[命令示例与真机验收范围](docs/managed-input-validation.md)
+
 ### `iMobileDevice.Managed` 模块清单
 
 - **`Plist/`**：纯 C# XML 1.0 与二进制 `bplist00` 编解码（支持有符号/无符号 64 位整数、UTF-16BE、Apple 2001 纪元日期、UID）
