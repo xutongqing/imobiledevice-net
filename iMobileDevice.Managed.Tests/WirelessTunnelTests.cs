@@ -120,17 +120,27 @@ public class WirelessTunnelTests
             await tls.Stream.WriteAsync(header, ct);
             await tls.Stream.WriteAsync(parameters, ct);
             byte[] received = new byte[40];
-            await tls.Stream.ReadExactlyAsync(received, ct);
-            Assert.Equal(packet, received);
-            await tls.Stream.WriteAsync(received, ct);
+            for (byte sequence = 0; sequence < 12; sequence++)
+            {
+                await tls.Stream.ReadExactlyAsync(received, ct);
+                Assert.Equal(sequence, received[39]);
+                await tls.Stream.WriteAsync(received, ct);
+            }
         }, ct);
         var transport = new TlsClientProtocol(client.GetStream());
         await Task.Run(() => transport.Connect(new WirelessTunnel.TunnelClient(key.ToArray())), ct);
-        await using var proxy = await CoreDeviceProxyClient.OpenAsync(transport.Stream, ct);
+        await using var proxy = await WirelessTunnel.OpenTlsProxyAsync(transport, ct);
         Assert.Equal(1234, proxy.Parameters.ServerRsdPort);
-        var read = Task.Run(() => proxy.ReadPacketAsync(ct), ct);
-        await proxy.WritePacketAsync(packet, ct);
-        Assert.Equal(packet, await read);
+        // Start the read first on every exchange. Scheduling it on a separate task can hide a
+        // duplex deadlock if the write happens to win the race for Stream's async I/O gate.
+        for (byte sequence = 0; sequence < 12; sequence++)
+        {
+            packet[39] = sequence;
+            var read = proxy.ReadPacketAsync(ct);
+            Assert.False(read.IsCompleted);
+            await proxy.WritePacketAsync(packet, ct);
+            Assert.Equal(packet, await read);
+        }
         await respond;
     }
 

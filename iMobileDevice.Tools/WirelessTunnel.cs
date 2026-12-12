@@ -116,13 +116,43 @@ internal static class WirelessTunnel
             var tls = new TlsClientProtocol(socket);
             await Task.Run(() => tls.Connect(new TunnelClient(key)), ct);
             CryptographicOperations.ZeroMemory(key);
-            await using var proxy = await CoreDeviceProxyClient.OpenAsync(tls.Stream, ct);
+            await using var proxy = await OpenTlsProxyAsync(tls, ct);
             deadline.CancelAfter(Timeout.InfiniteTimeSpan);
             await ExternalTunnel.RunAsync(proxy, ready, token, socket.Dispose);
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
         catch (Exception ex) when (ct.IsCancellationRequested) { throw new TimeoutException("RemotePairing tunnel setup timed out.", ex); }
         finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    internal static Task<CoreDeviceProxyClient> OpenTlsProxyAsync(TlsClientProtocol tls, CancellationToken token) =>
+        CoreDeviceProxyClient.OpenAsync(new DuplexTlsStream(tls.Stream), token);
+
+    // Bouncy Castle's blocking stream inherits Stream's shared async read/write gate.
+    // A queued write must reach the peer even while the reader waits for that peer's response.
+    // CoreDeviceProxyClient serializes writes, and the tunnel owner interrupts I/O by closing the socket.
+    private sealed class DuplexTlsStream(Stream inner) : Stream
+    {
+        public override bool CanRead => inner.CanRead;
+        public override bool CanWrite => inner.CanWrite;
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Flush() => inner.Flush();
+        public override Task FlushAsync(CancellationToken token) => inner.FlushAsync(token);
+        public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, count);
+        public override void Write(byte[] buffer, int offset, int count) => inner.Write(buffer, offset, count);
+        public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken token = default) =>
+            new(Task.Run(() => inner.Read(buffer.Span), token));
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken token = default) =>
+            new(Task.Run(() => inner.Write(buffer.Span), token));
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) inner.Dispose();
+            base.Dispose(disposing);
+        }
     }
 
     internal sealed class TunnelClient(byte[] key) : PskTlsClient(new BcTlsCrypto(new SecureRandom()), [], key)
