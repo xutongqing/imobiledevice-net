@@ -496,7 +496,9 @@ internal static class Program
         string? build, CancellationToken token)
     {
         if (args.Command.EndsWith(" list")) { Json(symbols.Files.Select(f => f.Path)); return; }
-        string? folder = args.Optional;
+        string? folder = args.Optional, marker = null;
+        if (args.Has("--extract") && args.Has("--cache-only")) throw new ArgumentException("Choose --extract or --cache-only.");
+        bool extract = args.Has("--extract") || folder == null && OperatingSystem.IsMacOS() && !args.Has("--cache-only");
         if (folder == null)
         {
             if (string.IsNullOrEmpty(type) || string.IsNullOrEmpty(version)) throw new InvalidDataException("Missing device product or OS version.");
@@ -507,9 +509,16 @@ internal static class Program
             folder = Path.Combine(support, "Symbols");
             if (!args.Has("--force") && File.Exists(Path.Combine(support, ".finalized")) &&
                 Directory.Exists(Path.Combine(folder, "System", "Library", "Frameworks"))) return;
-            Console.Error.WriteLine($"Saving shared caches to {folder}. Xcode framework extraction is pending.");
+            marker = Path.Combine(support, ".finalized");
+            Console.Error.WriteLine($"Saving shared caches to {folder}.");
         }
+        folder = Path.GetFullPath(folder);
+        if (marker != null && extract) File.Delete(marker);
         await symbols.DownloadAsync(folder, args.Has("--force"), token);
+        if (!extract) return;
+        var paths = symbols.Files.Select(f => iMobileDevice.Managed.Backup.BackupStorage.Resolve(folder, f.Path.TrimStart('/')));
+        await DeviceSupport.ExtractAsync(folder, paths, token);
+        if (marker != null) await File.WriteAllTextAsync(marker, "", token);
     }
 
     internal static int TraceFilter(string value)
@@ -524,7 +533,12 @@ internal static class Program
     {
         async Task<KernelTraceClock?> TraceClock()
         {
-            if (lockdown == null) return null;
+            if (lockdown == null)
+            {
+                var before = DateTimeOffset.Now;
+                var measured = await dvt.ReadTraceClockAsync(before, token);
+                return measured with { WallTime = before + (DateTimeOffset.Now - before) / 2 };
+            }
             long offset = (await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token))?.AsInt64() ?? 0;
             var date = await lockdown.GetDateAsync(token);
             return date.ToUnixTimeSeconds() == 0 ? null : await dvt.ReadTraceClockAsync(date.ToOffset(TimeSpan.FromSeconds(offset)), token);
@@ -549,7 +563,7 @@ internal static class Program
                     ulong? tid = args.Value("--tid") is string id ? ulong.Parse(id, CultureInfo.InvariantCulture) : null;
                     await foreach (var e in dvt.WatchKernelEventsAsync(classes, subclasses, tid, token))
                     {
-                        if (args.Toggle("--timestamp", true)) Console.Write($"{TraceProfileCommands.TimeText(e.Timestamp, clock)} ");
+                        if (args.Toggle("--timestamp", true)) Console.Write($"{TraceProfileCommands.TimeText(e.Timestamp, clock, e.WallTime)} ");
                         if (args.Toggle("--event-name", true)) Console.Write($"{(traceNames.TryGetValue(e.EventId, out var label) ? $"{label} (0x{e.EventId:x})" : $"0x{e.EventId:x}"),-58}");
                         if (args.Toggle("--func-qual", true)) Console.Write($"{(e.Qualifier switch { 1 => "DBG_FUNC_START", 2 => "DBG_FUNC_END", 3 => "DBG_FUNC_ALL", _ => "DBG_FUNC_NONE" }),-15}");
                         if (args.Toggle("--show-tid", true)) Console.Write($"0x{e.Thread:x} ");

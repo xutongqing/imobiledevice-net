@@ -4,7 +4,10 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 using System.Text;
 
-public sealed record KernelTraceEvent(ulong Timestamp, ulong Thread, uint EventId, int Qualifier, byte[] Arguments, string? Process, long? Pid);
+public sealed record KernelTraceEvent(ulong Timestamp, ulong Thread, uint EventId, int Qualifier, byte[] Arguments, string? Process, long? Pid)
+{
+    public DateTimeOffset? WallTime { get; init; }
+}
 
 public sealed record KernelTraceClock(DateTimeOffset WallTime, ulong AbsoluteTime, uint Numerator, uint Denominator)
 {
@@ -21,48 +24,21 @@ public sealed partial class DvtClient
         return new(deviceTime, Convert.ToUInt64(info[0]), Convert.ToUInt32(info[1]), Convert.ToUInt32(info[2]));
     }
 
-    /// <summary>Streams 64-bit kdebug v2 events, tracking thread and process names as applications launch.</summary>
+    /// <summary>Streams 64-bit kdebug v2 and v3 events, tracking thread and process names as applications launch.</summary>
     public IAsyncEnumerable<KernelTraceEvent> WatchKernelEventsAsync(IReadOnlyCollection<int> classes, IReadOnlyCollection<int> subclasses,
         ulong? thread = null, CancellationToken token = default) => ReadKernelEventsAsync(classes, subclasses, thread, false, token);
 
     private async IAsyncEnumerable<KernelTraceEvent> ReadKernelEventsAsync(IReadOnlyCollection<int> classes, IReadOnlyCollection<int> subclasses,
         ulong? thread, bool sampleStacks, [EnumeratorCancellation] CancellationToken token)
     {
-        using var initial = new MemoryStream();
-        bool ready = false;
-        var threads = new Dictionary<ulong, long>();
-        var names = new Dictionary<long, string>();
+        var decoder = new KernelTraceDecoder();
+        var threads = decoder.Threads;
+        var names = decoder.Names;
         long? newThreadPid = null, execPid = null;
         await foreach (var block in ReadTraceBlocksAsync(classes, subclasses, sampleStacks, token).ConfigureAwait(false))
         {
-            var bytes = block;
-            int offset = 0;
-            if (!ready)
-            {
-                initial.Write(bytes);
-                if (initial.Length < 8) continue;
-                var header = initial.GetBuffer();
-                if (BinaryPrimitives.ReadUInt32LittleEndian(header) != 0x55aa0200) throw new NotSupportedException("Expected a kdebug v2 trace.");
-                uint count = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4));
-                if (count > 1000000) throw new InvalidDataException("Invalid kdebug thread map size.");
-                const int mapStart = 4 + 4 + 8 + 4 + 4 + 8 + 256;
-                int recordsStart = checked((mapStart + (int)count * 32 + 4095) / 4096 * 4096);
-                if (initial.Length < recordsStart) continue;
-                for (int i = 0; i < count; i++)
-                {
-                    int at = mapStart + i * 32;
-                    ulong tid = BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(at));
-                    long pid = BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(at + 8));
-                    string name = Encoding.UTF8.GetString(header, at + 12, 20).Split('\0')[0];
-                    if (pid == 1 && name == "kernel_task") pid = 0;
-                    threads[tid] = pid; names[pid] = name;
-                }
-                ready = true;
-                bytes = initial.ToArray(); initial.SetLength(0); initial.Capacity = 0;
-                offset = recordsStart;
-            }
-            // Each kperf block starts at a record boundary. A short tail is padding.
-            for (; offset + 64 <= bytes.Length; offset += 64)
+            foreach (var bytes in decoder.Feed(block))
+            for (int offset = 0; offset + 64 <= bytes.Length; offset += 64)
             {
                 ulong timestamp = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset));
                 ulong tid = BinaryPrimitives.ReadUInt64LittleEndian(bytes.AsSpan(offset + 40));
@@ -85,7 +61,7 @@ public sealed partial class DvtClient
                 if ((classes.Count != 0 || subclasses.Count != 0) && !classes.Contains((int)(id >> 24)) && !subclasses.Contains((int)(id >> 16))) continue;
                 long? pidValue = threads.TryGetValue(tid, out var process) ? process : null;
                 yield return new(timestamp, tid, id, (int)(debugId & 3), bytes.AsSpan(offset + 8, 32).ToArray(),
-                    pidValue.HasValue ? names.GetValueOrDefault(pidValue.Value) : null, pidValue);
+                    pidValue.HasValue ? names.GetValueOrDefault(pidValue.Value) : null, pidValue) { WallTime = decoder.Clock?.ConvertTimestamp(timestamp) };
             }
         }
     }

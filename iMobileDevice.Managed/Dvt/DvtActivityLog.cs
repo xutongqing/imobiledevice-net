@@ -171,12 +171,15 @@ internal sealed class ActivityRowDecoder
         var output = new StringBuilder();
         var args = new List<InstrumentLogArgument>();
         if (row.GetValueOrDefault("message") is object?[] items)
+        {
+            var format = new ActivityFormat(Text(row.GetValueOrDefault("format_string")),
+                items.Count(item => item is object?[] { Length: 2 } p && Text(p[0]) != "narrative-text"));
             foreach (var item in items)
             {
                 if (item is not object?[] { Length: 2 } pair) continue;
                 string type = Text(pair[0]);
                 object? data = pair[1];
-                if (type == "narrative-text") { output.Append(Text(data)); continue; }
+                if (type == "narrative-text") { output.Append(Text(data).Replace("%%", "%")); continue; }
                 object? value = data == null || type == "private" ? null : type switch {
                     "string" => Text(data), "data" or "uuid" => BinaryValue(type, data),
                     _ when type.Contains("decimal") => BitConverter.UInt64BitsToDouble(Number(data)),
@@ -184,9 +187,9 @@ internal sealed class ActivityRowDecoder
                 };
                 if (value is double d && !double.IsFinite(d)) value = d.ToString(CultureInfo.InvariantCulture);
                 args.Add(new(type, value));
-                output.Append(value == null ? "<private>" : value is ulong n && (type.Contains("hex") || type == "address")
-                    ? $"0x{n:x}" : Convert.ToString(value, CultureInfo.InvariantCulture));
+                output.Append(format.Render(type, value));
             }
+        }
         var now = DateTimeOffset.Now;
         if (secondsPerTick > 0 && row.GetValueOrDefault("time") is byte[] time)
         {

@@ -4,7 +4,10 @@ using System.Buffers.Binary;
 using System.Runtime.CompilerServices;
 
 public sealed record KernelStackFrame(ulong Address, Guid? ImageId, ulong? Offset);
-public sealed record KernelUserStack(ulong Timestamp, ulong Thread, long? ProcessId, string? Process, IReadOnlyList<KernelStackFrame> Frames);
+public sealed record KernelUserStack(ulong Timestamp, ulong Thread, long? ProcessId, string? Process, IReadOnlyList<KernelStackFrame> Frames)
+{
+    public DateTimeOffset? WallTime { get; init; }
+}
 
 public sealed partial class DvtClient
 {
@@ -23,6 +26,7 @@ public sealed partial class DvtClient
         var images = new Dictionary<long, SortedList<ulong, Guid>>();
         await foreach (var e in ReadKernelEventsAsync([], [], null, true, token).ConfigureAwait(false))
         {
+            if (e.EventId == 0x07020008) { samples.Clear(); images.Clear(); continue; }
             if (e.EventId is 0x1f050000 or 0x1f050014 && e.Pid is long imagePid)
             {
                 if (!images.TryGetValue(imagePid, out var map)) images[imagePid] = map = new();
@@ -59,7 +63,7 @@ public sealed partial class DvtClient
                 var map = e.Pid is long pid ? images.GetValueOrDefault(pid) : null;
                 var frames = sample.Addresses.Select(address => ResolveFrame(map, address)).ToArray();
                 var start = sample.Start;
-                yield return new(start.Timestamp, start.Thread, start.Pid, start.Process, frames);
+                yield return new(start.Timestamp, start.Thread, start.Pid, start.Process, frames) { WallTime = start.WallTime };
             }
         }
     }

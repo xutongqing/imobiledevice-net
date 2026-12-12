@@ -87,8 +87,10 @@ internal static class StackshotReader
     {
         0x31 => "dyld_load_info", 0x32 => "mach_timebase_info", 0x33 => "mach_absolute_time", 0x35 => "usecs_since_epoch",
         0x905 => "task_snapshot", 0x906 => "thread_snapshot", 0x907 => "donating_pids", 0x908 => "shared_cache_dyld_load_info",
-        0x909 => "pth_name", 0x90e => "boot_args", 0x90f => "osversion", 0x910 => "kernel_page_size", 0x911 => "jetsam_level",
-        0x914 => "kernel_stack_frames", 0x916 => "user_stack_frames", 0x919 => "cpu_times", 0x91a => "stackshot_duration",
+        0x909 => "pth_name", 0x90a or 0x90b => "kernel_stack_frames", 0x90c or 0x90d => "user_stack_frames",
+        0x912 => "delta_since_timestamp", 0x917 => "nonrunnable_tids", 0x918 => "nonrunnable_tasks",
+         0x90e => "boot_args", 0x90f => "osversion", 0x910 => "kernel_page_size", 0x911 => "jetsam_level",
+        0x913 or 0x914 => "kernel_stack_frames", 0x915 or 0x916 => "user_stack_frames", 0x919 => "cpu_times", 0x91a => "stackshot_duration",
         0x91c => "kernelcache_load_info", 0x91f => "thread_group", 0x921 => "jetsam_coalition", 0x922 => "thread_policy_version",
         0x928 => "dispatch_queue_label", 0x92a => "task_cpu_architecture", 0x92e => "dyld_load_info_text_exec", 0x933 => "user_async_stack_lr",
         _ => null
@@ -118,6 +120,9 @@ internal static class StackshotReader
                 if (type == 0x908 && raw.Length >= 32) map["imageSlidBaseAddress"] = U64(r.Take(8));
                 break;
             case 0x32: r.Ints(map, ["numer", "denom"]); break;
+            case 0x90a or 0x90c: map["lr"] = (ulong)U32(r.Take(4)); map["fp"] = (ulong)U32(r.Take(4)); break;
+            case 0x90b or 0x90d: map["lr"] = U64(r.Take(8)); map["fp"] = U64(r.Take(8)); break;
+            case 0x913 or 0x915: map["lr"] = (ulong)U32(raw); break;
             case 0x914 or 0x916 or 0x933: map["lr"] = U64(raw); break;
             case 0x919: r.Longs(map, ["user_usec", "system_usec", "runnable_usec"]); break;
             case 0x91a: r.Longs(map, ["stackshot_duration", "stackshot_duration_outer"]); break;

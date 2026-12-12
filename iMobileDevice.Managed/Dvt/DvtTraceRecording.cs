@@ -57,7 +57,7 @@ public sealed partial class DvtClient
                     && status.TryGetValue("status", out var code) && Convert.ToInt64(code) != 0) throw new IOException($"Instruments: {notice}");
                 if (payload is not byte[] data || data.Length < 4) continue;
                 uint magic = BinaryPrimitives.ReadUInt32LittleEndian(data);
-                if (stackshotOnly && magic == 0x55aa0200) throw new IOException("The device produced a kdebug trace before a stackshot.");
+                if (stackshotOnly && magic is 0x55aa0200 or 0x55aa0300) throw new IOException("The device produced a kdebug trace before a stackshot.");
                 if (stackshotOnly != (magic == 0x59a25807)) continue;
                 yield return data;
             }
