@@ -103,7 +103,7 @@ internal static class VncDisplay
             title.CopyTo(hello, 24);
             await net.WriteAsync(hello, ct);
             bool resize = false, hextile = false;
-            string? previousText = null;
+            var cutText = new VncClipboard();
             long nextPoll = 0;
             Task play = audio ? MirrorAudio.PlayAsync(device, sessionId, null, session.Token) : Task.CompletedTask;
             Task produce = Pump(), serve = Respond();
@@ -132,13 +132,16 @@ internal static class VncDisplay
                             int count = BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(1));
                             var encodings = await Read(count * 4); resize = false;
                             hextile = false;
+                            cutText.Extended = false;
                             bool chosen = false;
                             for (int i = 0; i < encodings.Length; i += 4)
                             {
                                 int encoding = BinaryPrimitives.ReadInt32BigEndian(encodings.AsSpan(i));
                                 resize |= encoding == -223;
+                                cutText.Extended |= clipboard && encoding == VncClipboard.EncodingId;
                                 if (!chosen && encoding is 0 or 5) { chosen = true; hextile = encoding == 5; }
                             }
+                            if (cutText.Extended) await net.WriteAsync(cutText.Capabilities(), session.Token);
                             break;
                         case 3:
                             var request = await Read(9);
@@ -146,15 +149,7 @@ internal static class VncDisplay
                             {
                                 nextPoll = Environment.TickCount64 + 1000;
                                 string? text = await device.Pasteboard.GetTextAsync(token: session.Token);
-                                if (text != null && text != previousText && text.Length <= 1048576 && text.All(c => c <= 255))
-                                {
-                                    previousText = text;
-                                    var payload = new byte[text.Length + 8];
-                                    payload[0] = 3;
-                                    BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(4), text.Length);
-                                    Encoding.Latin1.GetBytes(text, payload.AsSpan(8));
-                                    await net.WriteAsync(payload, session.Token);
-                                }
+                                if (cutText.Publish(text) is byte[] update) await net.WriteAsync(update, session.Token);
                             }
                             var frame = Volatile.Read(ref latest);
                             if (request[0] != 0 && ReferenceEquals(frame, lastSent))
@@ -194,12 +189,14 @@ internal static class VncDisplay
                         case 6:
                             var cut = await Read(7);
                             int length = BinaryPrimitives.ReadInt32BigEndian(cut.AsSpan(3));
-                            if (length is < 0 or > 1048576) throw new InvalidDataException("Unsupported clipboard message.");
-                            var content = await Read(length);
+                            if (length < -VncClipboard.Limit - 4096 || length > VncClipboard.Limit)
+                                throw new InvalidDataException("Unsupported clipboard message.");
+                            var content = await Read(Math.Abs(length));
                             if (clipboard)
                             {
-                                previousText = Encoding.Latin1.GetString(content);
-                                await device.Pasteboard.SetTextAsync(previousText, token: session.Token);
+                                var (value, reply) = cutText.Accept(length < 0, content);
+                                if (reply != null) await net.WriteAsync(reply, session.Token);
+                                if (value != null) await device.Pasteboard.SetTextAsync(value, token: session.Token);
                             }
                             break;
                         default: throw new InvalidDataException($"Unsupported RFB client message {code[0]}.");

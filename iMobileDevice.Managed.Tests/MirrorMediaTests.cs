@@ -40,9 +40,25 @@ public class MirrorMediaTests
     }
 
     [Fact]
+    public void ExtendedClipboardRoundTripsUtf8WithoutEchoingUpdates()
+    {
+        const string text = "镜像\n剪贴板 😀";
+        var source = new VncClipboard { Extended = true };
+        var sink = new VncClipboard { Extended = true };
+        Assert.Equal(-8, ReadInt32BigEndian(source.Capabilities().AsSpan(4)));
+        var notify = source.Publish(text)!;
+        var request = sink.Accept(true, notify[8..]).Response!;
+        var reply = source.Accept(true, request[8..]).Response!;
+        Assert.Equal(text, sink.Accept(true, reply[8..]).Value);
+        Assert.Null(sink.Publish(text));
+        Assert.Null(new VncClipboard().Publish(text));
+        Assert.Throws<InvalidDataException>(() => new VncClipboard().Accept(true, reply[8..]));
+        Assert.Null(source.Publish(new string('a', VncClipboard.Limit + 1)));
+    }
+
+    [MacHostFact]
     public void AppleAudioConverterAcceptsMirrorConfiguration()
     {
-        if (!OperatingSystem.IsMacOS()) return;
         using var decoder = new AudioDecoder();
         // 100 ms of a 440 Hz tone encoded by AudioToolbox. Each AU has a little-endian size.
         using var sample = new BinaryReader(new MemoryStream(Convert.FromBase64String(

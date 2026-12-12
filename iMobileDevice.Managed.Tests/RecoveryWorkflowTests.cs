@@ -26,10 +26,10 @@ public class RecoveryWorkflowTests
         Assert.False(MacRecovery.MatchesPowerPort(hpm, 250));
     }
 
-    [Fact]
+    [MacHostFact]
     public async Task MacRegistryCanBeParsedWithoutOpeningADevice()
     {
-        if (OperatingSystem.IsMacOS()) await MacRecovery.ListAsync(default);
+        await MacRecovery.ListAsync(default);
     }
 
     [Fact]

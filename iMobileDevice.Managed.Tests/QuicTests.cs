@@ -30,10 +30,9 @@ public class QuicTests
     private static extern nint quiche_accept(byte[] id, nuint length, nint original, nuint originalLength, nint local, int localSize,
         nint peer, int peerSize, nint config);
 
-    [Fact]
+    [QuicheFact]
     public async Task NativeQuicStreamAndDatagramsOnLoopback()
     {
-        if (Environment.GetEnvironmentVariable("IMOBILEDEVICE_TEST_QUIC") != "1") return;
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         using var server = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
