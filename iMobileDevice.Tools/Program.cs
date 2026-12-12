@@ -498,7 +498,7 @@ internal static class Program
         }
         if (args.Command == "webinspector shell")
         {
-            Console.Error.WriteLine("Safari automation supports NavigateAsync, WindowsAsync, FindAsync, ClickAsync, SendKeysAsync, ExecuteAsync, ScreenshotAsync and CommandAsync.");
+            Console.Error.WriteLine("Safari automation supports NavigateAsync, WindowsAsync, FindElementAsync, FindElementsAsync, PerformActionsAsync, SendKeysAsync, ExecuteAsync, ScreenshotAsync and CommandAsync.");
             await WebInspectorPages.RunSafariSessionAsync(stream, window, ServiceShell.RunAsync, token);
             return;
         }

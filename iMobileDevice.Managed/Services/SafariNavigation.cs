@@ -112,7 +112,7 @@ public static partial class WebInspectorPages
             var created = await Command("createBrowsingContext", new { }, startup.Token).ConfigureAwait(false);
             handle = (string?)created?["handle"] ?? throw new IOException("Safari did not return a browsing context.");
             startup.CancelAfter(Timeout.InfiniteTimeSpan);
-            await using var browser = new SafariBrowser(handle, Command);
+            await using var browser = new SafariBrowser(handle, Command, session);
             await run(browser, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested && startup.IsCancellationRequested)
@@ -137,7 +137,7 @@ public static partial class WebInspectorPages
 internal sealed class SafariCommandException(string message) : IOException(message);
 
 /// <summary>Navigation and viewport capture within a Safari Remote Automation browsing context.</summary>
-public sealed class SafariBrowser : IAsyncDisposable
+public sealed partial class SafariBrowser : IAsyncDisposable
 {
     private string handle;
     private readonly Func<string, object, CancellationToken, Task<JsonNode?>> send;
@@ -146,8 +146,9 @@ public sealed class SafariBrowser : IAsyncDisposable
     private readonly CancellationToken sessionToken;
     private int closed;
 
-    internal SafariBrowser(string handle, Func<string, object, CancellationToken, Task<JsonNode?>> send)
+    internal SafariBrowser(string handle, Func<string, object, CancellationToken, Task<JsonNode?>> send, string session = "test")
     {
+        nodeKey = "session-node-" + session;
         this.handle = handle;
         this.send = send;
         sessionToken = lifetime.Token;
@@ -250,7 +251,7 @@ public sealed class SafariBrowser : IAsyncDisposable
 
     public Task<JsonNode?> LayoutAsync(string node, bool scrollIntoView = true, CancellationToken token = default) =>
         InvokeAsync("computeElementLayout", new { browsingContextHandle = handle, frameHandle = frame, nodeHandle = node,
-            scrollIntoViewIfNeeded = scrollIntoView, coordinateSystem = "Viewport" }, token);
+            scrollIntoViewIfNeeded = scrollIntoView, coordinateSystem = "LayoutViewport" }, token);
     public Task SelectOptionAsync(string node, CancellationToken token = default) =>
         InvokeAsync("selectOptionElement", new { browsingContextHandle = handle, frameHandle = frame, nodeHandle = node }, token);
     public Task SetPromptAsync(string text, CancellationToken token = default) =>
@@ -272,7 +273,7 @@ public sealed class SafariBrowser : IAsyncDisposable
     public Task RespondToDialogAsync(bool accept, CancellationToken token = default) =>
         InvokeAsync(accept ? "acceptCurrentJavaScriptDialog" : "dismissCurrentJavaScriptDialog", new { browsingContextHandle = handle }, token);
     public Task SendKeysAsync(string text, CancellationToken token = default) =>
-        InvokeAsync("performKeyboardInteractions", new { handle, interactions = new[] { new { type = "InsertByKey", text } } }, token);
+        InvokeAsync("performKeyboardInteractions", new { handle, interactions = KeyEvents(text) }, token);
     public Task ClickAsync(int x, int y, CancellationToken token = default) =>
         InvokeAsync("performMouseInteraction", new { handle, position = new { x, y }, button = "Left", interaction = "SingleClick", modifiers = Array.Empty<string>() }, token);
 
@@ -280,7 +281,7 @@ public sealed class SafariBrowser : IAsyncDisposable
     {
         var result = await InvokeAsync("evaluateJavaScriptFunction", new {
             browsingContextHandle = handle, frameHandle = frame, function = "function(){\n" + script + "\n}",
-            arguments = arguments.Select(a => JsonSerializer.Serialize(a)).ToArray()
+            arguments = SerializeArguments(arguments)
         }, token).ConfigureAwait(false);
         return JsonNode.Parse((string?)result?["result"] ?? "null");
     }
