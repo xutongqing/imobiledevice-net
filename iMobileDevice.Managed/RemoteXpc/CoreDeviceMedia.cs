@@ -58,15 +58,39 @@ public sealed partial class CoreDeviceClient
     public IAsyncEnumerable<ReadOnlyMemory<byte>> WatchDisplayPacketsAsync(long? displayId = null, CancellationToken token = default) =>
         ReceiveMediaAsync(true, null, displayId, 0, token);
 
+    internal CoreDevicePasteboard Pasteboard => new(rsd);
+
+    internal IAsyncEnumerable<ReadOnlyMemory<byte>> MirrorPacketsAsync(bool video, long? display, Guid session, CancellationToken token) =>
+        ReceiveMediaAsync(video, null, display, 0, token, session);
+
+    internal static byte[] ReceiverReport(uint local, uint remote, uint highest)
+    {
+        var bytes = new byte[52];
+        bytes[0] = 0x81; bytes[1] = 201; bytes[3] = 7;
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(4), local);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(8), remote);
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(16), highest);
+        bytes[32] = 0x81; bytes[33] = 202; bytes[35] = 4;
+        BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(36), local);
+        bytes[40] = 1; bytes[41] = 7;
+        "imobile"u8.CopyTo(bytes.AsSpan(42));
+        return bytes;
+    }
+
     private async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveMediaAsync(bool video, TimeSpan? duration, long? displayId, ushort port,
-        [EnumeratorCancellation] CancellationToken token)
+        [EnumeratorCancellation] CancellationToken token, Guid? sharedSession = null)
     {
         var peer = rsd.PeerAddress ?? throw new IOException("RSD did not supply a peer address.");
         var address = IPAddress.TryParse(peer, out var ip) ? ip :
             (await Dns.GetHostAddressesAsync(peer, token).ConfigureAwait(false)).First(a => a.AddressFamily == AddressFamily.InterNetworkV6);
         long id = video ? displayId ?? await ActiveDisplayAsync(token).ConfigureAwait(false) : 0;
         using var receiver = rsd.Tunnel?.BindMediaReceiver(port) ?? new MediaDatagramReceiver(address, port);
-        await StartMediaAsync(video, receiver.Local.Address.ToString(), (ushort)receiver.Local.Port, address.ToString(), id, Guid.NewGuid(), token).ConfigureAwait(false);
+        var answer = await StartMediaAsync(video, receiver.Local.Address.ToString(), (ushort)receiver.Local.Port, address.ToString(), id, sharedSession ?? Guid.NewGuid(), token).ConfigureAwait(false);
+        var config = ((answer as Map)?.GetValueOrDefault("connection") as Map)?.GetValueOrDefault("streamConfig") as Map;
+        uint Field(string key) => uint.TryParse(config?.GetValueOrDefault(key)?.ToString(), out var value) ? value : 0;
+        uint portNumber = Field("SourcePort"), local = Field("RemoteSSRC"), remote = Field("LocalSSRC"), highest = 0;
+        long lastReport = Environment.TickCount64;
+        bool first = true;
         try
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -76,15 +100,35 @@ public sealed partial class CoreDeviceClient
                 ReadOnlyMemory<byte> data;
                 try { data = await receiver.ReceiveAsync(deadline.Token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested) { break; }
+                if (data.Length >= 12 && portNumber is > 0 and <= 65535 && local != 0 && remote != 0 &&
+                    data.Span[0] >> 6 == 2 && (data.Span[1] & 127) is not (>= 64 and <= 95))
+                {
+                    ushort seq = BinaryPrimitives.ReadUInt16BigEndian(data.Span[2..]);
+                    if (first) { highest = seq; first = false; }
+                    else
+                    {
+                        ushort delta = unchecked((ushort)(seq - highest));
+                        if (delta < 32768) highest += delta;
+                    }
+                    if (Environment.TickCount64 - lastReport >= 1000)
+                    {
+                        await receiver.ReportAsync((ushort)portNumber, ReceiverReport(local, remote, highest), token).ConfigureAwait(false);
+                        lastReport = Environment.TickCount64;
+                    }
+                }
                 yield return data;
             }
             token.ThrowIfCancellationRequested();
         }
         finally
         {
-            using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-            try { await InvokeAsync("displayservice", "stopmediastream", new() { ["stopAll"] = true }, cleanup.Token, "mediastreamstop").ConfigureAwait(false); }
-            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or NotSupportedException) { }
+            // Only the video owner stops the shared mirror session.
+            if (sharedSession == null || video)
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try { await InvokeAsync("displayservice", "stopmediastream", new() { ["stopAll"] = true }, cleanup.Token, "mediastreamstop").ConfigureAwait(false); }
+                catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or NotSupportedException) { }
+            }
         }
     }
 }

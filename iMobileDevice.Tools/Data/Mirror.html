@@ -13,7 +13,7 @@ main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
 img{max-width:100%;max-height:100%;user-select:none;-webkit-user-select:none;touch-action:none}
 button{background:#31393e;color:inherit;border:1px solid #505a61;border-radius:6px;padding:6px 10px;cursor:pointer}
 </style>
-<header><strong>Device display</strong><span id="state">View only</span><button id="full">Full screen</button></header>
+<header><strong>Device display</strong><span id="state">View only</span><button hidden id="audio">Enable sound</button><button id="full">Full screen</button></header>
 <main><img id="screen" draggable="false" alt="Connecting to the device"></main>
 <script>
 const display=document.getElementById('screen'), state=document.getElementById('state');
@@ -21,7 +21,48 @@ const ticket="__TICKET__";
 display.src='/stream.mjpg'+(ticket?'?viewer='+ticket:'');
 document.getElementById('full').onclick=()=>display.requestFullscreen?.();
 display.onerror=()=>{state.textContent='Stream ended. Reload to reconnect.'};
-if(ticket){
+if(__AUDIO__){
+  const button=document.getElementById('audio');
+  button.hidden=false;
+  let ctx,gain;
+  button.onclick=async()=>{
+    if(gain){
+      gain.gain.value=gain.gain.value?0:1;
+      button.textContent=gain.gain.value?'Mute':'Unmute';
+      return;
+    }
+    try{
+      ctx=new AudioContext();
+      gain=ctx.createGain(); gain.connect(ctx.destination);
+      await ctx.resume();
+      button.textContent='Mute';
+      const response=await fetch('/audio.pcm',{headers:{'X-Viewer':ticket}});
+      if(!response.ok)throw new Error('Audio unavailable');
+      let next=0,tail=new Uint8Array(0);
+      const reader=response.body.getReader();
+      for(;;){
+        const {done,value}=await reader.read();
+        if(done)break;
+        const bytes=new Uint8Array(tail.length+value.length);
+        bytes.set(tail);bytes.set(value,tail.length);
+        const frames=Math.floor(bytes.length/4);
+        tail=bytes.slice(frames*4);
+        if(!frames||next>ctx.currentTime+0.25)continue;
+        const pcm=new DataView(bytes.buffer),buffer=ctx.createBuffer(2,frames,48000);
+        for(let c=0;c<2;c++){
+          const channel=buffer.getChannelData(c);
+          for(let i=0;i<frames;i++)channel[i]=pcm.getInt16(4*i+2*c,true)/32768;
+        }
+        const source=ctx.createBufferSource();
+        source.buffer=buffer;source.connect(gain);
+        if(next<ctx.currentTime)next=ctx.currentTime+0.04;
+        source.start(next);next+=buffer.duration;
+      }
+    }catch(e){console.warn(e)}
+    finally{gain=null;button.textContent='Retry sound';await ctx?.close()}
+  };
+}
+if(__CONTROL__&&ticket){
   state.textContent='Touch and keyboard enabled';
   display.style.cursor='crosshair';
   let sending=false, pointer=null, last, queue=[];

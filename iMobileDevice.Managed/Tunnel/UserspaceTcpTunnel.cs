@@ -53,7 +53,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
         {
             ushort port = requested != 0 ? requested : (ushort)((Interlocked.Increment(ref nextEphemeralPort) & 0x7fff) | 0x8000);
             var receiver = new MediaDatagramReceiver(new IPEndPoint(Parameters.ClientAddress, port), Parameters.ServerAddress,
-                () => mediaPorts.TryRemove(port, out _));
+                () => mediaPorts.TryRemove(port, out _), (to, data, ct) => SendMediaAsync(port, to, data, ct));
             if (mediaPorts.TryAdd(port, receiver))
             {
                 if (pumpTask.IsCompleted) { receiver.Dispose(); throw new EndOfStreamException("Device tunnel closed."); }
@@ -91,6 +91,26 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
     internal void Unregister(ushort localPort, ushort remotePort)
     {
         connections.TryRemove((localPort, remotePort), out _);
+    }
+
+    private Task SendMediaAsync(ushort source, ushort destination, byte[] data, CancellationToken token)
+    {
+        ushort length = checked((ushort)(data.Length + 8));
+        byte[] packet = new byte[40 + length];
+        packet[0] = 0x60;
+        BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(4), length);
+        packet[6] = 17;
+        packet[7] = 64;
+        clientAddrBytes.CopyTo(packet, 8);
+        serverAddrBytes.CopyTo(packet, 24);
+        var udp = packet.AsSpan(40);
+        BinaryPrimitives.WriteUInt16BigEndian(udp, source);
+        BinaryPrimitives.WriteUInt16BigEndian(udp[2..], destination);
+        BinaryPrimitives.WriteUInt16BigEndian(udp[4..], length);
+        data.CopyTo(udp[8..]);
+        ushort checksum = ComputeIpv6TcpChecksum(clientAddrBytes, serverAddrBytes, udp, 17);
+        BinaryPrimitives.WriteUInt16BigEndian(udp[6..], checksum == 0 ? ushort.MaxValue : checksum);
+        return proxy.WritePacketAsync(packet, token);
     }
 
     internal Task SendTcpSegmentAsync(
@@ -223,7 +243,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
         }
     }
 
-    internal static ushort ComputeIpv6TcpChecksum(ReadOnlySpan<byte> srcAddr, ReadOnlySpan<byte> dstAddr, ReadOnlySpan<byte> tcpSegment)
+    internal static ushort ComputeIpv6TcpChecksum(ReadOnlySpan<byte> srcAddr, ReadOnlySpan<byte> dstAddr, ReadOnlySpan<byte> tcpSegment, byte protocol = NextHeaderTcp)
     {
         uint sum = 0;
         AddChecksumWords(ref sum, srcAddr);
@@ -234,7 +254,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
         pseudoTail[4] = 0;
         pseudoTail[5] = 0;
         pseudoTail[6] = 0;
-        pseudoTail[7] = NextHeaderTcp;
+        pseudoTail[7] = protocol;
         AddChecksumWords(ref sum, pseudoTail);
         AddChecksumWords(ref sum, tcpSegment);
 

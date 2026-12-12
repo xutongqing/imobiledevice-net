@@ -9,6 +9,12 @@ internal sealed class MediaDatagramReceiver : IDisposable
     private readonly UdpClient? udp;
     private readonly Channel<ReadOnlyMemory<byte>>? queue;
     private readonly Action? release;
+    private readonly Func<ushort, byte[], CancellationToken, Task>? send;
+    internal async Task ReportAsync(ushort port, byte[] report, CancellationToken token)
+    {
+        if (send != null) await send(port, report, token).ConfigureAwait(false);
+        else if (udp != null) await udp.SendAsync(report, new IPEndPoint(peer, port), token).ConfigureAwait(false);
+    }
     private readonly IPAddress peer;
     private int disposed;
     internal IPEndPoint Local { get; }
@@ -24,11 +30,12 @@ internal sealed class MediaDatagramReceiver : IDisposable
         catch { udp.Dispose(); throw; }
     }
 
-    internal MediaDatagramReceiver(IPEndPoint local, IPAddress peer, Action release)
+    internal MediaDatagramReceiver(IPEndPoint local, IPAddress peer, Action release, Func<ushort, byte[], CancellationToken, Task>? send = null)
     {
         Local = local;
         this.peer = peer;
         this.release = release;
+        this.send = send;
         queue = Channel.CreateBounded<ReadOnlyMemory<byte>>(new BoundedChannelOptions(2048) {
             SingleWriter = true, SingleReader = true, FullMode = BoundedChannelFullMode.DropOldest });
     }

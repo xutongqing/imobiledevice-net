@@ -23,7 +23,11 @@ internal static class DisplayMirror
         bool control = args.Has("--control");
         if (control && !IPAddress.IsLoopback(address))
             throw new ArgumentException("Display control requires a loopback --bind address.");
-        if (web) await ServeWebAsync(address, port, password, device, display, control, token);
+        bool lowLatency = args.Has("--low-latency"), clipboard = args.Has("--share-clipboard");
+        if (clipboard && !control) throw new ArgumentException("--share-clipboard requires --control on loopback.");
+        if (args.Has("--audio") && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("VNC audio requires macOS and ffplay.");
+        if (web) await ServeWebAsync(address, port, password, device, display, control, token,
+            OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency);
         else
         {
             var listener = new TcpListener(address, port);
@@ -35,7 +39,7 @@ internal static class DisplayMirror
                 {
                     using var client = await listener.AcceptTcpClientAsync(token);
                     client.NoDelay = true;
-                    try { await VncDisplay.ServeAsync(client.GetStream(), password, device, display, token, control); }
+                    try { await VncDisplay.ServeAsync(client.GetStream(), password, device, display, token, control, args.Has("--audio"), clipboard, lowLatency); }
                     catch (Exception e) when (e is IOException or SocketException or InvalidDataException) { Console.Error.WriteLine(e.Message); }
                 }
             }
@@ -46,7 +50,8 @@ internal static class DisplayMirror
     internal static bool AcceptInput(Uri server, string? origin, string? active, string? viewer) =>
         active is { Length: 32 } && viewer == active && origin == server.GetLeftPart(UriPartial.Authority);
 
-    internal static async Task ServeWebAsync(IPAddress address, int port, string? password, CoreDeviceClient device, long? display, bool control, CancellationToken token)
+    internal static async Task ServeWebAsync(IPAddress address, int port, string? password, CoreDeviceClient device, long? display, bool control, CancellationToken token,
+        bool audio = false, bool lowLatency = false)
     {
         using var server = new HttpListener();
         bool wildcard = address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
@@ -57,7 +62,9 @@ internal static class DisplayMirror
         using var end = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var html = new StreamReader(typeof(DisplayMirror).Assembly.GetManifestResourceStream("Mirror.html")!);
         string page = await html.ReadToEndAsync(token);
-        Task? viewer = null;
+        Task? viewer = null, sound = null;
+        Guid session = default;
+        CancellationTokenSource? viewerLifetime = null;
         MirrorInput? input = null;
         string? active = null, pending = null;
         try
@@ -98,13 +105,26 @@ internal static class DisplayMirror
                             { response.StatusCode = 503; }
                         }
                     }
+                    else if (audio && request.HttpMethod == "GET" && request.Url?.AbsolutePath == "/audio.pcm")
+                    {
+                        if (viewer is not { IsCompleted: false } || active == null || request.Headers["X-Viewer"] != active)
+                            response.StatusCode = 403;
+                        else if (sound is { IsCompleted: false }) response.StatusCode = 409;
+                        else
+                        {
+                            response.ContentType = "application/octet-stream";
+                            response.SendChunked = true;
+                            sound = SendAudioAsync(response, session, viewerLifetime!.Token);
+                            continue;
+                        }
+                    }
                     else if (request.HttpMethod != "GET") response.StatusCode = 405;
                     else if (request.Url?.AbsolutePath == "/")
                     {
                         response.ContentType = "text/html; charset=utf-8";
-                        string ticket = control ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : "";
+                        string ticket = control || audio ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : "";
                         pending = ticket;
-                        byte[] body = Encoding.UTF8.GetBytes(page.Replace("__TICKET__", ticket));
+                        byte[] body = Encoding.UTF8.GetBytes(page.Replace("__TICKET__", ticket).Replace("__CONTROL__", control ? "true" : "false").Replace("__AUDIO__", audio ? "true" : "false"));
                         response.ContentLength64 = body.Length;
                         await response.OutputStream.WriteAsync(body, token);
                     }
@@ -113,10 +133,13 @@ internal static class DisplayMirror
                         if (viewer is { IsCompleted: false }) response.StatusCode = 409;
                         else
                         {
-                            active = control && pending == request.QueryString["viewer"] ? pending : null;
+                            active = (control || audio) && pending == request.QueryString["viewer"] ? pending : null;
                             pending = null;
-                            input = active is { Length: 32 } ? MirrorInput.Create(device, display) : null;
-                            viewer = SendVideoAsync(response, input);
+                            input = control && active is { Length: 32 } ? MirrorInput.Create(device, display) : null;
+                            viewerLifetime?.Dispose();
+                            viewerLifetime = CancellationTokenSource.CreateLinkedTokenSource(end.Token);
+                            session = Guid.NewGuid();
+                            viewer = SendVideoAsync(response, input, session, viewerLifetime);
                             continue;
                         }
                     }
@@ -130,9 +153,17 @@ internal static class DisplayMirror
         {
             end.Cancel(); server.Stop();
             if (viewer != null) await viewer;
+            if (sound != null) await sound;
+            viewerLifetime?.Dispose();
         }
 
-        async Task SendVideoAsync(HttpListenerResponse response, MirrorInput? controls)
+        async Task SendAudioAsync(HttpListenerResponse response, Guid id, CancellationToken ct)
+        {
+            try { await MirrorAudio.PlayAsync(device, id, response.OutputStream, ct); }
+            finally { response.Abort(); }
+        }
+
+        async Task SendVideoAsync(HttpListenerResponse response, MirrorInput? controls, Guid id, CancellationTokenSource lifetime)
         {
             try
             {
@@ -142,11 +173,11 @@ internal static class DisplayMirror
                 {
                     await using var inputSession = controls;
                     await frames.CopyToAsync(response.OutputStream, ct);
-                }, end.Token);
+                }, lifetime.Token, id, lowLatency);
             }
             catch (Exception e) when (!end.IsCancellationRequested) { Console.Error.WriteLine($"Display stream ended: {e.Message}"); }
             catch (OperationCanceledException) when (end.IsCancellationRequested) { }
-            finally { response.Abort(); }
+            finally { lifetime.Cancel(); response.Abort(); }
         }
     }
 
@@ -159,9 +190,10 @@ internal static class DisplayMirror
         return colon >= 0 && CryptographicOperations.FixedTimeEquals(credentials.AsSpan(colon + 1), Encoding.UTF8.GetBytes(password));
     }
 
-    internal static async Task WithDecoderAsync(CoreDeviceClient device, long? display, bool jpeg, Func<Stream, CancellationToken, Task> consume, CancellationToken token)
+    internal static async Task WithDecoderAsync(CoreDeviceClient device, long? display, bool jpeg, Func<Stream, CancellationToken, Task> consume, CancellationToken token, Guid id, bool lowLatency)
     {
         var start = new ProcessStartInfo("ffmpeg") { UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true };
+        if (lowLatency) { start.ArgumentList.Add("-flags"); start.ArgumentList.Add("+low_delay"); }
         foreach (var option in new[] { "-nostdin", "-hide_banner", "-loglevel", "error", "-probesize", "32", "-analyzeduration", "0",
             "-threads", "1", "-f", "hevc", "-i", "pipe:0", "-an", "-vcodec", jpeg ? "mjpeg" : "ppm", "-f", jpeg ? "mpjpeg" : "image2pipe" })
             start.ArgumentList.Add(option);
@@ -189,7 +221,7 @@ internal static class DisplayMirror
 
         async Task Feed()
         {
-            try { await DisplayVideo.WriteHevcAsync(device, process.StandardInput.BaseStream, display, end.Token); }
+            try { await DisplayVideo.WriteHevcAsync(device, process.StandardInput.BaseStream, display, id, end.Token); }
             finally { process.StandardInput.Close(); }
         }
     }

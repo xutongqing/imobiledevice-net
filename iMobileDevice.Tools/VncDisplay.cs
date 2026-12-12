@@ -48,7 +48,8 @@ internal static class VncDisplay
         }
     }
 
-    internal static async Task ServeAsync(Stream net, string? password, CoreDeviceClient device, long? display, CancellationToken token, bool control = false)
+    internal static async Task ServeAsync(Stream net, string? password, CoreDeviceClient device, long? display, CancellationToken token, bool control = false,
+        bool audio = false, bool clipboard = false, bool lowLatency = false)
     {
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
         handshake.CancelAfter(TimeSpan.FromSeconds(15));
@@ -85,6 +86,7 @@ internal static class VncDisplay
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return; }
 
+        var sessionId = Guid.NewGuid();
         await DisplayMirror.WithDecoderAsync(device, display, false, async (output, ct) =>
         {
             using var frames = new BufferedStream(output, 128 * 1024);
@@ -100,13 +102,16 @@ internal static class VncDisplay
             BinaryPrimitives.WriteInt32BigEndian(hello.AsSpan(20), title.Length);
             title.CopyTo(hello, 24);
             await net.WriteAsync(hello, ct);
-            bool resize = false;
+            bool resize = false, hextile = false;
+            string? previousText = null;
+            long nextPoll = 0;
+            Task play = audio ? MirrorAudio.PlayAsync(device, sessionId, null, session.Token) : Task.CompletedTask;
             Task produce = Pump(), serve = Respond();
             try { await await Task.WhenAny(produce, serve); }
             finally
             {
                 session.Cancel();
-                try { await Task.WhenAll(produce, serve); } catch (Exception) when (session.IsCancellationRequested) { }
+                try { await Task.WhenAll(produce, serve, play); } catch (Exception) when (session.IsCancellationRequested) { }
             }
 
             async Task Pump()
@@ -126,10 +131,31 @@ internal static class VncDisplay
                             var header = await Read(3);
                             int count = BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(1));
                             var encodings = await Read(count * 4); resize = false;
-                            for (int i = 0; i < encodings.Length; i += 4) resize |= BinaryPrimitives.ReadInt32BigEndian(encodings.AsSpan(i)) == -223;
+                            hextile = false;
+                            bool chosen = false;
+                            for (int i = 0; i < encodings.Length; i += 4)
+                            {
+                                int encoding = BinaryPrimitives.ReadInt32BigEndian(encodings.AsSpan(i));
+                                resize |= encoding == -223;
+                                if (!chosen && encoding is 0 or 5) { chosen = true; hextile = encoding == 5; }
+                            }
                             break;
                         case 3:
                             var request = await Read(9);
+                            if (clipboard && Environment.TickCount64 >= nextPoll)
+                            {
+                                nextPoll = Environment.TickCount64 + 1000;
+                                string? text = await device.Pasteboard.GetTextAsync(token: session.Token);
+                                if (text != null && text != previousText && text.Length <= 1048576 && text.All(c => c <= 255))
+                                {
+                                    previousText = text;
+                                    var payload = new byte[text.Length + 8];
+                                    payload[0] = 3;
+                                    BinaryPrimitives.WriteInt32BigEndian(payload.AsSpan(4), text.Length);
+                                    Encoding.Latin1.GetBytes(text, payload.AsSpan(8));
+                                    await net.WriteAsync(payload, session.Token);
+                                }
+                            }
                             var frame = Volatile.Read(ref latest);
                             if (request[0] != 0 && ReferenceEquals(frame, lastSent))
                             {
@@ -151,7 +177,9 @@ internal static class VncDisplay
                             if (w == 0 || h == 0) await net.WriteAsync(new byte[4], session.Token);
                             else
                             {
-                                await SendRectangle(x, y, w, h, 0, format.Encode(frame, x, y, w, h));
+                                var pixels = format.Encode(frame, x, y, w, h);
+                                if (hextile) pixels = Hextile(pixels, w, h, format.Bytes[0] / 8);
+                                await SendRectangle(x, y, w, h, hextile ? 5 : 0, pixels);
                                 if (x == 0 && y == 0 && w == width && h == height) lastSent = frame;
                             }
                             break;
@@ -167,7 +195,13 @@ internal static class VncDisplay
                             var cut = await Read(7);
                             int length = BinaryPrimitives.ReadInt32BigEndian(cut.AsSpan(3));
                             if (length is < 0 or > 1048576) throw new InvalidDataException("Unsupported clipboard message.");
-                            await Read(length); break;
+                            var content = await Read(length);
+                            if (clipboard)
+                            {
+                                previousText = Encoding.Latin1.GetString(content);
+                                await device.Pasteboard.SetTextAsync(previousText, token: session.Token);
+                            }
+                            break;
                         default: throw new InvalidDataException($"Unsupported RFB client message {code[0]}.");
                     }
                 }
@@ -187,7 +221,29 @@ internal static class VncDisplay
                 await net.WriteAsync(header, session.Token);
                 if (pixels.Length != 0) await net.WriteAsync(pixels, session.Token);
             }
-        }, token);
+        }, token, sessionId, lowLatency);
+    }
+
+    internal static byte[] Hextile(byte[] pixels, int width, int height, int bpp)
+    {
+        using var encoded = new MemoryStream();
+        for (int y = 0; y < height; y += 16)
+        for (int x = 0; x < width; x += 16)
+        {
+            int w = Math.Min(16, width - x), h = Math.Min(16, height - y);
+            var color = pixels.AsSpan((y * width + x) * bpp, bpp);
+            bool solid = true;
+            for (int row = y; row < y + h && solid; row++)
+                for (int col = x; col < x + w; col++)
+                    if (!pixels.AsSpan((row * width + col) * bpp, bpp).SequenceEqual(color)) { solid = false; break; }
+            if (solid) { encoded.WriteByte(2); encoded.Write(color); }
+            else
+            {
+                encoded.WriteByte(1);
+                for (int row = y; row < y + h; row++) encoded.Write(pixels, (row * width + x) * bpp, w * bpp);
+            }
+        }
+        return encoded.ToArray();
     }
 
     private static void Put16(byte[] bytes, int at, int value) => BinaryPrimitives.WriteUInt16BigEndian(bytes.AsSpan(at), checked((ushort)value));
