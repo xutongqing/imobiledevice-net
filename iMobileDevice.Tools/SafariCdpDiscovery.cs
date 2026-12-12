@@ -30,11 +30,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
         {
             await using var stream = await connect(stop.Token);
             var available = await WebInspectorPages.ReadAsync(stream, TimeSpan.FromSeconds(1), stop.Token);
-            var targets = available.Where(p => p.Type != "WIRTypeAutomation").ToArray();
-            Volatile.Write(ref service.listings, targets);
-            Volatile.Write(ref service.pages, targets.Select(p => new Target($"{p.ApplicationId}:{p.Id}",
-                p.Type switch { "WIRTypeServiceWorker" => "service_worker", "WIRTypeJavaScript" => "worker", _ => "page" },
-                p.Title, p.Url)).ToArray());
+            service.UpdatePages(available);
         }
         async Task Refresh()
         {
@@ -106,7 +102,24 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
         finally { context.Response.Close(); }
     }
 
-    private async Task BrowserAsync(WebSocket socket, string? direct, CancellationToken token)
+    internal void UpdatePages(IEnumerable<InspectablePage> available)
+    {
+        var targets = available.Where(p => p.Type != "WIRTypeAutomation").ToArray();
+        Volatile.Write(ref listings, targets);
+        Volatile.Write(ref pages, targets.Select(p => new Target($"{p.ApplicationId}:{p.Id}",
+            p.Type switch { "WIRTypeServiceWorker" => "service_worker", "WIRTypeJavaScript" => "worker", _ => "page" },
+            p.Title, p.Url)).ToArray());
+    }
+
+    internal static bool Includes(JsonArray? filter, string type)
+    {
+        if (filter == null) return true;
+        foreach (var rule in filter.OfType<JsonObject>())
+            if (rule["type"] == null || (string?)rule["type"] == type) return (bool?)rule["exclude"] != true;
+        return false;
+    }
+
+    internal async Task BrowserAsync(WebSocket socket, string? direct, CancellationToken token)
     {
         using var sendLock = new SemaphoreSlim(1);
         async Task Send(object message)
@@ -116,6 +129,11 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
             finally { sendLock.Release(); }
         }
         var sessions = new Dictionary<string,(Stream Transport, WebInspectorSession Page, WebKitCdp Cdp, Task Events, string Target)>();
+        var automatic = new HashSet<string>();
+        bool autoAttach = false;
+        JsonArray? filter = null;
+        Target[] Targets() => Volatile.Read(ref pages).Select(p => p with { attached = sessions.Values.Any(s => s.Target == p.targetId) }).ToArray();
+
         async Task<string> Attach(string targetId, bool flat)
         {
             var page = Volatile.Read(ref listings).SingleOrDefault(p => $"{p.ApplicationId}:{p.Id}" == targetId)
@@ -135,11 +153,27 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
                     await Send(item);
                 }
             }
+            if (flat)
+            {
+                try
+                {
+                    var info = Volatile.Read(ref pages).FirstOrDefault(t => t.targetId == targetId)
+                        ?? throw new IOException("Target closed during attachment.");
+                    await Send(new { method = "Target.attachedToTarget", @params = new { sessionId = sid, targetInfo = info with { attached = true }, waitingForDebugger = false } });
+                }
+                catch
+                {
+                    await session.DisposeAsync();
+                    await transport.DisposeAsync();
+                    throw;
+                }
+            }
             sessions.Add(sid, (transport, session, cdp, Pump(), targetId));
             return sid;
         }
         async Task Detach(string sid)
         {
+            automatic.Remove(sid);
             if (!sessions.Remove(sid, out var client)) return;
             try { await client.Page.DisposeAsync(); }
             finally { await client.Transport.DisposeAsync(); }
@@ -162,7 +196,26 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
         bool discover = false;
         async Task Publish()
         {
-            var current = Volatile.Read(ref pages).ToDictionary(t => t.targetId);
+            var current = Targets().ToDictionary(t => t.targetId);
+            foreach (var (sid, client) in sessions.ToArray())
+            {
+                if (current.TryGetValue(client.Target, out var active) && !client.Events.IsCompleted &&
+                    (!automatic.Contains(sid) || autoAttach && Includes(filter, active.type))) continue;
+                await Detach(sid);
+                await Send(new { method = "Target.detachedFromTarget", @params = new { sessionId = sid, targetId = client.Target } });
+            }
+            if (autoAttach)
+            {
+                foreach (var target in current.Values)
+                {
+                    if (!Includes(filter, target.type) || sessions.Values.Any(s => s.Target == target.targetId)) continue;
+                    try { automatic.Add(await Attach(target.targetId, true)); }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                    catch (IOException) { }
+                }
+            }
+            if (!discover) return;
+            current = Targets().ToDictionary(t => t.targetId);
             foreach (var (id, target) in current)
             {
                 if (known.TryGetValue(id, out var previous) && previous == target) continue;
@@ -178,7 +231,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
             while (socket.State == WebSocketState.Open)
             {
                 var read = Receive();
-                while (discover && !read.IsCompleted)
+                while (direct == null && (discover || autoAttach || sessions.Count > 0) && !read.IsCompleted)
                 {
                     if (await Task.WhenAny(read, Task.Delay(1000, token)) == read) break;
                     token.ThrowIfCancellationRequested();
@@ -210,22 +263,34 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
                 object result;
                 switch ((string?)command["method"])
                 {
+                    case "Target.setAutoAttach":
+                        if (command["params"]?["autoAttach"] is not JsonValue flag || !flag.TryGetValue<bool>(out bool enabled) ||
+                            enabled && ((bool?)command["params"]?["flatten"] != true || command["params"]?["filter"] is not (null or JsonArray)))
+                        {
+                            await Send(new { id, error = new { code = -32602, message = "Use autoAttach with flatten=true and an optional target filter." } });
+                            continue;
+                        }
+                        autoAttach = enabled;
+                        filter = command["params"]?["filter"] as JsonArray;
+                        await Publish();
+                        result = new { }; break;
                     case "Target.attachToTarget":
                         string targetId = (string?)command["params"]?["targetId"] ?? "";
                         var info = Volatile.Read(ref pages).FirstOrDefault(t => t.targetId == targetId);
                         if (info == null) { await Send(new { id, error = new { code = -32602, message = "Unknown target." } }); continue; }
-                        string sid = await Attach(targetId, true);
-                        await Send(new { method = "Target.attachedToTarget", @params = new { sessionId = sid, targetInfo = info with { attached = true }, waitingForDebugger = false } });
-                        result = new { sessionId = sid }; break;
+                        try { result = new { sessionId = await Attach(targetId, true) }; }
+                        catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or OperationCanceledException)
+                        { await Send(new { id, error = new { code = -32000, message = "Could not attach to target." } }); continue; }
+                        break;
                     case "Target.detachFromTarget":
                         var closing = (string?)command["params"]?["sessionId"] ?? sessionId;
                         await Detach(closing);
                         await Send(new { method = "Target.detachedFromTarget", @params = new { sessionId = closing } });
                         result = new { }; break;
                     case "Browser.getVersion": result = VersionInfo; break;
-                    case "Target.getTargets": result = new { targetInfos = Volatile.Read(ref pages) }; break;
+                    case "Target.getTargets": result = new { targetInfos = Targets() }; break;
                     case "Target.getTargetInfo":
-                        var target = Volatile.Read(ref pages).FirstOrDefault(t => t.targetId == (string?)command["params"]?["targetId"]);
+                        var target = Targets().FirstOrDefault(t => t.targetId == (string?)command["params"]?["targetId"]);
                         if (target == null) { await Send(new { id, error = new { code = -32602, message = "Unknown target." } }); continue; }
                         result = new { targetInfo = target }; break;
                     case "Target.setDiscoverTargets":

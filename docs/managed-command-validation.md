@@ -20,7 +20,7 @@ imobiledevice developer fetch-symbols download ./Symbols --cache-only
 - `live` 优先使用 v3 记录提供的时间。缺少设备时钟的独立 RSD 会话按宿主机时间估算。`parse-live` 可指定 `--event`、`--color`，设置 `--max-lag` 后可另加 `--no-skip-behind` 在滞后时终止。
 - `parse-live` 的[字段表](../iMobileDevice.Tools/Data/KdebugFields.tsv)参考 [XNU 系统调用声明](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/syscalls.master)和 [pykdebugparser 1.10.0](https://pypi.org/project/pykdebugparser/1.10.0/)，列出 463 个 BSD 调用的布局。文件路径来自同线程的 VFS 记录，磁盘完成事件用缓冲区标识关联发起线程。字段是设备记录的数值，指针不会被解引用。缺少布局的事件保留原始参数。
 - 下载到自定义目录默认保存原始共享缓存。在 macOS 上用 `--extract` 调用[系统提取器](https://github.com/apple-oss-distributions/dyld/blob/main/other-tools/dsc_extractor.cpp)，需要 Xcode Command Line Tools。未指定目录时 macOS 默认提取至 DeviceSupport。`--symbols` 读取已提取的薄 Mach-O 64 位文件，`--cache-slide` 接受十六进制共享缓存偏移。无法匹配时保留原始地址。
-- `webinspector js-shell --page APP:ID` 附着可检查页面。多个页面匹配时命令会提示可选标识。`--automation` 新建自动化窗口。`webinspector cdp` 的 `/json/list` 提供页面 WebSocket，浏览器 WebSocket 支持会话附着与释放。需要设备开启 Web Inspector。
+- `webinspector js-shell --page APP:ID` 附着可检查页面。多个页面匹配时命令会提示可选标识。`--automation` 新建自动化窗口。`webinspector cdp` 的 `/json/list` 提供页面 WebSocket，浏览器 WebSocket 支持手动附着、释放和 `Target.setAutoAttach`（`flatten=true`，可按目标类型过滤）。附着时页面继续运行。需要设备开启 Web Inspector。
 
 在 `webinspector shell` 的 C# 会话内可以直接使用元素。以下命令只读取页面标题和第一个链接的文字。
 
@@ -54,10 +54,10 @@ if (link != null) Console.WriteLine(await link.TextAsync(Token));
 | `restore restart` | macvdmtool 限于可验证 ECID 的 RID 0 端口 |
 | `restore ramdisk` | 传输与引导仍由宿主工具执行 |
 | `restore update` | 托管恢复传输、批量预取与使用外设签名票据待补 |
-| `webinspector cdp` | 已覆盖控制台、截图、属性、断点、暂停堆栈和缓存开关。自动附着、隔离上下文和部分调试域仍未对齐 |
+| `webinspector cdp` | 已覆盖控制台、截图、属性、断点、暂停堆栈和缓存开关。加载前暂停、隔离上下文和部分调试域仍未对齐 |
 
 ## 验证范围
 
 - 本地用 .NET 8 Release 运行解决方案、生成器与 Managed 测试。可选的 QUIC 回环用例需要将 libquiche 加入原生库搜索路径并设置 `IMOBILEDEVICE_TEST_QUIC=1`。它在本机进行握手，交换 CDTunnel 参数和 1420 字节 IPv6 报文。音频用例在 macOS 上解码 440 Hz 的 AAC-ELD 样本并检查帧长和振幅。
 - 一台已配对 iOS 18.7.12 设备通过 macOS USB 原生枚举、配对服务发现和附加元数据读取。还验证了 DVT 进程采样和取消、断线、RSD 截屏，以及 `oslog`、`live`、`parse-live`（含 `--event MACH_SCHED`）、`callstacks-live` 和按进程筛选的 `stackshot`。未将设备标识、日志内容或截屏写入仓库。
-- XCTest 和 Web Inspector 使用模拟协议对端。未在真机上启动签名 Runner、建立新配对、切换开发者模式或写入剪贴板。未验证 iOS 27+ 实时投屏、旧版设备 QUIC、实际共享缓存提取、Apple 签发票据和固件恢复。没有执行设备重启、刷机、抹除或恢复。
+- XCTest 和 Web Inspector 使用模拟协议对端。CDP 测试在本机 WebSocket 上验证按类型过滤、自动附着、转发和释放。未在真机上启动签名 Runner、建立新配对、切换开发者模式或写入剪贴板。未验证 iOS 27+ 实时投屏、旧版设备 QUIC、实际共享缓存提取、Apple 签发票据和固件恢复。没有执行设备重启、刷机、抹除或恢复。

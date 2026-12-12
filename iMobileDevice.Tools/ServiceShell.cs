@@ -41,8 +41,12 @@ internal static class ServiceShell
                 }
                 state = await state.ContinueWithAsync(line, options, cancellationToken: token);
                 if (state.ReturnValue is { } value)
-                    Console.WriteLine(value is PlistNode node ? System.Text.Encoding.UTF8.GetString(PlistSerializer.WriteXml(node))
-                        : Microsoft.CodeAnalysis.CSharp.Scripting.Hosting.CSharpObjectFormatter.Instance.FormatObject(value));
+                    Console.WriteLine(value switch
+                    {
+                        PlistNode node => System.Text.Encoding.UTF8.GetString(PlistSerializer.WriteXml(node)),
+                        System.Text.Json.Nodes.JsonNode json => json.ToJsonString(),
+                        _ => Microsoft.CodeAnalysis.CSharp.Scripting.Hosting.CSharpObjectFormatter.Instance.FormatObject(value)
+                    });
             }
             catch (Exception ex) when (!token.IsCancellationRequested) { Console.Error.WriteLine(ex.Message); }
         }
