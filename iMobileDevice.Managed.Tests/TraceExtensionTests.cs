@@ -8,6 +8,14 @@ using static System.Buffers.Binary.BinaryPrimitives;
 public class TraceExtensionTests
 {
     [Fact]
+    public void LockdownTimezoneCanBeIntegerOrReal()
+    {
+        Assert.Equal(28800, Program.DeviceOffset(new Plist.PlistReal(28800)));
+        Assert.Equal(-18000, Program.DeviceOffset(new Plist.PlistInteger(-18000)));
+        Assert.Throws<InvalidDataException>(() => Program.DeviceOffset(new Plist.PlistReal(double.NaN)));
+    }
+
+    [Fact]
     public void TypedLogConversionsKeepArgumentsAligned()
     {
         var format = new ActivityFormat("%% %{public, bool}d %hhd %#08x %+.2f %-.3s %p %{private}@ %llu", 8);
@@ -19,6 +27,17 @@ public class TraceExtensionTests
         Assert.Equal("0x123456789", format.Render("address", 0x123456789ul));
         Assert.Equal("<private>", format.Render("private", null));
         Assert.Equal("18446744073709551615", format.Render("uint64", ulong.MaxValue));
+    }
+
+    [Fact]
+    public void FormatsNetworkAndBinaryArgumentsWithoutLosingPrecision()
+    {
+        var format = new ActivityFormat("%{network:tcp_flags}x %{network:tcp_state}d %{public,mdns:rrtype}d %{uuid_t}.16P %.2e", 5);
+        Assert.Equal("[S.]", format.Render("uint64", 18ul));
+        Assert.Equal("ESTABLISHED", format.Render("uint64", 4ul));
+        Assert.Equal("AAAA", format.Render("uint64", 28ul));
+        Assert.Equal("01234567-89AB-CDEF-0123-456789ABCDEF", format.Render("data", "0123456789abcdef0123456789abcdef"));
+        Assert.Equal("1.25e+01", format.Render("decimal", 12.5));
     }
 
     [Theory]

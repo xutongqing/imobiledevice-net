@@ -14,7 +14,7 @@ internal sealed class Arguments
         ["developer dvt core-profile-session save"] = "OUTPUT --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --rsd=HOST,PORT",
         ["developer dvt core-profile-session callstacks-live"] = "--symbols=DIR --cache-slide=HEX --count=N --tid=TID --process=PID_OR_NAME --show-tid --no-show-tid --rsd=HOST,PORT",
         ["developer dvt core-profile-session stackshot"] = "--symbols=DIR --cache-slide=HEX --out=FILE --json --process=PID_OR_NAME --rsd=HOST,PORT",
-        ["developer dvt core-profile-session parse-live"] = "--color --no-color --count=N --tid=TID --process=PID_OR_NAME --show-tid --no-show-tid --bsc --syscall=NAME --event=NAME --json --match=TEXT --invert-match=TEXT --match-insensitive=TEXT --invert-match-insensitive=TEXT --regex=PATTERN --insensitive-regex=PATTERN --rsd=HOST,PORT",
+        ["developer dvt core-profile-session parse-live"] = "--max-lag=SECONDS --skip-behind --no-skip-behind --color --no-color --count=N --tid=TID --process=PID_OR_NAME --show-tid --no-show-tid --bsc --syscall=NAME --event=NAME --json --match=TEXT --invert-match=TEXT --match-insensitive=TEXT --invert-match-insensitive=TEXT --regex=PATTERN --insensitive-regex=PATTERN --rsd=HOST,PORT",
         ["developer dvt xcuitest"] = "BUNDLE --target-bundle-id=BUNDLE --runner=MODE --output-log=FILE --timeout=SECONDS --env=KEY=VALUE --rsd=HOST,PORT",
         ["developer dvt har"] = "--rsd=HOST,PORT",
         ["developer dvt oslog"] = "--pid=PID --format=FORMAT --rsd=HOST,PORT",

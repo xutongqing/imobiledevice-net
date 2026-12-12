@@ -55,9 +55,14 @@ public sealed partial class DvtClient
                 if (payload is byte[] plist && plist.AsSpan().StartsWith("bplist"u8)) payload = NsKeyedArchiver.Unarchive(plist);
                 if (payload is IDictionary<string, object?> status && status.TryGetValue("notice", out var notice)
                     && status.TryGetValue("status", out var code) && Convert.ToInt64(code) != 0) throw new IOException($"Instruments: {notice}");
-                if (payload is not byte[] data || data.Length < 4) continue;
+                if (payload is not byte[] data || data.Length == 0) continue;
+                if (data.Length < 4)
+                {
+                    if (!stackshotOnly) yield return data;
+                    continue;
+                }
                 uint magic = BinaryPrimitives.ReadUInt32LittleEndian(data);
-                if (stackshotOnly && magic is 0x55aa0200 or 0x55aa0300) throw new IOException("The device produced a kdebug trace before a stackshot.");
+                if (stackshotOnly && magic is 0x55aa0200 or 0x55aa0300 or 0x1000 or 0x1e00) throw new IOException("The device produced a kdebug trace before a stackshot.");
                 if (stackshotOnly != (magic == 0x59a25807)) continue;
                 yield return data;
             }

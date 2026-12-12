@@ -37,7 +37,7 @@ internal sealed class KernelTraceDecoder
                 pending.Capacity = 0;
                 return records;
             }
-            if (magic != V3) throw new InvalidDataException("Expected a kdebug v2 or v3 trace.");
+            if (magic is not (V3 or 0x1000 or 0x1e00)) throw new InvalidDataException("Expected a kdebug v2 or v3 trace.");
         }
         while (data.Length >= 16)
         {
@@ -52,7 +52,7 @@ internal sealed class KernelTraceDecoder
             var body = data.Slice(16, size);
             switch (tag)
             {
-                case V3:
+                case V3 or 0x1000:
                     if (size < 40) throw new InvalidDataException("Truncated kdebug v3 header.");
                     uint num = ReadUInt32LittleEndian(body), den = ReadUInt32LittleEndian(body[4..]);
                     ulong secs = ReadUInt64LittleEndian(body[16..]);
@@ -66,6 +66,7 @@ internal sealed class KernelTraceDecoder
                     Map(body);
                     break;
                 case 0x1e00:
+                    version = V3;
                     if (size % 64 != 8) throw new InvalidDataException("Misaligned kdebug records.");
                     records.Add(body[8..].ToArray());
                     break;

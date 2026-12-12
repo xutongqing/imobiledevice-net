@@ -96,9 +96,25 @@ internal static class TraceProfileCommands
         var excludeI = args.Values("--invert-match-insensitive");
         var expressions = args.Values("--regex").Select(p => Pattern(p, false))
             .Concat(args.Values("--insensitive-regex").Select(p => Pattern(p, true))).ToArray();
+        double? maxLag = args.Value("--max-lag") is string limit ? double.Parse(limit, CultureInfo.InvariantCulture) : null;
+        if (maxLag.HasValue && (!double.IsFinite(maxLag.Value) || maxLag <= 0)) throw new ArgumentOutOfRangeException("--max-lag");
+        bool skip = args.Toggle("--skip-behind", true);
+        long skipped = 0;
         var starts = new Dictionary<(ulong, uint), KernelTraceEvent>();
         await foreach (var e in dvt.WatchKernelEventsAsync([], classes, null, token))
         {
+            if (maxLag.HasValue)
+            {
+                var stamp = e.WallTime ?? clock?.ConvertTimestamp(e.Timestamp) ?? throw new IOException("Cannot measure lag without a trace clock.");
+                double lag = (DateTimeOffset.UtcNow - stamp).TotalSeconds;
+                if (lag > maxLag.Value)
+                {
+                    if (!skip) throw new IOException($"Trace stream is {lag:F1}s behind.");
+                    if (skipped++ == 0) starts.Clear();
+                    continue;
+                }
+                if (skipped > 0) { Console.Error.WriteLine($"Skipped {skipped} late events."); skipped = 0; }
+            }
             if (e.EventId == 0x07020008 || starts.Count > 65536)
             {
                 starts.Clear();

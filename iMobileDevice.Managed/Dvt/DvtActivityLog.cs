@@ -214,7 +214,7 @@ internal sealed class ActivityRowDecoder
             bytes.Write(chunk);
         }
         var buffer = bytes.ToArray();
-        if (type == "uuid") { Array.Resize(ref buffer, 16); return new Guid(buffer, bigEndian: true).ToString(); }
+        if (type == "uuid") { Array.Resize(ref buffer, 16); return new Guid(buffer, bigEndian: true).ToString().ToUpperInvariant(); }
         return Convert.ToHexString(buffer, 0, (int)Math.Min((ulong)buffer.Length, Number(parts[0]))).ToLowerInvariant();
     }
 }

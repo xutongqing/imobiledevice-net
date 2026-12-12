@@ -277,7 +277,7 @@ internal static class Program
                     DeviceTrafficCapture.NetworkService, cancellationToken: token))
                     await TrafficCommands.RunAsync(args, capture, await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: token),
                         command == "btlogger" && args.Value("--format") == "pcapng"
-                        ? (await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token))?.AsInt64() ?? 0 : 0, token);
+                        ? DeviceOffset(await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token)) : 0, token);
                 break;
             case "webinspector cdp":
                 await SafariCdpDiscovery.RunAsync(args, ct => lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: ct), token);
@@ -531,6 +531,17 @@ internal static class Program
         if (marker != null) await File.WriteAllTextAsync(marker, "", token);
     }
 
+    internal static long DeviceOffset(PlistNode? value)
+    {
+        double seconds = value switch
+        {
+            PlistInteger integer => integer.Int64Value, PlistReal real => real.Value, null => 0,
+            _ => throw new InvalidDataException("Unexpected time zone offset.")
+        };
+        if (seconds is < -50400 or > 50400 || seconds % 60 != 0) throw new InvalidDataException("Invalid time zone offset.");
+        return (long)seconds;
+    }
+
     internal static int TraceFilter(string value)
     {
         if (value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) return Convert.ToInt32(value[2..], 16);
@@ -549,7 +560,7 @@ internal static class Program
                 var measured = await dvt.ReadTraceClockAsync(before, token);
                 return measured with { WallTime = before + (DateTimeOffset.Now - before) / 2 };
             }
-            long offset = (await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token))?.AsInt64() ?? 0;
+            long offset = DeviceOffset(await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token));
             var date = await lockdown.GetDateAsync(token);
             return date.ToUnixTimeSeconds() == 0 ? null : await dvt.ReadTraceClockAsync(date.ToOffset(TimeSpan.FromSeconds(offset)), token);
         }
@@ -566,10 +577,12 @@ internal static class Program
                 if (args.Has("--bsc")) subclasses.Add(0x40c);
                 if (args.Command.EndsWith(" live"))
                 {
+                    int count = args.Number("--count", -1);
+                    if (count < 0 && args.Has("--count")) throw new ArgumentOutOfRangeException("--count");
+                    if (count == 0) break;
                     var clock = args.Toggle("--timestamp", true) ? await TraceClock() : null;
                     var traceNames = KdebugEvents.TraceNames();
                     foreach (var (code, label) in await dvt.GetTraceCodesAsync(token)) traceNames[code] = label;
-                    int emitted = 0, count = args.Number("--count", -1);
                     ulong? tid = args.Value("--tid") is string id ? ulong.Parse(id, CultureInfo.InvariantCulture) : null;
                     await foreach (var e in dvt.WatchKernelEventsAsync(classes, subclasses, tid, token))
                     {
@@ -580,7 +593,7 @@ internal static class Program
                         if (args.Toggle("--process-name", true)) Console.Write($"{(e.Pid.HasValue ? $"{e.Process}({e.Pid})" : $"Error: tid {e.Thread}"),-27}");
                         if (args.Toggle("--args", true)) Console.Write(Convert.ToHexString(e.Arguments).ToLowerInvariant());
                         Console.WriteLine();
-                        if (emitted++ == count) break;
+                        if (count > 0 && --count == 0) break;
                     }
                     break;
                 }
