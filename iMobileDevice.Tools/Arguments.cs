@@ -7,8 +7,8 @@ internal sealed class Arguments
     {
         ["developer core-device display start-video-stream"] = "OUTPUT --display-id=ID --duration=SECONDS --port=PORT --rsd=HOST,PORT",
         ["developer core-device display start-audio-stream"] = "OUTPUT --duration=SECONDS --port=PORT --rsd=HOST,PORT",
-        ["developer core-device display serve-web"] = "--bind=ADDRESS --http-port=PORT --password=PASSWORD --display-id=ID --no-audio --rsd=HOST,PORT",
-        ["developer core-device display serve-vnc"] = "--bind=ADDRESS --port=PORT --password=PASSWORD --display-id=ID --rsd=HOST,PORT",
+        ["developer core-device display serve-web"] = "--control --bind=ADDRESS --http-port=PORT --password=PASSWORD --display-id=ID --no-audio --rsd=HOST,PORT",
+        ["developer core-device display serve-vnc"] = "--control --bind=ADDRESS --port=PORT --password=PASSWORD --display-id=ID --rsd=HOST,PORT",
         ["developer dvt core-profile-session events"] = "[PATTERN] --bsc --dyld --class-filters=CLASS --subclass-filters=SUBCLASS --syscall=NAME --event=NAME --fs --net --proc --io --mem --signal --cred --sync --mach --xpc --dispatch --runloop",
         ["developer dvt core-profile-session live"] = "--count=N --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --tid=TID --timestamp --no-timestamp --event-name --no-event-name --func-qual --no-func-qual --show-tid --no-show-tid --process-name --no-process-name --args --no-args --rsd=HOST,PORT",
         ["developer dvt core-profile-session save"] = "OUTPUT --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --rsd=HOST,PORT",

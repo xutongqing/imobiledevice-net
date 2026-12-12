@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using iMobileDevice.Managed.RemoteXpc;
 
 internal static class DisplayMirror
@@ -19,19 +20,22 @@ internal static class DisplayMirror
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException("--port");
         long? display = args.Value("--display-id") is string id ? long.Parse(id, System.Globalization.CultureInfo.InvariantCulture) : null;
         string? password = args.Value("--password");
-        if (web) await ServeWebAsync(address, port, password, device, display, token);
+        bool control = args.Has("--control");
+        if (control && !IPAddress.IsLoopback(address))
+            throw new ArgumentException("Display control requires a loopback --bind address.");
+        if (web) await ServeWebAsync(address, port, password, device, display, control, token);
         else
         {
             var listener = new TcpListener(address, port);
             listener.Start();
-            Console.Error.WriteLine($"VNC display at {listener.LocalEndpoint} (view only).");
+            Console.Error.WriteLine($"VNC display at {listener.LocalEndpoint} ({(control ? "control enabled" : "view only")}).");
             try
             {
                 while (true)
                 {
                     using var client = await listener.AcceptTcpClientAsync(token);
                     client.NoDelay = true;
-                    try { await VncDisplay.ServeAsync(client.GetStream(), password, device, display, token); }
+                    try { await VncDisplay.ServeAsync(client.GetStream(), password, device, display, token, control); }
                     catch (Exception e) when (e is IOException or SocketException or InvalidDataException) { Console.Error.WriteLine(e.Message); }
                 }
             }
@@ -39,7 +43,10 @@ internal static class DisplayMirror
         }
     }
 
-    private static async Task ServeWebAsync(IPAddress address, int port, string? password, CoreDeviceClient device, long? display, CancellationToken token)
+    internal static bool AcceptInput(Uri server, string? origin, string? active, string? viewer) =>
+        active is { Length: 32 } && viewer == active && origin == server.GetLeftPart(UriPartial.Authority);
+
+    internal static async Task ServeWebAsync(IPAddress address, int port, string? password, CoreDeviceClient device, long? display, bool control, CancellationToken token)
     {
         using var server = new HttpListener();
         bool wildcard = address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
@@ -48,7 +55,11 @@ internal static class DisplayMirror
         server.Start();
         Console.Error.WriteLine($"Open {url} to view the device display.");
         using var end = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var html = new StreamReader(typeof(DisplayMirror).Assembly.GetManifestResourceStream("Mirror.html")!);
+        string page = await html.ReadToEndAsync(token);
         Task? viewer = null;
+        MirrorInput? input = null;
+        string? active = null, pending = null;
         try
         {
             while (true)
@@ -58,20 +69,42 @@ internal static class DisplayMirror
                 try
                 {
                     response.Headers["Cache-Control"] = "no-store";
-                    if (context.Request.HttpMethod != "GET") response.StatusCode = 405;
+                    response.Headers["X-Frame-Options"] = "DENY";
+                    response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
+                    response.Headers["Referrer-Policy"] = "no-referrer";
+                    var request = context.Request;
+                    if (control && request.Headers["Host"] != url.Authority) response.StatusCode = 403;
                     else if (password != null && !PasswordMatches(context.Request.Headers["Authorization"], password))
                     {
                         response.StatusCode = 401;
                         response.Headers["WWW-Authenticate"] = "Basic realm=\"Device display\", charset=\"UTF-8\"";
                     }
-                    else if (context.Request.Url?.AbsolutePath == "/")
+                    else if (control && request.HttpMethod == "POST" && request.Url?.AbsolutePath == "/input")
+                    {
+                        if (viewer is not { IsCompleted: false } || input == null ||
+                            !AcceptInput(url, request.Headers["Origin"], active, request.Headers["X-Viewer"])) response.StatusCode = 403;
+                        else if (request.ContentLength64 is < 1 or > 256) response.StatusCode = 413;
+                        else
+                        {
+                            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+                            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                            try
+                            {
+                                await input.WebAsync(request.InputStream, timeout.Token);
+                                response.StatusCode = 204;
+                            }
+                            catch (Exception e) when (e is JsonException or InvalidDataException or ArgumentException) { response.StatusCode = 400; }
+                            catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or SocketException)
+                            { response.StatusCode = 503; }
+                        }
+                    }
+                    else if (request.HttpMethod != "GET") response.StatusCode = 405;
+                    else if (request.Url?.AbsolutePath == "/")
                     {
                         response.ContentType = "text/html; charset=utf-8";
-                        byte[] body = Encoding.UTF8.GetBytes("""
-                            <!doctype html><html lang="en"><meta name="viewport" content="width=device-width, initial-scale=1">
-                            <title>Device display</title><style>html,body{margin:0;height:100%;background:#111}img{width:100%;height:100%;object-fit:contain}</style>
-                            <img src="/stream.mjpg" alt="Live device display"></html>
-                            """);
+                        string ticket = control ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : "";
+                        pending = ticket;
+                        byte[] body = Encoding.UTF8.GetBytes(page.Replace("__TICKET__", ticket));
                         response.ContentLength64 = body.Length;
                         await response.OutputStream.WriteAsync(body, token);
                     }
@@ -80,7 +113,10 @@ internal static class DisplayMirror
                         if (viewer is { IsCompleted: false }) response.StatusCode = 409;
                         else
                         {
-                            viewer = SendVideoAsync(response);
+                            active = control && pending == request.QueryString["viewer"] ? pending : null;
+                            pending = null;
+                            input = active is { Length: 32 } ? MirrorInput.Create(device, display) : null;
+                            viewer = SendVideoAsync(response, input);
                             continue;
                         }
                     }
@@ -96,13 +132,17 @@ internal static class DisplayMirror
             if (viewer != null) await viewer;
         }
 
-        async Task SendVideoAsync(HttpListenerResponse response)
+        async Task SendVideoAsync(HttpListenerResponse response, MirrorInput? controls)
         {
             try
             {
                 response.ContentType = "multipart/x-mixed-replace; boundary=frame";
                 response.SendChunked = true;
-                await WithDecoderAsync(device, display, true, (frames, ct) => frames.CopyToAsync(response.OutputStream, ct), end.Token);
+                await WithDecoderAsync(device, display, true, async (frames, ct) =>
+                {
+                    await using var inputSession = controls;
+                    await frames.CopyToAsync(response.OutputStream, ct);
+                }, end.Token);
             }
             catch (Exception e) when (!end.IsCancellationRequested) { Console.Error.WriteLine($"Display stream ended: {e.Message}"); }
             catch (OperationCanceledException) when (end.IsCancellationRequested) { }

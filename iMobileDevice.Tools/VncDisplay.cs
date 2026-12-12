@@ -48,7 +48,7 @@ internal static class VncDisplay
         }
     }
 
-    internal static async Task ServeAsync(Stream net, string? password, CoreDeviceClient device, long? display, CancellationToken token)
+    internal static async Task ServeAsync(Stream net, string? password, CoreDeviceClient device, long? display, CancellationToken token, bool control = false)
     {
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
         handshake.CancelAfter(TimeSpan.FromSeconds(15));
@@ -90,6 +90,7 @@ internal static class VncDisplay
             using var frames = new BufferedStream(output, 128 * 1024);
             using var session = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Frame latest = await ReadFrameAsync(frames, ct);
+            await using var input = control ? MirrorInput.Create(device, display) : null;
             Frame? lastSent = null;
             var format = new PixelFormat();
             int width = latest.Width, height = latest.Height;
@@ -154,8 +155,14 @@ internal static class VncDisplay
                                 if (x == 0 && y == 0 && w == width && h == height) lastSent = frame;
                             }
                             break;
-                        case 4: await Read(7); break; // key event
-                        case 5: await Read(5); break; // pointer event
+                        case 4:
+                            var key = await Read(7);
+                            if (input != null) await input.VncKeyAsync(key, session.Token);
+                            break;
+                        case 5:
+                            var pointer = await Read(5);
+                            if (input != null) await input.VncPointerAsync(pointer, width, height, session.Token);
+                            break;
                         case 6:
                             var cut = await Read(7);
                             int length = BinaryPrimitives.ReadInt32BigEndian(cut.AsSpan(3));

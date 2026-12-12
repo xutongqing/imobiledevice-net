@@ -16,6 +16,7 @@
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="4.11.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <EmbeddedResource Include="Data/Mirror.html" LogicalName="Mirror.html" />
     <EmbeddedResource Include="Data/IosInterfaceTypes.txt" LogicalName="IosInterfaceTypes.txt" />
     <EmbeddedResource Include="Data/KdebugEvents.tsv.gz" LogicalName="KdebugEvents.tsv.gz" />
     <None Update="Data/KdebugEvents-LICENSE.txt" Pack="true" PackagePath="licenses/" CopyToOutputDirectory="PreserveNewest" />
