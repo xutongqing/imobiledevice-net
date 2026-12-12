@@ -87,8 +87,26 @@ public partial class CoreDeviceCommandTests
             }
             Assert.Equal(Enumerable.Range(0, 100000).Select(i => (byte)i).ToArray(), bytes.ToArray());
             await Send(stream, 3, new() { ["received"] = true }, ct);
-            await ReadFrame(stream, ct); // next stream HEADERS
-            await ReadFrame(stream, ct); // advertised transfer with a short source
+            // WINDOW_UPDATEs for the receipt can interleave with the next upload.
+            // Half-closing after two arbitrary frames can cancel the sender before it reads the short source.
+            var headers = await NextUploadFrame();
+            Assert.Equal((byte)1, headers.Item1);
+            Assert.Equal(7u, headers.Item2);
+            var (nextType, nextStream, nextPreamble) = await NextUploadFrame();
+            Assert.Equal((byte)0, nextType);
+            Assert.Equal(7u, nextStream);
+            Assert.True(XpcSerializer.TryParseWrapper(nextPreamble, out var next, out _));
+            Assert.Equal(43UL, next.MessageId);
+            Assert.True(next.Flags.HasFlag(XpcWrapperFlags.FileTxStreamRequest));
+
+            async Task<(byte, uint, byte[])> NextUploadFrame()
+            {
+                while (true)
+                {
+                    var frame = await ReadFrame(stream, ct);
+                    if (frame.Item1 != 8) return frame;
+                }
+            }
         });
 
     [Fact]
