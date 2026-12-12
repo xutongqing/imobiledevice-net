@@ -86,7 +86,7 @@ public sealed class WebInspectorSession : IAsyncDisposable
         {
             while (true)
             {
-                var envelope = (await wire.ReceiveAsync(token).ConfigureAwait(false)).AsDictionary();
+                if (await wire.ReceiveAsync(token).ConfigureAwait(false) is not PlistDictionary envelope) continue;
                 var args = envelope.GetDictionary("__argument");
                 if (args == null || args.GetString("WIRApplicationIdentifierKey") != page.ApplicationId) continue;
                 if (envelope.GetString("__selector") == "_rpc_applicationDisconnected:") throw new IOException("Web Inspector application closed.");

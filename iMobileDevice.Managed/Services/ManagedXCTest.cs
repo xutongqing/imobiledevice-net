@@ -17,6 +17,12 @@ internal sealed class ManagedXCTest(Instance configuration, TextWriter? output)
     private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private bool failed;
 
+    internal static string DeviceFileUrl(string path)
+    {
+        if (!path.StartsWith('/') || path.Contains('\0')) throw new InvalidDataException("Expected an absolute iOS path.");
+        return "file://" + string.Join("/", path.Split('/').Select(Uri.EscapeDataString));
+    }
+
     internal static Instance Configuration(Guid id, string module, string testPath, int version,
         string? targetBundle = null, string? targetPath = null)
     {
@@ -29,7 +35,7 @@ internal sealed class ManagedXCTest(Instance configuration, TextWriter? output)
         return new("XCTestConfiguration", new()
         {
             ["sessionIdentifier"] = id, ["productModuleName"] = module,
-            ["testBundleURL"] = new Instance("NSURL", new() { ["NS.base"] = null, ["NS.relative"] = new Uri(testPath).AbsoluteUri }),
+            ["testBundleURL"] = new Instance("NSURL", new() { ["NS.base"] = null, ["NS.relative"] = DeviceFileUrl(testPath) }),
             ["automationFrameworkPath"] = (version >= 17 ? "/System" : "") + "/Developer/Library/PrivateFrameworks/XCTAutomationSupport.framework",
             ["IDECapabilities"] = new Instance("XCTCapabilities", new() { ["capabilities-dictionary"] = capabilities }),
             ["targetApplicationBundleID"] = targetBundle, ["targetApplicationPath"] = targetPath,
@@ -165,6 +171,7 @@ public static partial class InstalledXCTestRunner
         await using var control = await OpenAsync().ConfigureAwait(false);
         await using var test = await OpenAsync().ConfigureAwait(false);
         await using var container = major >= 17 ? null : await AppContainer.OpenAsync(lockdown, runnerBundle, AppContainerScope.Container, token).ConfigureAwait(false);
+        int? existing = await instruments.GetApplicationProcessIdAsync(runnerBundle, token).ConfigureAwait(false);
         int pid = 0;
         async Task<int> Launch(CancellationToken ct) => pid = await instruments.LaunchApplicationAsync(runnerBundle,
             ["-NSTreatUnknownArgumentsAsOpen", "NO", "-ApplePersistenceIgnoreState", "YES"], env, killExisting: false, token: ct).ConfigureAwait(false);
@@ -176,7 +183,7 @@ public static partial class InstalledXCTestRunner
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            if (pid > 0 && token.IsCancellationRequested)
+            if (pid > 0 && pid != existing && token.IsCancellationRequested)
             {
                 try
                 {

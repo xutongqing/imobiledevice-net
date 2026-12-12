@@ -10,6 +10,13 @@ using Map = System.Collections.Generic.Dictionary<string,object?>;
 
 public class ManagedRunnerTests
 {
+    [Fact]
+    public void RunnerUrlUsesDevicePathsIndependentlyOfHost()
+    {
+        Assert.Equal("file:///A%20B.app/PlugIns/T%23%25.xctest", ManagedXCTest.DeviceFileUrl("/A B.app/PlugIns/T#%.xctest"));
+        Assert.Throws<InvalidDataException>(() => ManagedXCTest.DeviceFileUrl("relative.xctest"));
+    }
+
     [Theory]
     [InlineData(16)]
     [InlineData(18)]
