@@ -433,7 +433,9 @@ public sealed class InstallationProxyClient : IAsyncDisposable
             }, token).ConfigureAwait(false);
 
             PlistDictionary reply = await ReceiveReplyAsync("CheckCapabilitiesMatch", token).ConfigureAwait(false);
-            return reply.GetBoolean("LookupResult") ?? false;
+            return reply.GetDictionary("LookupResult")?.GetBoolean("CapabilitiesMatch")
+                ?? reply.GetBoolean("LookupResult")
+                ?? throw new AppsException("CheckCapabilitiesMatch returned no capability result.");
         }, cancellationToken);
     }
 

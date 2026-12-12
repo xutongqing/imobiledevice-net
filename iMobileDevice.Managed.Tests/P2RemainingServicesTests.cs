@@ -291,6 +291,25 @@ public class P2RemainingServicesTests
     }
 
     [Fact]
+    public async Task InstallationProxyReadsNestedCapabilityResults()
+    {
+        static byte[] Reply(PlistDictionary result) => FrameBinaryPlist(new PlistDictionary
+        {
+            ["Status"] = "Complete", ["LookupResult"] = result,
+        });
+        using var stream = new ScriptedStream([
+            .. Reply(new PlistDictionary { ["CapabilitiesMatch"] = true }),
+            .. Reply(new PlistDictionary { ["CapabilitiesMatch"] = false,
+                ["MismatchedCapabilities"] = new PlistDictionary { ["unsupported"] = false } }),
+            .. Reply(new PlistDictionary()),
+        ]);
+        await using var client = new InstallationProxyClient(stream);
+        Assert.True(await client.CheckCapabilitiesMatchAsync(["arm64"]));
+        Assert.False(await client.CheckCapabilitiesMatchAsync(["unsupported"]));
+        await Assert.ThrowsAsync<AppsException>(() => client.CheckCapabilitiesMatchAsync(["arm64"]));
+    }
+
+    [Fact]
     public async Task InstallationProxySupportsInstallUpgradeUninstallBrowseAndCapabilities()
     {
         byte[] replies = [
