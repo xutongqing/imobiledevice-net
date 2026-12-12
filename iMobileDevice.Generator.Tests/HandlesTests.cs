@@ -26,7 +26,8 @@ namespace iMobileDevice.Generator.Tests
                 using (StreamReader reader = new StreamReader(stream))
                 {
                     var actual = reader.ReadToEnd();
-                    var expected = File.ReadAllText("TestHandle.cs.txt");
+                    var expected = File.ReadAllText("TestHandle.cs.txt")
+                        .Replace("{{Year}}", handles[0].Type.Year.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
                     Assert.Equal(expected, actual);
                 }
@@ -41,7 +42,8 @@ namespace iMobileDevice.Generator.Tests
                 using (StreamReader reader = new StreamReader(stream))
                 {
                     var actual = reader.ReadToEnd();
-                    var expected = File.ReadAllText("TestHandleDelegateMarshaler.cs.txt");
+                    var expected = File.ReadAllText("TestHandleDelegateMarshaler.cs.txt")
+                        .Replace("{{Year}}", handles[1].Type.Year.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
                     Assert.Equal(expected, actual);
                 }
