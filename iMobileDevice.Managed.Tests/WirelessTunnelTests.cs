@@ -43,6 +43,44 @@ public class WirelessTunnelTests
         Assert.Throws<IOException>(() => WirelessTunnel.Select([a, b], "missing"));
     }
 
+    [Fact]
+    public void UsbDiscoveryAndExplicitRsdPreserveTheSelectedDevice()
+    {
+        var args = new Arguments(["remote", "start-tunnel", "--rsd", "fe80::1%en1", "58783", "--protocol", "quic"]);
+        Assert.Equal("fe80::1%en1,58783", args.Value("--rsd"));
+        var a = new RsdDevice("fe80::1%en1", 58783, "AAA-01", null, null);
+        var b = a with { UniqueDeviceID = "BBB-02" };
+        Assert.Equal(a, WirelessTunnel.SelectUsb([a, a with { Address = "::1" }], null));
+        Assert.Equal(b, WirelessTunnel.SelectUsb([a, b], "bbb02"));
+        Assert.Throws<ArgumentException>(() => WirelessTunnel.SelectUsb([a, b], null));
+        Assert.Throws<IOException>(() => WirelessTunnel.SelectUsb([a], "bbb02"));
+    }
+
+    [Fact]
+    public void UsbTunnelUsesTypedXpcControlMessages()
+    {
+        static Dictionary<string, object?> RoundTrip(object message) =>
+            Assert.IsType<Dictionary<string, object?>>(XpcSerializer.ParseBody(XpcSerializer.SerializeBody(PairingChannel.Xpc.Wrap(message))));
+        static object Field(object? body, params string[] keys)
+        {
+            foreach (var key in keys) body = Assert.IsType<Dictionary<string, object?>>(body)[key];
+            return body!;
+        }
+        var handshake = RoundTrip(new { sequenceNumber = 0, message = new { plain = new { _0 = new { wireProtocolVersion = 19 } } } });
+        Assert.Equal("RemotePairing.ControlChannelMessageEnvelope", handshake["mangledTypeName"]);
+        Assert.Equal(0UL, Field(handshake, "value", "sequenceNumber"));
+        Assert.Equal(19L, Field(handshake, "value", "message", "plain", "_0", "wireProtocolVersion"));
+        byte[] data = [0, 147, 254];
+        var plain = RoundTrip(new { message = new { plain = new { _0 = new { data, startNewSession = true } } } });
+        Assert.Equal(data, Assert.IsType<byte[]>(Field(plain, "value", "message", "plain", "_0", "data")));
+        var body = RoundTrip(new { message = new { streamEncrypted = new { _0 = data } } });
+        Assert.Equal(data, Assert.IsType<byte[]>(Field(body, "value", "message", "streamEncrypted", "_0")));
+        Assert.Equal(Convert.ToBase64String(data), (string?)PairingChannel.Xpc.Unwrap(body)["message"]!["streamEncrypted"]!["_0"]);
+        body["mangledTypeName"] = "Other";
+        Assert.Throws<InvalidDataException>(() => PairingChannel.Xpc.Unwrap(body));
+        Assert.Throws<InvalidDataException>(() => PairingChannel.Xpc.Unwrap(new()));
+    }
+
     private sealed class Identity(byte[] key) : TlsPskIdentityManager
     {
         public byte[] GetHint() => [];
@@ -97,9 +135,11 @@ public class WirelessTunnelTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task ListenerRequiresSignedDeviceIdentity(bool trusted)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task ListenerRequiresSignedDeviceIdentity(bool trusted, bool quic)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var ct = deadline.Token;
@@ -111,7 +151,9 @@ public class WirelessTunnelTests
         using var session = new RemotePinSession(client.GetStream(), false, "HOST", "", "", []);
         var device = new Ed25519PrivateKeyParameters(new SecureRandom());
         byte[] secret = new byte[32];
-        var port = session.VerifyAndListenAsync("DEVICE", device.GeneratePublicKey().GetEncoded(), "peer", secret, ct);
+        using var certificateKey = quic ? RSA.Create(2048) : null;
+        var publicKey = certificateKey?.ExportSubjectPublicKeyInfo();
+        var port = session.VerifyAndListenAsync("DEVICE", device.GeneratePublicKey().GetEncoded(), "peer", secret, ct, publicKey);
         var wire = server.GetStream();
         Task<JsonObject> Read() => RemotePairingHandshake.ReadFrameAsync(wire, ct);
         Task Send(object body) => RemotePairingHandshake.WriteFrameAsync(wire, new { message = new { plain = new { _0 = body } } }, ct);
@@ -151,8 +193,8 @@ public class WirelessTunnelTests
         using var outbound = new ChaCha20Poly1305(HKDF.DeriveKey(HashAlgorithmName.SHA512, shared, 32, null, "ServerEncrypt-main"u8.ToArray()));
         var packet = Convert.FromBase64String((string)(await Read())["message"]!["streamEncrypted"]!["_0"]!);
         var request = JsonNode.Parse(PairingWire.Decrypt(inbound, new byte[12], packet))!["request"]!["_0"]!["createListener"]!;
-        Assert.Equal("tcp", (string?)request["transportProtocolType"]);
-        Assert.Equal(Convert.ToBase64String(shared), (string?)request["key"]);
+        Assert.Equal(quic ? "quic" : "tcp", (string?)request["transportProtocolType"]);
+        Assert.Equal(Convert.ToBase64String(publicKey ?? shared), (string?)request["key"]);
         byte[] reply = PairingWire.Encrypt(outbound, new byte[12], """{"response":{"_1":{"createListener":{"port":1234}}}}"""u8.ToArray());
         await RemotePairingHandshake.WriteFrameAsync(wire, new { message = new { streamEncrypted = new { _0 = reply } } }, ct);
         Assert.Equal(1234, await port);

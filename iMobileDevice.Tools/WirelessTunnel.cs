@@ -1,5 +1,6 @@
 namespace iMobileDevice.Tools;
 
+using System.Net;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -52,22 +53,64 @@ internal static class WirelessTunnel
         var ct = deadline.Token;
         await using var control = await TcpTransport.ConnectAsync(device.Address, device.Port, ct);
         using var session = new RemotePinSession(control, false, RemotePinCommands.HostIdentifier(), "", "", []);
+        await RunPairedAsync(session, device.Identifier, device.Address, ready, deadline, token, quic, pin);
+    }
+
+    internal static RsdDevice SelectUsb(IEnumerable<RsdDevice> devices, string? udid)
+    {
+        string? expected = UsbmuxdClient.NormalizeUdid(udid);
+        var matches = devices.Where(d => expected == null || string.Equals(expected, UsbmuxdClient.NormalizeUdid(d.UniqueDeviceID),
+            StringComparison.OrdinalIgnoreCase)).DistinctBy(d => UsbmuxdClient.NormalizeUdid(d.UniqueDeviceID), StringComparer.OrdinalIgnoreCase).ToArray();
+        return matches.Length switch
+        {
+            0 => throw new IOException("No matching USB RSD device. Specify --rsd HOST PORT for a reachable RSD service."),
+            1 => matches[0],
+            _ => throw new ArgumentException("Multiple RSD devices found. Select one with --udid.")
+        };
+    }
+
+    internal static async Task RunUsbAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
+    {
+        var pin = QuicPacketStream.ParseProtocol(args, out bool quic);
+        if (!string.Equals(args.Value("--connection-type") ?? "usb", "usb", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("--rsd requires a USB connection for remote start-tunnel.");
+        string id = rsd.UniqueDeviceId ?? throw new InvalidDataException("RSD did not identify the device.");
+        string address = rsd.PeerAddress ?? throw new InvalidDataException("Expected a directly accessible RSD address.");
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(15));
+        await using var control = await rsd.OpenMessageServiceAsync(PairingChannel.Xpc.ServiceName, deadline.Token);
+        var hello = await control.ReadServiceMessageAsync(deadline.Token);
+        if (hello.GetValueOrDefault("ServiceVersion") is not (long or ulong))
+            throw new InvalidDataException("Missing RemotePairing XPC service version.");
+        using var session = new RemotePinSession(new PairingChannel.Xpc(control), false, RemotePinCommands.HostIdentifier(), "", "", []);
+        await RunPairedAsync(session, id, address, (name, p) =>
+        {
+            if (!args.Has("--script-mode")) Console.Error.WriteLine($"USB RSD tunnel interface {name}.");
+            Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
+        }, deadline, token, quic, pin);
+    }
+
+    private static async Task RunPairedAsync(RemotePinSession session, string identifier, string address,
+        Action<string, CoreDeviceTunnelParameters> ready, CancellationTokenSource deadline, CancellationToken token, bool quic, byte[]? pin)
+    {
+        var ct = deadline.Token;
         var key = new byte[32];
         try
         {
             using var identity = quic ? RSA.Create(2048) : null;
-            ushort port = await session.OpenListenerAsync(device.Identifier, key, ct, identity?.ExportSubjectPublicKeyInfo());
+            ushort port = await session.OpenListenerAsync(identifier, key, ct, identity?.ExportSubjectPublicKeyInfo());
             if (identity != null)
             {
                 CryptographicOperations.ZeroMemory(key);
-                var remote = new System.Net.IPEndPoint(System.Net.IPAddress.Parse(device.Address), port);
+                var ip = IPAddress.TryParse(address, out var parsed) ? parsed : (await Dns.GetHostAddressesAsync(address, ct)).First();
+                var remote = new IPEndPoint(ip, port);
                 await using var quicStream = new QuicPacketStream(remote, identity, pin);
                 await using var quicTunnel = await CoreDeviceProxyClient.OpenAsync(quicStream, ct, 1420);
                 deadline.CancelAfter(Timeout.InfiniteTimeSpan);
                 await ExternalTunnel.RunAsync(quicTunnel, ready, token);
                 return;
             }
-            await using var socket = await TcpTransport.ConnectAsync(device.Address, port, ct);
+            await using var socket = await TcpTransport.ConnectAsync(address, port, ct);
             // The TLS engine uses blocking socket I/O. Closing the socket also interrupts a pending read.
             using var stop = ct.Register(socket.Dispose);
             var tls = new TlsClientProtocol(socket);
@@ -78,7 +121,7 @@ internal static class WirelessTunnel
             await ExternalTunnel.RunAsync(proxy, ready, token, socket.Dispose);
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
-        catch (Exception ex) when (ct.IsCancellationRequested) { throw new TimeoutException("Wi-Fi tunnel setup timed out.", ex); }
+        catch (Exception ex) when (ct.IsCancellationRequested) { throw new TimeoutException("RemotePairing tunnel setup timed out.", ex); }
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
@@ -97,7 +140,7 @@ internal sealed partial class RemotePinSession
     {
         await LoadIdentityAsync(identifier, token);
         if (previous?.GetData("peer_public_key") is not { Length: 32 } peerKey)
-            throw new InvalidDataException("Missing device public key. Repeat PIN pairing before opening a Wi-Fi tunnel.");
+            throw new InvalidDataException("Missing device public key. Pair first using lockdown remotepairing --pair over trusted USB or remote pair over Wi-Fi.");
         return await VerifyAndListenAsync(identifier, peerKey, previous.GetString("peer_identifier"), secret, token, quicKey);
     }
 
@@ -116,10 +159,12 @@ internal sealed partial class RemotePinSession
 
     private async Task VerifyAsync(string identifier, byte[] peerKey, string? peerAccount, byte[] secret, CancellationToken token)
     {
-        var info = (await RemotePairingHandshake.ReadAsync(stream, token))["peerDeviceInfo"];
-        sequence = 1;
-        if ((string?)info?["identifier"] != identifier && (string?)info?["udid"] != identifier)
-            throw new InvalidDataException("Unexpected Wi-Fi device identifier.");
+        var handshake = new { hostOptions = new { attemptPairVerify = true }, wireProtocolVersion = 19 };
+        await SendAsync(new { request = new { _0 = new { handshake = new { _0 = handshake } } } }, token);
+        var info = (await ReceiveAsync(token))["response"]?["_1"]?["handshake"]?["_0"]?["peerDeviceInfo"];
+        if ((string?)info?["identifier"] != identifier && !string.Equals(UsbmuxdClient.NormalizeUdid((string?)info?["udid"]),
+            UsbmuxdClient.NormalizeUdid(identifier), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Unexpected RemotePairing device identifier.");
         var ephemeral = new X25519PrivateKeyParameters(new SecureRandom());
         var hostPublic = ephemeral.GeneratePublicKey().GetEncoded();
         var second = await VerifyStepAsync(PairingWire.Tlv((6, [1]), (3, hostPublic)), true, token);
@@ -130,7 +175,7 @@ internal sealed partial class RemotePinSession
         var fields = PairingWire.ReadTlv(PairingWire.Decrypt(cipher, "\0\0\0\0PV-Msg02"u8.ToArray(), proof));
         if (!fields.TryGetValue(1, out var account) || !fields.TryGetValue(10, out var signature) ||
             signature.Length != 64 || (peerAccount != null && peerAccount != Encoding.UTF8.GetString(account)))
-            throw new CryptographicException("Unexpected Wi-Fi pairing identity.");
+            throw new CryptographicException("Unexpected RemotePairing identity.");
         var verifier = new Ed25519Signer();
         verifier.Init(false, new Ed25519PublicKeyParameters(peerKey));
         verifier.BlockUpdate([.. remote, .. account, .. hostPublic], 0, 64 + account.Length);
@@ -152,9 +197,9 @@ internal sealed partial class RemotePinSession
         byte[] message;
         try { message = PairingWire.Encrypt(client, new byte[12], body); }
         finally { CryptographicOperations.ZeroMemory(body); }
-        await RemotePairingHandshake.WriteFrameAsync(stream, new { message = new { streamEncrypted = new { _0 = message } },
+        await channel.WriteAsync(new { message = new { streamEncrypted = new { _0 = message } },
             originatedBy = "host", sequenceNumber = sequence++ }, token);
-        var response = await RemotePairingHandshake.ReadFrameAsync(stream, token);
+        var response = await channel.ReadAsync(token);
         var encoded = (string?)response["message"]?["streamEncrypted"]?["_0"] ?? throw new InvalidDataException("Missing encrypted response.");
         byte[] plain = PairingWire.Decrypt(server, new byte[12], Convert.FromBase64String(encoded));
         try { return JsonNode.Parse(plain)?["response"]?["_1"]; }

@@ -136,7 +136,17 @@ internal static class Program
                 await WirelessTunnel.RunAsync(args, token);
                 return 0;
             }
-            if (connection is not ("usb" or "network") || !string.Equals(args.Value("--protocol") ?? "tcp", "tcp", StringComparison.OrdinalIgnoreCase))
+            QuicPacketStream.ParseProtocol(args, out bool quic);
+            if (connection == "usb" && quic)
+            {
+                var selected = WirelessTunnel.SelectUsb(await new BonjourClient().FindRsdDevicesAsync(token: token), args.Value("--udid"));
+                await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(selected.Address, selected.Port, token);
+                if (!string.Equals(selected.UniqueDeviceID, rsd.UniqueDeviceId, StringComparison.OrdinalIgnoreCase))
+                    throw new InvalidDataException("RSD device changed during discovery.");
+                await WirelessTunnel.RunUsbAsync(args, rsd, token);
+                return 0;
+            }
+            if (connection is not ("usb" or "network") || quic)
                 throw new NotSupportedException("Select usb, network (usbmux) or wifi (RemotePairing). The Lockdown proxy requires TCP.");
             var usb = await mux.SelectDeviceAsync(args.Value("--udid"), connection == "usb" ? UsbmuxdConnectionType.Usb : UsbmuxdConnectionType.Network, token)
                 ?? throw new IOException("No matching device on the selected connection.");
@@ -351,7 +361,11 @@ internal static class Program
 
     private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {
-        if (args.Command.StartsWith("developer wda ") || args.Command == "developer dvt xcuitest")
+        if (args.Command == "remote start-tunnel")
+        {
+            await WirelessTunnel.RunUsbAsync(args, rsd, token);
+        }
+        else if (args.Command.StartsWith("developer wda ") || args.Command == "developer dvt xcuitest")
         {
             var mux = new UsbmuxdClient();
             var id = rsd.UniqueDeviceId ?? throw new InvalidDataException("RSD did not identify the device.");

@@ -94,7 +94,7 @@ internal static class NativeDevices
     public static async Task RunAsync(Arguments args, CancellationToken token)
     {
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("--native requires macOS.");
-        if (args.Has("--rsd") || args.Has("--no-native") || args.Has("--protocol") || args.Has("--connection-type"))
+        if (args.Has("--rsd") || args.Has("--no-native") || args.Has("--protocol") || args.Has("--quic-peer-sha256") || args.Has("--connection-type"))
             throw new ArgumentException("--native selects the Apple transport and cannot be combined with other transport options.");
         bool tunnel = args.Command == "remote start-tunnel";
         string? udid = args.Value("--udid");

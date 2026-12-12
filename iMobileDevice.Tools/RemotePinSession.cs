@@ -11,8 +11,11 @@ using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Security;
 
-internal sealed partial class RemotePinSession(Stream stream, bool responder, string hostId, string name, string model, byte[] hostIrk) : IDisposable
+internal sealed partial class RemotePinSession(PairingChannel channel, bool responder, string hostId, string name, string model, byte[] hostIrk) : IDisposable
 {
+    internal RemotePinSession(Stream stream, bool responder, string hostId, string name, string model, byte[] hostIrk)
+        : this(new PairingChannel.Framed(stream), responder, hostId, name, model, hostIrk) { }
+
     private Ed25519PrivateKeyParameters identity = new(new SecureRandom());
     private PlistDictionary? previous;
     private FileStream? recordLease;
@@ -45,12 +48,12 @@ internal sealed partial class RemotePinSession(Stream stream, bool responder, st
     }
 
     private Task SendAsync(object data, CancellationToken token) =>
-        RemotePairingHandshake.WriteFrameAsync(stream, new { message = new { plain = new { _0 = data } },
+        channel.WriteAsync(new { message = new { plain = new { _0 = data } },
             originatedBy = responder ? "device" : "host", sequenceNumber = sequence++ }, token);
 
     private async Task<JsonObject> ReceiveAsync(CancellationToken token)
     {
-        var reply = await RemotePairingHandshake.ReadFrameAsync(stream, token);
+        var reply = await channel.ReadAsync(token);
         return reply["message"]?["plain"]?["_0"] as JsonObject ?? throw new InvalidDataException("Unexpected RemotePairing envelope.");
     }
 
