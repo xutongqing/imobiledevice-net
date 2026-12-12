@@ -16,7 +16,7 @@ imobiledevice remote tunneld --connection-type wifi --udid DEVICE_ID
 
 | 选项 | 条件 |
 | --- | --- |
-| `usb`（默认） | 通过 USB 和 Lockdown 打开 CoreDeviceProxy |
+| `usb`（默认） | 默认通过 USB 和 Lockdown 打开 CoreDeviceProxy。旧版 USB RSD 可指定 [QUIC 和配对控制通道](managed-command-validation.md) |
 | `network` | usbmux 已列出设备的网络连接 |
 | `wifi` | 同网 Bonjour、支持 TCP 的 RemotePairing 服务、已保存包含设备公钥的 PIN 配对记录 |
 

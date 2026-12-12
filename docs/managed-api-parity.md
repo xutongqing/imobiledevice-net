@@ -159,8 +159,8 @@
 | [`Leaks`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/dvt/instruments/leaks.py#L30) | 内存图 | `memory_graph` | 已有 | [DvtMemoryDiagnostics](../iMobileDevice.Managed/Dvt/DvtMemoryDiagnostics.cs) | P4 |
 | [`VMTracking`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/dvt/instruments/vm_tracking.py#L160) | 虚拟内存区域 | `snapshot` | 已有 | [DvtMemoryDiagnostics](../iMobileDevice.Managed/Dvt/DvtMemoryDiagnostics.cs) | P4 |
 | [`XCUITestService`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/dvt/testmanaged/xcuitest.py#L94) | 执行 XCTest Runner | `run` | 已有 | [RunManagedAsync](../iMobileDevice.Managed/Services/ManagedXCTest.cs) 使用 DTX 执行已安装的签名 Runner，另保留 Xcode 路径 | P5 |
-| [`WebDriver`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/web_protocol/driver.py#L30) | 通过 Web Inspector 驱动页面 | `add_cookie`、`back`、`get_current_url`、`get_current_window_handle` | 待实现 | — | P5 |
-| [`browser_debugger`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/web_protocol/cdp_server.py#L989) | 浏览器级 CDP WebSocket 会话 | — | 待实现 | — | P5 |
+| [`WebDriver`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/web_protocol/driver.py#L30) | 通过 Web Inspector 驱动页面 | `add_cookie`、`back`、`get_current_url`、`get_current_window_handle` | 已有 | [SafariBrowser](../iMobileDevice.Managed/Services/SafariNavigation.cs) 和 [SafariElement](../iMobileDevice.Managed/Services/SafariElements.cs) | P5 |
+| [`browser_debugger`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/services/web_protocol/cdp_server.py#L989) | 浏览器级 CDP WebSocket 会话 | — | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs) 支持本机发现、附着、会话路由及部分调试域，仍为命令行入口 | P5 |
 
 ## CoreDevice 与媒体（源码补充）
 

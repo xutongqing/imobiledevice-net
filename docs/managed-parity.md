@@ -4,11 +4,11 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 293 | 7 | 3 | 303 |
+| 296 | 4 | 3 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
 
-**2026-12-12 补充**　原有的 37 个部分覆盖命令均有改动。30 个补齐了表中列出的功能，另有 7 个保留明确的适用范围。参见[新增用法、验证结果与剩余缺口](managed-command-validation.md)。
+**2026-12-12 补充**　原有的 37 个部分覆盖命令均有改动。33 个补齐了表中列出的功能，另有 4 个保留明确的适用范围。参见[新增用法、验证结果与剩余缺口](managed-command-validation.md)。
 
 **2026-12-12 实现进度**　补齐 8 个 Universal HID 命令。已配对设备可使用 Wi-Fi TCP 隧道，本机浏览器和 VNC 可显式开启控制。详见[使用方法和真机验收范围](managed-input-validation.md)。
 
@@ -182,7 +182,7 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`developer dvt core-profile-session live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L295) | 接收内核跟踪事件 | 已有 | [DvtKernelEvents](../iMobileDevice.Managed/Dvt/DvtKernelEvents.cs)，解码 kdebug v2、v3 事件，按类和线程筛选。优先使用记录内时钟，单独 RSD 使用主机时间估算 | P4 |
 | [`developer dvt core-profile-session save`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L367) | 保存原始跟踪 | 已有 | [DvtTraceRecording](../iMobileDevice.Managed/Dvt/DvtTraceRecording.cs) | P4 |
 | [`developer dvt core-profile-session stackshot`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L556) | 读取线程调用栈快照 | 已有 | [DvtStackshot](../iMobileDevice.Managed/Dvt/DvtStackshot.cs)，解析 KCDATA 任务、线程、镜像、32/64 位栈帧，进程筛选同时作用于 JSON 和文件。可按 Mach-O UUID 解析符号 | P4 |
-| [`developer dvt core-profile-session parse-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L713) | 解析实时跟踪 | 部分 | [TraceProfileCommands](../iMobileDevice.Tools/TraceProfileCommands.cs)，支持目录内事件筛选、按线程和事件配对、延迟控制、丢失提示、着色及 JSON。未专门解码的调用只展示原始参数 | P4 |
+| [`developer dvt core-profile-session parse-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L713) | 解析实时跟踪 | 已有 | [TraceProfileCommands](../iMobileDevice.Tools/TraceProfileCommands.cs) 和 [TraceEventDecoder](../iMobileDevice.Tools/TraceEventDecoder.cs)，提供系统调用、调度、文件路径和磁盘完成事件的字段解码、线程关联、延迟控制、着色与 JSON。未知布局保留原始参数 | P4 |
 | [`developer dvt core-profile-session events`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L941) | 列出可解析的跟踪事件 | 已有 | [KdebugEvents](../iMobileDevice.Tools/KdebugEvents.cs) | P4 |
 | [`developer dvt core-profile-session callstacks-live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/core_profile_session.py#L1024) | 接收采样调用栈 | 已有 | [DvtCallStacks](../iMobileDevice.Managed/Dvt/DvtCallStacks.cs)，重组 v2、v3 用户栈。`--symbols` 匹配镜像 UUID，`--cache-slide` 配合提取的共享库定位路径和符号 | P4 |
 | [`developer dvt simulate-location clear`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/dvt/simulate_location.py#L20) | 清除模拟位置 | 已有 | [LocationSimulation](../iMobileDevice.Managed/Dvt/LocationSimulation.cs) | P4 |
@@ -415,7 +415,7 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`remote browse`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L179) | 发现远程设备 | 已有 | [PairedRemoteDiscovery](../iMobileDevice.Managed/Bonjour/PairedRemoteDiscovery.cs)，合并 Bonjour 与配对记录，macOS 可选 [remotepairingd](../iMobileDevice.Tools/NativeDevices.cs) 直接列出设备 | P1 |
 | [`remote rsd-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L208) | 读取 RSD 属性和服务表 | 已有 | [可从指定 HOST、PORT 或用户态隧道取得完整握手字典](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs) | P1 |
 | [`remote auxiliary-metadata`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L214) | 读取附加元数据 | 已有 | [RemoteServiceDiscoveryClient](../iMobileDevice.Managed/RemoteXpc/RemoteServiceDiscoveryClient.cs)，解码 RSD 握手数据，macOS 可通过 `--native` 读取配对服务中的 deviceKVSData | P1 |
-| [`remote start-tunnel`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L349) | 建立远程隧道 | 部分 | [ExternalTunnel](../iMobileDevice.Tools/ExternalTunnel.cs)，支持 USB 和 usbmux 网络 TCP、已配对 Wi-Fi TCP 或 QUIC、macOS 原生隧道。旧系统通过 USB RSD 建立 QUIC 的路径待补 | P1 |
+| [`remote start-tunnel`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L349) | 建立远程隧道 | 已有 | [ExternalTunnel](../iMobileDevice.Tools/ExternalTunnel.cs) 和 [PairingChannel](../iMobileDevice.Tools/PairingChannel.cs)，支持 USB 和 usbmux 网络 TCP、配对后的 Wi-Fi 或 USB RSD TCP/QUIC 及 macOS 原生隧道 | P1 |
 | [`remote pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L508) | 远程配对 | 已有 | [RemotePinSession](../iMobileDevice.Tools/RemotePinSession.cs)，通过 PIN 双向验证、保存身份并检查已配对设备，可显式请求远程解锁密钥并写入配对记录 | P1 |
 | [`remote pair-host`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L564) | 广播本机并接受设备发起的配对（iOS 27+） | 已有 | [RemotePinCommands](../iMobileDevice.Tools/RemotePinCommands.cs) 通过[内置 DNS-SD](../iMobileDevice.Managed/Bonjour/PairableHostAdvertisement.cs) 广播。用户在设备上输入主机 PIN 后验证双方身份并保存记录，支持超时和取消 | P1 |
 | [`remote delete-pair`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/remote.py#L639) | 清理远程配对记录 | 已有 | [RemotePairingRecords](../iMobileDevice.Managed/RemoteXpc/RemotePairingRecords.cs) | P1 |
@@ -469,9 +469,9 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | --- | --- | --- | --- | --- |
 | [`webinspector opened-tabs`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L220) | 列 Safari/WebView 页面 | 已有 | [WebInspectorPages](../iMobileDevice.Managed/Services/WebInspectorPages.cs) | P5 |
 | [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 已有 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，在 Safari 远程自动化窗口打开给定 URL，支持设置超时，退出命令时关闭窗口 | P5 |
-| [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 部分 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，可操作窗口、子框架、元素、脚本、Cookie、对话框及键鼠，支持原始 Automation 指令。完整 WebDriver 元素和动作接口待补 | P5 |
+| [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 已有 | [SafariBrowser](../iMobileDevice.Managed/Services/SafariNavigation.cs) 和 [SafariElement](../iMobileDevice.Managed/Services/SafariElements.cs)，在交互会话中操作窗口、框架、元素、Cookie、对话框、脚本和组合输入 | P5 |
 | [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 已有 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，可按应用和页面附着[检查会话](../iMobileDevice.Managed/Services/WebInspectorSession.cs)，执行 JavaScript、显示控制台事件，另支持新建自动化窗口 | P5 |
-| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs)，支持页面和浏览器 WebSocket、目标附着、会话路由、控制台、PNG 截图和布局指标。部分调试域仍按 WebKit 原生格式转发 | P5 |
+| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs)，支持页面和浏览器 WebSocket、目标附着、会话路由、控制台、PNG 截图、布局、属性、条件断点和暂停堆栈。部分调试域仍按 WebKit 原生格式转发 | P5 |
 
 ## idam · 设备音频与 MIDI
 
