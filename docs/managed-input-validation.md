@@ -20,7 +20,7 @@ imobiledevice remote tunneld --connection-type wifi --udid DEVICE_ID
 | `network` | usbmux 已列出设备的网络连接 |
 | `wifi` | 同网 Bonjour、支持 TCP 的 RemotePairing 服务、已保存包含设备公钥的 PIN 配对记录 |
 
-Wi-Fi 先用已保存的配对身份验证对端，再协商 TCP 监听器和 TLS 预共享密钥。缺少设备公钥、签名验证失败或出现多个候选设备时不会降级到未验证的连接。旧记录缺少公钥时需要在设备端确认后重新执行 `remote pair`。QUIC 暂未实现。协议参考[固定版本的 RemotePairing 与 TCP 隧道实现](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/remote/tunnel_service.py)。
+Wi-Fi 先用已保存的配对身份验证对端，再协商 TCP 监听器和 TLS 预共享密钥。缺少设备公钥、签名验证失败或出现多个候选设备时不会降级到未验证的连接。旧记录缺少公钥时需要在设备端确认后重新执行 `remote pair`。对支持 QUIC 的旧版 Wi-Fi 设备，可选用 [libquiche 传输](managed-command-validation.md)。协议参考[固定版本的 RemotePairing 与 TCP 隧道实现](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/remote/tunnel_service.py)。
 
 ### 触摸和键盘
 
