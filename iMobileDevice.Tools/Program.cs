@@ -51,6 +51,12 @@ internal static class Program
         if (command == "remote pair") { await RemotePinCommands.PairAsync(args, token); return 0; }
         if (command == "remote pair-host") { await RemotePinCommands.AcceptAsync(args, token); return 0; }
         if (command == "remote delete-pair") { RemotePairingRecords.Delete(args[0]); return 0; }
+        if (command is "remote start-tunnel" or "remote auxiliary-metadata" or "remote browse" &&
+            args.Toggle("--native", command == "remote auxiliary-metadata" && !args.Has("--rsd") && OperatingSystem.IsMacOS()))
+        {
+            await NativeDevices.RunAsync(args, token);
+            return 0;
+        }
         var mux = new UsbmuxdClient();
         if (command == "lockdown pair-wireless") { await WirelessPairCommand.RunAsync(args, token); return 0; }
         if (command == "remote tunneld") { await TunnelDaemon.RunAsync(args, mux, token); return 0; }
@@ -71,7 +77,18 @@ internal static class Program
                 await Task.WhenAll(usb, wifi);
                 Json(new { usb = await usb, wifi = await wifi });
             }
-            else if (command == "bonjour rsd") Json(await bonjour.FindRsdDevicesAsync(limit, token));
+            else if (command == "bonjour rsd")
+            {
+                var native = new List<iMobileDevice.Managed.Bonjour.RsdDevice>();
+                if (args.Toggle("--native", OperatingSystem.IsMacOS()))
+                {
+                    try { native = await NativeDevices.UsbAsync(limit, token); }
+                    catch (Exception ex) when (!args.Has("--native") && ex is IOException or System.ComponentModel.Win32Exception)
+                    { Console.Error.WriteLine(ex.Message); }
+                }
+                if (!args.Has("--native")) native.AddRange(await bonjour.FindRsdDevicesAsync(limit, token));
+                Json(native.DistinctBy(d => (d.UniqueDeviceID, d.Address, d.Port)));
+            }
             else if (command != "bonjour mobdev2")
             {
                 bool manual = command.EndsWith("-manual-pairing");
@@ -172,6 +189,8 @@ internal static class Program
                     await lockdown.PairSupervisedAsync(identity, token);
                 break;
             case "lockdown remotepairing":
+                if (args.Has("--remote-unlock") && !args.Has("--pair")) throw new ArgumentException("--remote-unlock requires --pair.");
+                if (args.Has("--pair")) await RemotePinCommands.PairUsbAsync(lockdown, args.Has("--remote-unlock"), token);
                 var handshake = await RemotePairingHandshake.ReadAsync(lockdown, token);
                 if (!args.Has("--raw") && handshake["peerDeviceInfo"] is System.Text.Json.Nodes.JsonObject peer &&
                     peer["deviceKVSData"] is System.Text.Json.Nodes.JsonValue field && field.TryGetValue<string>(out var encoded))

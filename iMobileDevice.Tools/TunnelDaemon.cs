@@ -4,6 +4,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Net;
 using System.Net.Sockets;
+using System.Net.WebSockets;
 using System.Security.Authentication;
 using System.Text.Json;
 using iMobileDevice.Managed.Bonjour;
@@ -30,11 +31,17 @@ internal static class TunnelDaemon
         if (!IPAddress.TryParse(host, out var address)) throw new ArgumentException("Expected a local IP address for --host.");
         int port = args.Number("--port", 49151);
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException("--port");
+        bool bridge = args.Has("--websocket");
+        if (bridge && !IPAddress.IsLoopback(address)) throw new ArgumentException("--websocket requires a loopback address.");
+        if (args.Has("--daemonize")) { await ForwardCommand.StartBackgroundAsync(token); return; }
+        string? ready = ForwardCommand.DetachIfRequested();
+        var sessions = new List<Task>();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var server = new HttpListener();
         var prefix = new UriBuilder("http", address.ToString(), port).Uri.AbsoluteUri;
         server.Prefixes.Add(address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ? $"http://*:{port}/" : prefix);
         server.Start();
+        await ForwardCommand.SignalReadyAsync(ready, token);
         Console.Error.WriteLine($"{connection} tunnel listing at {prefix}");
         var listings = new ConcurrentDictionary<string, object[]>(StringComparer.OrdinalIgnoreCase);
         var monitor = wifi ? MonitorWifiAsync(udid!, listings, lifetime.Token) :
@@ -46,6 +53,22 @@ internal static class TunnelDaemon
                 var accept = server.GetContextAsync().WaitAsync(lifetime.Token);
                 if (await Task.WhenAny(accept, monitor) == monitor) { await monitor; break; }
                 var context = await accept;
+                if (bridge && context.Request.IsWebSocketRequest && context.Request.Url?.AbsolutePath == "/connect")
+                {
+                    sessions.RemoveAll(t => t.IsCompleted);
+                    if (sessions.Count >= 16) context.Response.StatusCode = 503;
+                    else if (context.Request.Headers["Origin"] != null || context.Request.Headers["Host"] != new Uri(prefix).Authority)
+                        context.Response.StatusCode = 403;
+                    else if (Resolve(context.Request.QueryString["udid"], context.Request.QueryString["address"],
+                        context.Request.QueryString["port"], listings) is IPEndPoint endpoint)
+                    {
+                        sessions.Add(BridgeAsync(context, endpoint, lifetime.Token));
+                        continue;
+                    }
+                    else context.Response.StatusCode = 404;
+                    context.Response.Close();
+                    continue;
+                }
                 try
                 {
                     if (context.Request.HttpMethod != "GET") context.Response.StatusCode = 405;
@@ -68,7 +91,67 @@ internal static class TunnelDaemon
         {
             lifetime.Cancel();
             server.Stop();
+            await Task.WhenAll(sessions);
             try { await monitor; } catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+        }
+    }
+
+    internal static IPEndPoint? Resolve(string? id, string? address, string? port, IDictionary<string, object[]> listings)
+    {
+        if (string.IsNullOrEmpty(id) || !listings.TryGetValue(id, out var rows)) return null;
+        foreach (var row in rows.OfType<Dictionary<string, object?>>())
+        {
+            if (row.GetValueOrDefault("tunnel-address") is not string host || !IPAddress.TryParse(host, out var ip)) continue;
+            if (address != null && address != host) continue;
+            if (ushort.TryParse(port ?? row.GetValueOrDefault("tunnel-port")?.ToString(), out var number) && number != 0)
+                return new(ip, number);
+        }
+        return null;
+    }
+
+    private static async Task BridgeAsync(HttpListenerContext context, IPEndPoint endpoint, CancellationToken token)
+    {
+        try
+        {
+            using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
+            using var tcp = new TcpClient(endpoint.AddressFamily) { NoDelay = true };
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+            stop.CancelAfter(TimeSpan.FromSeconds(10));
+            await tcp.ConnectAsync(endpoint, stop.Token);
+            stop.CancelAfter(Timeout.Infinite);
+            await RelayAsync(socket, tcp.GetStream(), stop.Token);
+        }
+        catch (Exception ex) when (ex is WebSocketException or HttpListenerException or IOException or SocketException or
+            OperationCanceledException or ObjectDisposedException or InvalidOperationException) { }
+    }
+
+    internal static async Task RelayAsync(WebSocket socket, Stream device, CancellationToken token)
+    {
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        async Task ToDevice()
+        {
+            byte[] bytes = new byte[65536];
+            while (true)
+            {
+                var message = await socket.ReceiveAsync(bytes.AsMemory(), stop.Token);
+                if (message.MessageType != WebSocketMessageType.Binary) return;
+                await device.WriteAsync(bytes.AsMemory(0, message.Count), stop.Token);
+            }
+        }
+        async Task ToSocket()
+        {
+            byte[] bytes = new byte[65536];
+            int size;
+            while ((size = await device.ReadAsync(bytes, stop.Token)) > 0)
+                await socket.SendAsync(bytes.AsMemory(0, size), WebSocketMessageType.Binary, true, stop.Token);
+        }
+        Task read = ToDevice(), write = ToSocket();
+        try { await await Task.WhenAny(read, write); }
+        finally
+        {
+            stop.Cancel();
+            try { await Task.WhenAll(read, write); }
+            catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException) { }
         }
     }
 

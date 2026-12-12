@@ -50,7 +50,7 @@ public sealed partial class BonjourClient
                 if (rsd.UniqueDeviceId is { } id) devices.Add(new(DisplayHost(ep), port, id, rsd.ProductType, rsd.OsVersion));
             }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
-            catch (Exception e) when (e is IOException or SocketException or InvalidDataException) { }
+            catch (Exception e) when (e is IOException or SocketException or InvalidDataException or System.Threading.Channels.ChannelClosedException) { }
         }
         return devices;
     }

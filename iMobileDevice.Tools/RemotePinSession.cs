@@ -112,20 +112,48 @@ internal sealed partial class RemotePinSession(Stream stream, bool responder, st
         return info;
     }
 
-    internal async Task<string> PairAsync(string advertisedId, CancellationToken token)
+    internal async Task<string> PairAsync(string advertisedId, CancellationToken token, bool remoteUnlock = false, bool trustedUsb = false)
     {
+        if (trustedUsb && File.Exists(RecordPath(advertisedId)))
+        {
+            await LoadIdentityAsync(advertisedId, token);
+            if (previous?.GetData("peer_public_key") is not { Length: 32 } key)
+                throw new InvalidDataException("Saved pairing lacks a peer public key.");
+            var secret = new byte[32];
+            try
+            {
+                await VerifyAsync(advertisedId, key, previous.GetString("peer_identifier"), secret, token);
+                if (remoteUnlock && string.IsNullOrEmpty(previous.GetString("remote_unlock_host_key")))
+                {
+                    using var client = Derive(secret, "ClientEncrypt-main");
+                    using var server = Derive(secret, "ServerEncrypt-main");
+                    await RequestUnlockKeyAsync(advertisedId, client, server, token);
+                }
+            }
+            finally { CryptographicOperations.ZeroMemory(secret); }
+            return RecordPath(advertisedId);
+        }
         await SendAsync(new { request = new { _0 = new { handshake = new { _0 = new
         { hostOptions = new { attemptPairVerify = false }, wireProtocolVersion = 19 } } } } }, token);
         var handshake = (await ReceiveAsync(token))["response"]?["_1"]?["handshake"]?["_0"] ?? throw new InvalidDataException("Missing pairing handshake.");
         if (handshake["deviceOptions"]?["allowsPairSetup"]?.GetValue<bool>() == false)
             throw new IOException("The device is not accepting new pairings.");
-        // Manual pairing uses the Bonjour identifier as the Python record filename.
+        string modelId = (string?)handshake["peerDeviceInfo"]?["model"] ?? "";
+        if (trustedUsb && (string?)handshake["peerDeviceInfo"]?["udid"] is { Length: > 0 } udid &&
+            !string.Equals(udid.Replace("-", ""), advertisedId.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("RemotePairing reported a different USB device.");
         await LoadIdentityAsync(advertisedId, token);
         if (previous?.GetData("host_alt_irk") is { Length: 16 } savedIrk) hostIrk = savedIrk;
         await SendStepAsync(PairingWire.Tlv((0, [0]), (6, [1])), true, token);
         var m2 = await ReceiveStepAsync(2, token);
-        Console.Error.Write("Enter the PIN displayed by the device: ");
-        string pin = (await Console.In.ReadLineAsync(token))?.Trim() ?? throw new EndOfStreamException("No PIN entered.");
+        string pin;
+        if (trustedUsb && (modelId.StartsWith("iPhone", StringComparison.Ordinal) || modelId.StartsWith("iPad", StringComparison.Ordinal)))
+            pin = "000000"; // SRP setup value defined for the trusted Lockdown transport.
+        else
+        {
+            Console.Error.Write("Enter the PIN displayed by the device: ");
+            pin = (await Console.In.ReadLineAsync(token))?.Trim() ?? throw new EndOfStreamException("No PIN entered.");
+        }
         using var setup = new WirelessPairingCrypto().Begin(pin, m2[2], m2[3]);
         await SendStepAsync(PairingWire.Tlv((6, [3]), (3, setup.PublicKey), (4, setup.Proof)), false, token);
         setup.Verify((await ReceiveStepAsync(4, token))[4]);
@@ -135,7 +163,30 @@ internal sealed partial class RemotePinSession(Stream stream, bool responder, st
         var m6 = (await ReceiveStepAsync(6, token))[5];
         var peer = PeerIdentity(setup, "Accessory", PairingWire.Decrypt(cipher, "\0\0\0\0PS-Msg06"u8.ToArray(), m6));
         CheckPreviousPeer(peer);
-        return await SaveAsync(advertisedId, peer);
+        string path = await SaveAsync(advertisedId, peer);
+        if (remoteUnlock)
+        {
+            using var client = setup.Cipher("", "ClientEncrypt-main");
+            using var server = setup.Cipher("", "ServerEncrypt-main");
+            await RequestUnlockKeyAsync(advertisedId, client, server, token);
+        }
+        return path;
+    }
+
+    private async Task RequestUnlockKeyAsync(string identifier, ChaCha20Poly1305 client, ChaCha20Poly1305 server, CancellationToken token)
+    {
+        var response = await FirstRequestAsync(client, server, new { createRemoteUnlockKey = new { } }, token);
+        if ((string?)response?["createRemoteUnlockKey"]?["hostKey"] is not { Length: > 0 } key)
+            throw new IOException("The device did not issue a remote unlock key. The pairing was saved.");
+        string path = RecordPath(identifier);
+        byte[] original = await File.ReadAllBytesAsync(path, token);
+        PlistDictionary record;
+        try { record = PlistSerializer.Parse(original).AsDictionary(); }
+        finally { CryptographicOperations.ZeroMemory(original); }
+        record["remote_unlock_host_key"] = key;
+        byte[] bytes = PlistSerializer.WriteXml(record);
+        try { await PairRecord.WriteFileAsync(path, bytes, token); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
     }
 
     internal async Task<string> AcceptAsync(CancellationToken token)

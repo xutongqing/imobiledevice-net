@@ -20,6 +20,15 @@ internal static class RemotePinCommands
         return new Guid(hash, bigEndian: true).ToString().ToUpperInvariant();
     }
 
+    internal static async Task PairUsbAsync(iMobileDevice.Managed.Lockdown.LockdownClient lockdown, bool remoteUnlock, CancellationToken token)
+    {
+        if (lockdown.Device.ConnectionType != iMobileDevice.Managed.Usbmuxd.UsbmuxdConnectionType.Usb)
+            throw new InvalidOperationException("RemotePairing setup requires a trusted USB connection.");
+        await using var stream = await lockdown.ConnectToServiceAsync("com.apple.dt.remotepairingdeviced.lockdown", cancellationToken: token);
+        using var session = new RemotePinSession(stream, false, HostIdentifier(), Dns.GetHostName(), "computer-model", RandomNumberGenerator.GetBytes(16));
+        await session.PairAsync(lockdown.Device.SerialNumber, token, remoteUnlock, trustedUsb: true);
+    }
+
     internal static async Task PairAsync(Arguments args, CancellationToken token)
     {
         var services = await new BonjourClient().BrowseRemotePairingManualPairingAsync(cancellationToken: token);
@@ -51,7 +60,7 @@ internal static class RemotePinCommands
             { failure = e; continue; }
             // Once a PIN is requested the attempt belongs to this connection.
             using var session = new RemotePinSession(client.GetStream(), false, HostIdentifier(), Dns.GetHostName(), "computer-model", RandomNumberGenerator.GetBytes(16));
-            Console.WriteLine(await session.PairAsync(choice.Key, token));
+            Console.WriteLine(await session.PairAsync(choice.Key, token, args.Has("--remote-unlock")));
             return;
         }
         throw new IOException("Could not connect to the advertised pairing addresses.", failure);

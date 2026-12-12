@@ -92,6 +92,19 @@ internal sealed partial class RemotePinSession
 
     internal async Task<ushort> VerifyAndListenAsync(string identifier, byte[] peerKey, string? peerAccount, byte[] secret, CancellationToken token)
     {
+        await VerifyAsync(identifier, peerKey, peerAccount, secret, token);
+        // Each direction has its own key. createListener is the first and only encrypted request.
+        using var client = Derive(secret, "ClientEncrypt-main");
+        using var server = Derive(secret, "ServerEncrypt-main");
+        var listener = new { key = secret, transportProtocolType = "tcp",
+            peerConnectionsInfo = new[] { new { owningPID = Environment.ProcessId, owningProcessName = "CoreDeviceService" } } };
+        var reply = await FirstRequestAsync(client, server, new { createListener = listener }, token);
+        var port = (int?)reply?["createListener"]?["port"];
+        return port is > 0 and <= 65535 ? (ushort)port.Value : throw new InvalidDataException("Device did not provide a TCP listener.");
+    }
+
+    private async Task VerifyAsync(string identifier, byte[] peerKey, string? peerAccount, byte[] secret, CancellationToken token)
+    {
         var info = (await RemotePairingHandshake.ReadAsync(stream, token))["peerDeviceInfo"];
         sequence = 1;
         if ((string?)info?["identifier"] != identifier && (string?)info?["udid"] != identifier)
@@ -119,13 +132,12 @@ internal sealed partial class RemotePinSession
         var signed = PairingWire.Tlv((1, host), (10, signer.GenerateSignature()));
         var encrypted = PairingWire.Encrypt(cipher, "\0\0\0\0PV-Msg03"u8.ToArray(), signed);
         await VerifyStepAsync(PairingWire.Tlv((6, [3]), (5, encrypted)), false, token);
+    }
 
-        // Each direction has its own key. createListener is the first and only encrypted request.
-        using var client = Derive(secret, "ClientEncrypt-main");
-        using var server = Derive(secret, "ServerEncrypt-main");
-        var listener = new { key = secret, transportProtocolType = "tcp",
-            peerConnectionsInfo = new[] { new { owningPID = Environment.ProcessId, owningProcessName = "CoreDeviceService" } } };
-        byte[] body = JsonSerializer.SerializeToUtf8Bytes(new { request = new { _0 = new { createListener = listener } } });
+    // The first encrypted exchange after setup or verification uses nonce zero in each direction.
+    internal async Task<JsonNode?> FirstRequestAsync(ChaCha20Poly1305 client, ChaCha20Poly1305 server, object request, CancellationToken token)
+    {
+        byte[] body = JsonSerializer.SerializeToUtf8Bytes(new { request = new { _0 = request } });
         byte[] message;
         try { message = PairingWire.Encrypt(client, new byte[12], body); }
         finally { CryptographicOperations.ZeroMemory(body); }
@@ -133,9 +145,9 @@ internal sealed partial class RemotePinSession
             originatedBy = "host", sequenceNumber = sequence++ }, token);
         var response = await RemotePairingHandshake.ReadFrameAsync(stream, token);
         var encoded = (string?)response["message"]?["streamEncrypted"]?["_0"] ?? throw new InvalidDataException("Missing encrypted response.");
-        var reply = JsonNode.Parse(PairingWire.Decrypt(server, new byte[12], Convert.FromBase64String(encoded)));
-        var port = (int?)reply?["response"]?["_1"]?["createListener"]?["port"];
-        return port is > 0 and <= 65535 ? (ushort)port.Value : throw new InvalidDataException("Device did not provide a TCP listener.");
+        byte[] plain = PairingWire.Decrypt(server, new byte[12], Convert.FromBase64String(encoded));
+        try { return JsonNode.Parse(plain)?["response"]?["_1"]; }
+        finally { CryptographicOperations.ZeroMemory(plain); }
     }
 
     private async Task<Dictionary<byte, byte[]>> VerifyStepAsync(byte[] data, bool start, CancellationToken token)

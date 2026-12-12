@@ -20,8 +20,7 @@ internal static class ForwardCommand
             await StartBackgroundAsync(token);
             return;
         }
-        string? ready = Environment.GetEnvironmentVariable(ReadyVariable);
-        if (ready != null && !OperatingSystem.IsWindows()) Detach();
+        var ready = DetachIfRequested();
         string host = args.Value("--host") ?? "127.0.0.1";
         var ip = IPAddress.TryParse(host, out var literal) ? literal : (await Dns.GetHostAddressesAsync(host, token)).First();
         ushort src = ushort.Parse(args[0]), dst = ushort.Parse(args[1]);
@@ -31,17 +30,31 @@ internal static class ForwardCommand
             var device = await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: ct) ?? throw new IOException("No matching device.");
             return await mux.ConnectAsync(device.DeviceId, dst, ct);
         }, token, ex => Console.Error.WriteLine(ex.Message));
+        await SignalReadyAsync(ready, token);
+        await forward.Completion;
+    }
+
+    internal static string? DetachIfRequested()
+    {
+        string? ready = Environment.GetEnvironmentVariable(ReadyVariable);
+        if (ready != null && !OperatingSystem.IsWindows()) Detach();
+        Environment.SetEnvironmentVariable(ReadyVariable, null);
+        return ready;
+    }
+
+    internal static async Task SignalReadyAsync(string? ready, CancellationToken token)
+    {
         if (ready != null)
         {
             using var pipe = new NamedPipeClientStream(".", ready, PipeDirection.Out, PipeOptions.Asynchronous);
             await pipe.ConnectAsync(5000, token);
             await pipe.WriteAsync(new byte[] { 1 }, token);
         }
-        await forward.Completion;
     }
 
-    private static async Task StartBackgroundAsync(CancellationToken token)
+    internal static async Task StartBackgroundAsync(CancellationToken token)
     {
+        if (OperatingSystem.IsWindows()) throw new PlatformNotSupportedException("Background mode requires Unix.");
         // Darwin limits Unix socket paths to 104 bytes, and TMPDIR can already exceed half of that.
         string name = Path.Combine("/tmp", "imobile-forward-" + Guid.NewGuid().ToString("N"));
         using var pipe = new NamedPipeServerStream(name, PipeDirection.In, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
@@ -60,7 +73,7 @@ internal static class ForwardCommand
         {
             Task ready = pipe.WaitForConnectionAsync(deadline.Token);
             if (await Task.WhenAny(ready, child.WaitForExitAsync(deadline.Token)) != ready)
-                throw new IOException("The forwarding process exited before it could bind the port.");
+                throw new IOException("The background process exited before it could bind the port.");
             await ready;
             byte[] ack = new byte[1];
             await pipe.ReadExactlyAsync(ack, deadline.Token);
