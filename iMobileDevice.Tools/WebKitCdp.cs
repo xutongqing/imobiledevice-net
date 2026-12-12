@@ -6,6 +6,8 @@ using System.Text.Json.Nodes;
 internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<JsonObject>> send)
 {
     private int context = 1;
+    private readonly string debuggerId = Guid.NewGuid().ToString("N");
+    private readonly Dictionary<string, string> sources = [];
     private static JsonObject Error(string message) => new() { ["error"] = new JsonObject { ["code"] = -32000, ["message"] = message } };
 
     public JsonObject Event(JsonObject data)
@@ -13,6 +15,56 @@ internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<
         var method = (string?)data["method"];
         if (method == "Runtime.executionContextCreated" && data["params"]?["context"]?["id"] is JsonValue id && id.TryGetValue<int>(out int number))
             context = number;
+        if (data["params"] is JsonObject details)
+        {
+            switch (method)
+            {
+                case "Debugger.globalObjectCleared":
+                    sources.Clear();
+                    break;
+                case "Debugger.scriptParsed" or "Debugger.scriptFailedToParse":
+                    string url = (string?)details["url"] ?? (string?)details["sourceURL"] ?? "";
+                    if (sources.Count >= 8192) sources.Clear();
+                    if ((string?)details["scriptId"] is { } script) sources[script] = url;
+                    details["url"] = url;
+                    details["executionContextId"] ??= context;
+                    details["hash"] ??= "";
+                    break;
+                case "Debugger.paused":
+                    details["reason"] = (string?)details["reason"] switch
+                    {
+                        "Listener" => "EventListener", "XHR" => "XHR", "DOM" => "DOM",
+                        "CSPViolation" => "CSPViolation", "exception" => "exception", "assert" => "assert", _ => "other"
+                    };
+                    if ((string?)details["data"]?["breakpointId"] is string bp) details["hitBreakpoints"] = new JsonArray(bp);
+                    if (details["callFrames"] is not JsonArray frames) break;
+                    for (int i = frames.Count - 1; i >= 0; i--)
+                    {
+                        if (frames[i] is not JsonObject frame) continue;
+                        var scriptId = (string?)frame["location"]?["scriptId"];
+                        if (i > 0 && scriptId is null or "" or "0") { frames.RemoveAt(i); continue; }
+                        frame["url"] ??= sources.GetValueOrDefault(scriptId ?? "") ?? "";
+                        if (frame["scopeChain"] is not JsonArray scopes) continue;
+                        foreach (var scope in scopes.OfType<JsonObject>())
+                        {
+                            scope["type"] = (string?)scope["type"] switch
+                            {
+                                "local" or "functionName" => "local", "global" => "global", "block" or "nestedLexical" => "block",
+                                "catch" => "catch", "globalLexicalEnvironment" => "script", "with" or "withName" => "with",
+                                "module" => "module", _ => "closure"
+                            };
+                            if (scope.Remove("location", out var location)) scope["startLocation"] = location;
+                        }
+                    }
+                    break;
+                case "Runtime.executionContextCreated" when details["context"] is JsonObject execution:
+                    execution["origin"] ??= "";
+                    execution["name"] ??= "";
+                    execution["auxData"] ??= new JsonObject { ["frameId"] = execution["frameId"]?.DeepClone(),
+                        ["isDefault"] = (string?)execution["type"] is null or "normal" };
+                    break;
+            }
+        }
         if (method != "Console.messageAdded" || data["params"]?["message"] is not JsonObject message) return data;
         string level = (string?)message["level"] ?? "log";
         var timestamp = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
@@ -36,13 +88,64 @@ internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<
     {
         switch (method)
         {
+            case "Network.setCacheDisabled":
+                if (parameters["cacheDisabled"] == null) return Error("Missing cacheDisabled.");
+                return await send("Network.setResourceCachingDisabled", new JsonObject { ["disabled"] = (bool)parameters["cacheDisabled"]! }, token);
+            case "Debugger.enable":
+                var enabled = await send(method, new JsonObject(), token);
+                if (enabled["error"] != null) return enabled;
+                var activate = await send("Debugger.setBreakpointsActive", new JsonObject { ["active"] = true }, token);
+                if (activate["error"] != null) return activate;
+                return new JsonObject { ["result"] = new JsonObject { ["debuggerId"] = debuggerId } };
+            case "Debugger.setBreakpoint":
+            case "Debugger.setBreakpointByUrl":
+                if (parameters.Remove("condition", out var condition) && condition != null)
+                {
+                    parameters["options"] ??= new JsonObject();
+                    parameters["options"]!["condition"] = condition;
+                }
+                break;
+            case "Runtime.getProperties":
+                bool accessors = parameters.Remove("accessorPropertiesOnly", out var accessor) && (bool?)accessor == true;
+                bool named = parameters.Remove("nonIndexedPropertiesOnly", out var nonIndexed) && (bool?)nonIndexed == true;
+                var properties = await send(method, parameters, token);
+                if (properties["result"] is not JsonObject container || !container.Remove("properties", out var node) || node is not JsonArray list)
+                    return properties;
+                for (int i = list.Count - 1; i >= 0; i--)
+                {
+                    if (list[i] is not JsonObject property) continue;
+                    var name = (string?)property["name"] ?? "";
+                    if (accessors && !property.ContainsKey("get") && !property.ContainsKey("set") ||
+                        named && name.Length > 0 && name.All(char.IsAsciiDigit))
+                    { list.RemoveAt(i); continue; }
+                    property["configurable"] ??= false;
+                    property["enumerable"] ??= false;
+                }
+                container["result"] = list;
+                return properties;
+            case "Debugger.evaluateOnCallFrame":
             case "Runtime.evaluate":
             case "Runtime.callFunctionOn":
                 // WebKit does not implement the eager-evaluation side-effect guard. Never execute a preview.
                 if ((bool?)parameters["throwOnSideEffect"] == true) return Error("Side-effect-free previews are unavailable in WebKit.");
                 parameters.Remove("throwOnSideEffect");
                 if (parameters.Remove("userGesture", out var gesture)) parameters["emulateUserGesture"] = gesture;
-                break;
+                if (parameters.ContainsKey("uniqueContextId")) return Error("WebKit cannot address a unique Chromium context.");
+                if (method == "Runtime.callFunctionOn" && parameters["objectId"] == null)
+                {
+                    var global = new JsonObject { ["expression"] = "globalThis" };
+                    if (parameters.Remove("executionContextId", out var exec)) global["contextId"] = exec;
+                    var resolved = await send("Runtime.evaluate", global, token);
+                    if (resolved["error"] != null) return resolved;
+                    if ((string?)resolved["result"]?["result"]?["objectId"] is not string globalId)
+                        return Error("WebKit did not return the requested global object.");
+                    parameters["objectId"] = globalId;
+                }
+                var evaluated = await send(method, parameters, token);
+                if (evaluated["result"] is JsonObject value && value.Remove("wasThrown", out var thrown) && (bool?)thrown == true)
+                    value["exceptionDetails"] = new JsonObject { ["text"] = "Uncaught", ["exceptionId"] = 1,
+                        ["lineNumber"] = 0, ["columnNumber"] = 0, ["exception"] = value["result"]?.DeepClone() };
+                return evaluated;
             case "Runtime.enable":
                 var response = await send(method, parameters, token);
                 if (response["error"] == null) await send("Console.enable", new JsonObject(), token);
