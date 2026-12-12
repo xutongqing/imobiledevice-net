@@ -115,7 +115,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
             try { await socket.SendAsync(new ArraySegment<byte>(JsonSerializer.SerializeToUtf8Bytes(message)), WebSocketMessageType.Text, true, token); }
             finally { sendLock.Release(); }
         }
-        var sessions = new Dictionary<string,(Stream Transport, WebInspectorSession Page, Task Events, string Target)>();
+        var sessions = new Dictionary<string,(Stream Transport, WebInspectorSession Page, WebKitCdp Cdp, Task Events, string Target)>();
         async Task<string> Attach(string targetId, bool flat)
         {
             var page = Volatile.Read(ref listings).SingleOrDefault(p => $"{p.ApplicationId}:{p.Id}" == targetId)
@@ -125,15 +125,17 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
             try { session = await WebInspectorSession.AttachAsync(transport, page, TimeSpan.FromSeconds(10), token); }
             catch { await transport.DisposeAsync(); throw; }
             string sid = flat ? Guid.NewGuid().ToString("N") : "";
+            var cdp = new WebKitCdp(session.CommandAsync);
             async Task Pump()
             {
-                await foreach (var item in session.Events(token))
+                await foreach (var raw in session.Events(token))
                 {
+                    var item = cdp.Event(raw);
                     if (flat) item["sessionId"] = sid;
                     await Send(item);
                 }
             }
-            sessions.Add(sid, (transport, session, Pump(), targetId));
+            sessions.Add(sid, (transport, session, cdp, Pump(), targetId));
             return sid;
         }
         async Task Detach(string sid)
@@ -192,12 +194,12 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
                     { await Send(new { id, error = new { code = -32001, message = "Unknown session." } }); continue; }
                     var method = (string?)command["method"] ?? throw new JsonException();
                     var parameters = command["params"] as JsonObject ?? new JsonObject();
-                    if (method == "Page.getFrameTree") method = "Page.getResourceTree";
-                    if (method == "Runtime.evaluate") parameters.Remove("userGesture");
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                     deadline.CancelAfter(TimeSpan.FromSeconds(30));
                     JsonObject reply;
-                    try { reply = await attached.Page.CommandAsync(method, parameters, deadline.Token); }
+                    try { reply = await attached.Cdp.CommandAsync(method, parameters, deadline.Token); }
+                    catch (Exception ex) when (ex is InvalidOperationException or OverflowException or FormatException or InvalidCastException)
+                    { reply = new JsonObject { ["error"] = new JsonObject { ["code"] = -32602, ["message"] = "Invalid command parameters." } }; }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested)
                     { reply = new JsonObject { ["error"] = new JsonObject { ["code"] = -32000, ["message"] = "Page timed out or closed." } }; }
                     reply["id"] = id;

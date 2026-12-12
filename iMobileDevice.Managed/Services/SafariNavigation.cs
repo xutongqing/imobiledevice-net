@@ -186,7 +186,7 @@ public sealed class SafariBrowser : IAsyncDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(expression);
         var result = await InvokeAsync("evaluateJavaScriptFunction", new
         {
-            browsingContextHandle = handle, function = "function(){\nreturn " + expression + "\n}", arguments = Array.Empty<string>()
+            browsingContextHandle = handle, frameHandle = frame, function = "function(){\nreturn " + expression + "\n}", arguments = Array.Empty<string>()
         }, token).ConfigureAwait(false);
         var json = (string?)result?["result"] ?? throw new InvalidDataException("Safari returned no JavaScript result.");
         return JsonNode.Parse(json);
@@ -199,7 +199,9 @@ public sealed class SafariBrowser : IAsyncDisposable
         return Convert.FromBase64String(encoded);
     }
 
+    private string frame = "";
     public string CurrentWindow => handle;
+    public string CurrentFrame => frame;
 
     /// <summary>Send a WebKit Automation command in this browser session.</summary>
     public Task<JsonNode?> CommandAsync(string operation, object parameters, CancellationToken token = default) =>
@@ -214,14 +216,45 @@ public sealed class SafariBrowser : IAsyncDisposable
     public async Task<string> NewWindowAsync(bool tab = true, CancellationToken token = default)
     {
         var result = await InvokeAsync("createBrowsingContext", new { presentationHint = tab ? "Tab" : "Window" }, token).ConfigureAwait(false);
-        return handle = (string?)result?["handle"] ?? throw new IOException("Safari returned no window handle.");
+        string window = (string?)result?["handle"] ?? throw new IOException("Safari returned no window handle.");
+        await SwitchWindowAsync(window, token).ConfigureAwait(false);
+        return window;
     }
 
     public async Task SwitchWindowAsync(string window, CancellationToken token = default)
     {
-        await InvokeAsync("switchToBrowsingContext", new { browsingContextHandle = window }, token).ConfigureAwait(false);
+        await InvokeAsync("switchToBrowsingContext", new { browsingContextHandle = window, frameHandle = "" }, token).ConfigureAwait(false);
         handle = window;
+        frame = "";
     }
+
+    public async Task SwitchFrameAsync(int ordinal, CancellationToken token = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(ordinal);
+        var result = await InvokeAsync("resolveChildFrameHandle", new { browsingContextHandle = handle, frameHandle = frame, ordinal }, token).ConfigureAwait(false);
+        await SelectFrameAsync((string?)result?["result"] ?? throw new IOException("No child frame."), token).ConfigureAwait(false);
+    }
+
+    public async Task ParentFrameAsync(CancellationToken token = default)
+    {
+        if (frame == "") return;
+        var result = await InvokeAsync("resolveParentFrameHandle", new { browsingContextHandle = handle, frameHandle = frame }, token).ConfigureAwait(false);
+        await SelectFrameAsync((string?)result?["result"] ?? "", token).ConfigureAwait(false);
+    }
+
+    private async Task SelectFrameAsync(string next, CancellationToken token)
+    {
+        await InvokeAsync("switchToBrowsingContext", new { browsingContextHandle = handle, frameHandle = next }, token).ConfigureAwait(false);
+        frame = next;
+    }
+
+    public Task<JsonNode?> LayoutAsync(string node, bool scrollIntoView = true, CancellationToken token = default) =>
+        InvokeAsync("computeElementLayout", new { browsingContextHandle = handle, frameHandle = frame, nodeHandle = node,
+            scrollIntoViewIfNeeded = scrollIntoView, coordinateSystem = "Viewport" }, token);
+    public Task SelectOptionAsync(string node, CancellationToken token = default) =>
+        InvokeAsync("selectOptionElement", new { browsingContextHandle = handle, frameHandle = frame, nodeHandle = node }, token);
+    public Task SetPromptAsync(string text, CancellationToken token = default) =>
+        InvokeAsync("setUserInputForCurrentJavaScriptPrompt", new { browsingContextHandle = handle, userInput = text }, token);
 
     public Task CloseWindowAsync(CancellationToken token = default) => InvokeAsync("closeBrowsingContext", new { handle }, token);
     public Task SetWindowAsync(int x, int y, int width, int height, CancellationToken token = default) =>
@@ -246,7 +279,7 @@ public sealed class SafariBrowser : IAsyncDisposable
     public async Task<JsonNode?> ExecuteAsync(string script, object?[] arguments, CancellationToken token = default)
     {
         var result = await InvokeAsync("evaluateJavaScriptFunction", new {
-            browsingContextHandle = handle, function = "function(){\n" + script + "\n}",
+            browsingContextHandle = handle, frameHandle = frame, function = "function(){\n" + script + "\n}",
             arguments = arguments.Select(a => JsonSerializer.Serialize(a)).ToArray()
         }, token).ConfigureAwait(false);
         return JsonNode.Parse((string?)result?["result"] ?? "null");
