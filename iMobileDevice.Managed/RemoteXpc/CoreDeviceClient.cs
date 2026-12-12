@@ -149,13 +149,21 @@ public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
         return ((result as Map)?.GetValueOrDefault("appIconInfo") as Map)?.GetValueOrDefault("pngData") as byte[] ?? throw new InvalidDataException("Missing app icon.");
     }
 
-    internal static string? ActiveDisplayId(object info)
+    internal CoreDeviceHid Hid => new(rsd);
+
+    internal static Map? SelectDisplay(object info, long? displayId = null)
     {
-        var displays = ((info as Map)?.GetValueOrDefault("displays") as List<object?>)?.OfType<Map>().ToArray() ?? [];
+        var displays = ((info as Map)?.GetValueOrDefault("displays") as IEnumerable<object?>)?.OfType<Map>().ToArray() ?? [];
+        if (displayId.HasValue) return displays.FirstOrDefault(d => d.GetValueOrDefault("displayId") is { } id && Convert.ToInt64(id) == displayId.Value);
         var builtIn = displays.Where(d => d.GetValueOrDefault("external") is not true);
-        var selected = builtIn.FirstOrDefault(d => d.GetValueOrDefault("active") is true) ??
+        return builtIn.FirstOrDefault(d => d.GetValueOrDefault("active") is true) ??
             builtIn.FirstOrDefault(d => d.GetValueOrDefault("backlightState") is string state && state != "off") ??
             displays.FirstOrDefault(d => d.GetValueOrDefault("primary") is true);
+    }
+
+    internal static string? ActiveDisplayId(object info)
+    {
+        var selected = SelectDisplay(info);
         return selected?.GetValueOrDefault("primary") is true ? null : selected?.GetValueOrDefault("uniqueId") as string;
     }
 

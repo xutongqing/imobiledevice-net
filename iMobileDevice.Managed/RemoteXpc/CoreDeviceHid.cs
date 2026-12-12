@@ -8,8 +8,31 @@ public enum HidButtonState { Press, Down, Up, Canceled }
 public sealed class CoreDeviceHid(RemoteServiceDiscoveryClient rsd)
 {
     private const string UniversalService = "com.apple.coredevice.hid.universalhidservice";
-    private static Map UniversalRequest(Map operation) => new() { ["messageType"] = "Request",
+    internal static Map UniversalRequest(Map operation) => new() { ["messageType"] = "Request",
         ["featureIdentifier"] = "com.apple.coredevice.feature.remote.universalhidservice", ["payload"] = operation };
+
+    /// <summary>Open a reusable HID channel while the device has an active display stream.</summary>
+    public async Task<UniversalHidSession> OpenSessionAsync(ulong? touchServiceId = null, ulong gestureServiceId = 1281,
+        CancellationToken token = default, long? displayId = null)
+    {
+        if (touchServiceId == null)
+        {
+            var displays = await new CoreDeviceClient(rsd).GetDisplayInfoAsync(token).ConfigureAwait(false);
+            var display = CoreDeviceClient.SelectDisplay(displays, displayId);
+            if (displayId != null && display == null) throw new InvalidDataException("Unknown display ID.");
+            if (display?.GetValueOrDefault("uniqueId") is string id)
+            {
+                var services = await ListConnectedAsync(token).ConfigureAwait(false);
+                var connected = services.GetValueOrDefault("connectedServices") as IEnumerable<object?>;
+                var service = connected?.OfType<Map>().FirstOrDefault(s => Equals(s.GetValueOrDefault("displayUUID"), id));
+                if (service?.GetValueOrDefault("_ServiceID") is { } value) touchServiceId = Convert.ToUInt64(value);
+            }
+            if (displayId != null && touchServiceId == null)
+                throw new InvalidDataException("Could not match this display to a touch service.");
+        }
+        var channel = await rsd.OpenMessageServiceAsync(UniversalService, token).ConfigureAwait(false);
+        return new UniversalHidSession(channel, touchServiceId ?? 257, gestureServiceId);
+    }
 
     public async Task<Map> ListConnectedAsync(CancellationToken token = default)
     {

@@ -11,12 +11,7 @@ public sealed partial class CoreDeviceClient
 {
     private async Task<long> ActiveDisplayAsync(CancellationToken token)
     {
-        var info = await GetDisplayInfoAsync(token).ConfigureAwait(false) as Map;
-        var all = (info?.GetValueOrDefault("displays") as IEnumerable<object?>)?.OfType<Map>().ToArray() ?? [];
-        var builtIn = all.Where(d => d.GetValueOrDefault("external") is not true);
-        var display = builtIn.FirstOrDefault(d => d.GetValueOrDefault("active") is true)
-            ?? builtIn.FirstOrDefault(d => d.GetValueOrDefault("backlightState") is string state && state != "off")
-            ?? all.FirstOrDefault(d => d.GetValueOrDefault("primary") is true);
+        var display = SelectDisplay(await GetDisplayInfoAsync(token).ConfigureAwait(false));
         return Convert.ToInt64(display?.GetValueOrDefault("displayId") ?? 1);
     }
 

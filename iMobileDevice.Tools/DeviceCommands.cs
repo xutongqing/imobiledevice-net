@@ -181,6 +181,9 @@ internal static class DeviceCommands
             case "universal-hid-service send-report":
                 await new CoreDeviceHid(rsd).SendReportAsync(Unsigned(a[0]), Convert.FromHexString(string.Concat(a[1].Where(c => !char.IsWhiteSpace(c)))), token);
                 break;
+            case var action when action.StartsWith("universal-hid-service ", StringComparison.Ordinal):
+                await HidCommands.RunAsync(a, client, token);
+                break;
             case "get-device-info": Print(await client.GetDeviceInfoAsync(token)); break;
             case "get-display-info": Print(await client.GetDisplayInfoAsync(token)); break;
             case "get-lockstate": Print(await client.GetLockStateAsync(token)); break;
@@ -245,7 +248,7 @@ internal static class DeviceCommands
         _ => throw new ArgumentException($"Unknown button state {state}.")
     };
 
-    private static ulong Unsigned(string value) => value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+    internal static ulong Unsigned(string value) => value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
         ? ulong.Parse(value[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture) : ulong.Parse(value, CultureInfo.InvariantCulture);
 
     private static async Task CoreFilesAsync(Arguments a, RemoteServiceDiscoveryClient rsd, CancellationToken token)
