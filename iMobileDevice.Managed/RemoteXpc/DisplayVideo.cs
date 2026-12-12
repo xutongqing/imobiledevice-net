@@ -16,7 +16,7 @@ public static class DisplayVideo
         }
     }
 
-    private sealed class Frames : IDisposable
+    internal sealed class Frames : IDisposable
     {
         private const int MaxFrame = 32 * 1024 * 1024;
         private static ReadOnlySpan<byte> StartCode => [0, 0, 0, 1];

@@ -9,7 +9,7 @@ using iMobileDevice.Tools;
 using Xunit;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
-public class CoreDeviceCommandTests
+public partial class CoreDeviceCommandTests
 {
     [Fact]
     public Task UsesAdvertisedStreamingAppListAndPreservesArrivalOrderAcrossChannels() =>
