@@ -1,5 +1,6 @@
 namespace iMobileDevice.Managed.Tests;
 
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Security.Cryptography;
@@ -7,7 +8,10 @@ using System.Text.Json.Nodes;
 using iMobileDevice.Managed.Bonjour;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.RemoteXpc;
+using iMobileDevice.Managed.Tunnel;
 using iMobileDevice.Tools;
+using Org.BouncyCastle.Tls;
+using Org.BouncyCastle.Tls.Crypto.Impl.BC;
 using Org.BouncyCastle.Crypto.Parameters;
 using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Security;
@@ -24,6 +28,59 @@ public class WirelessTunnelTests
         Assert.Equal(a, WirelessTunnel.Select([b, a], "aaa01"));
         Assert.Throws<ArgumentException>(() => WirelessTunnel.Select([a, b], null));
         Assert.Throws<IOException>(() => WirelessTunnel.Select([a, b], "missing"));
+    }
+
+    private sealed class Identity(byte[] key) : TlsPskIdentityManager
+    {
+        public byte[] GetHint() => [];
+        public byte[] GetPsk(byte[] identity) => identity.Length == 0 ? key.ToArray() : throw new InvalidDataException();
+    }
+
+    private sealed class Server(byte[] key) : PskTlsServer(new BcTlsCrypto(new SecureRandom()), new Identity(key))
+    {
+        protected override ProtocolVersion[] GetSupportedVersions() => [ProtocolVersion.TLSv12];
+        protected override int[] GetSupportedCipherSuites() => [CipherSuite.TLS_PSK_WITH_AES_128_GCM_SHA256];
+    }
+
+    [Fact]
+    public async Task PskTunnelNegotiatesAndForwardsIpv6WhileReading()
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var ct = deadline.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        using var client = new TcpClient();
+        await client.ConnectAsync((IPEndPoint)listener.LocalEndpoint, ct);
+        using var server = await listener.AcceptTcpClientAsync(ct);
+        using var close = ct.Register(() => { client.Dispose(); server.Dispose(); });
+        byte[] key = RandomNumberGenerator.GetBytes(32);
+        byte[] packet = new byte[40];
+        packet[0] = 0x60;
+        var respond = Task.Run(async () =>
+        {
+            var tls = new TlsServerProtocol(server.GetStream());
+            tls.Accept(new Server(key));
+            var header = new byte[10];
+            await tls.Stream.ReadExactlyAsync(header, ct);
+            Assert.Equal("CDTunnel"u8.ToArray(), header[..8]);
+            await tls.Stream.ReadExactlyAsync(new byte[BinaryPrimitives.ReadUInt16BigEndian(header.AsSpan(8))], ct);
+            byte[] parameters = """{"clientParameters":{"address":"fd00::2","mtu":1400},"serverAddress":"fd00::1","serverRSDPort":1234}"""u8.ToArray();
+            BinaryPrimitives.WriteUInt16BigEndian(header.AsSpan(8), (ushort)parameters.Length);
+            await tls.Stream.WriteAsync(header, ct);
+            await tls.Stream.WriteAsync(parameters, ct);
+            byte[] received = new byte[40];
+            await tls.Stream.ReadExactlyAsync(received, ct);
+            Assert.Equal(packet, received);
+            await tls.Stream.WriteAsync(received, ct);
+        }, ct);
+        var transport = new TlsClientProtocol(client.GetStream());
+        await Task.Run(() => transport.Connect(new WirelessTunnel.TunnelClient(key.ToArray())), ct);
+        await using var proxy = await CoreDeviceProxyClient.OpenAsync(transport.Stream, ct);
+        Assert.Equal(1234, proxy.Parameters.ServerRsdPort);
+        var read = Task.Run(() => proxy.ReadPacketAsync(ct), ct);
+        await proxy.WritePacketAsync(packet, ct);
+        Assert.Equal(packet, await read);
+        await respond;
     }
 
     [Theory]
