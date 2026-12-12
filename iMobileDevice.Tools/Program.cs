@@ -60,7 +60,7 @@ internal static class Program
         var mux = new UsbmuxdClient();
         if (command == "lockdown pair-wireless") { await WirelessPairCommand.RunAsync(args, token); return 0; }
         if (command == "remote tunneld") { await TunnelDaemon.RunAsync(args, mux, token); return 0; }
-        if (command is "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell" or "restore ramdisk" or "restore update")
+        if (command is "restore tss" or "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell" or "restore ramdisk" or "restore update")
         {
             await RecoveryCommands.RunAsync(args, mux, token);
             return 0;
@@ -209,15 +209,6 @@ internal static class Program
             case "lockdown auto-answer": await lockdown.SetAutoAnswerAsync(DeviceCommands.OnOff(args[0]), token); break;
             case "lockdown recovery": DeviceCommands.Print(await lockdown.EnterRecoveryAsync(token)); break;
             case "lockdown remove": DeviceCommands.Print(await lockdown.RemovePropertyAsync(args[0], args[1], token)); break;
-            case "restore tss":
-                using (var firmware = await FirmwareSource.OpenAsync(args,
-                    args.Value("--ipsw") == null ? await lockdown.GetStringValueAsync("ProductType", cancellationToken: token) : null, token))
-                {
-                    var ticket = await FirmwareSigning.RequestApTicketAsync(lockdown, firmware.Path, args.Value("--behavior") ?? "Update", args.Value("--variant"), token);
-                    if (args.Value("--out") is string ticketPath) await File.WriteAllBytesAsync(ticketPath, PlistSerializer.WriteXml(ticket), token);
-                    DeviceCommands.Print(ticket);
-                }
-                break;
             case "restore preflight-requests":
                 var hardware = await lockdown.GetStringValueAsync("HardwareModel", cancellationToken: token) ?? throw new IOException("Missing device hardware model.");
                 await using (var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token)))

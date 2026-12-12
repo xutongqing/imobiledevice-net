@@ -22,8 +22,15 @@ internal static class DfuGuide
             ecid = (await lockdown.GetValueAsync(key: "UniqueChipID", cancellationToken: token))?.AsUInt64()
                 ?? throw new IOException("Cannot identify this device after it leaves normal mode.");
         }
+        async Task<bool> InDfu()
+        {
+            if (OperatingSystem.IsMacOS() && ecid != 0)
+                return (await MacRecovery.ListAsync(token)).Any(d => d.Ecid == ecid && d.Product is 0x1881 or 0x1222 or 0x1227 or 0xf014);
+            using var recovery = RecoveryDevice.TryOpen(ecid);
+            return recovery?.IsDfuMode == true;
+        }
         // Ensure the host can observe the target before starting a restart or countdown.
-        using (var existing = RecoveryDevice.TryOpen(ecid)) if (existing?.IsDfuMode == true) return;
+        if (await InDfu()) return;
         Buttons buttons;
         if (model?.StartsWith("iPhone", StringComparison.Ordinal) == true && int.TryParse(model[6..].Split(',')[0], out var major))
             buttons = major >= 10 ? Buttons.RecentIphone : major == 9 ? Buttons.Iphone7 : Buttons.Home;
@@ -48,8 +55,7 @@ internal static class DfuGuide
                 bool disconnected = false;
                 while (timer.Elapsed < TimeSpan.FromSeconds(step.Seconds))
                 {
-                    using var recovery = RecoveryDevice.TryOpen(ecid);
-                    if (recovery?.IsDfuMode == true) { Console.Error.WriteLine("DFU detected. Release the buttons."); return; }
+                    if (await InDfu()) { Console.Error.WriteLine("DFU detected. Release the buttons."); return; }
                     if (step.Until == WaitFor.Disconnect && udid != null &&
                         await mux.SelectDeviceAsync(udid, UsbmuxdConnectionType.Usb, token) == null) { disconnected = true; break; }
                     await Task.Delay(300, token);

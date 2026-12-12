@@ -41,9 +41,34 @@ public static class FirmwareSigning
             catch (LockdownException e) when (e.ErrorCode == "MissingValue") { return null; }
         }
         if (await Optional("Image4Supported").ConfigureAwait(false) is not PlistBoolean { Value: true }) throw new NotSupportedException("An IMG4-capable device is required.");
+        foreach (var key in new[] { "ApParameters", "ApNonce", "SEPNonce", "FirmwarePreflightInfo" })
+            if (!values.ContainsKey(key) && await Optional(key).ConfigureAwait(false) is { } value) values[key] = value;
+        return await RequestAsync(values, ipswPath, behavior, variant, token).ConfigureAwait(false);
+    }
+
+    public static Task<PlistDictionary> RequestApTicketAsync(RecoveryModel model, RecoveryIdentity identity, string ipswPath,
+        string behavior = "Update", string? variant = null, CancellationToken token = default)
+    {
+        if (model.HardwareModel == null || identity.Ecid == 0 || identity.ApNonce.Length == 0 ||
+            identity.ChipId != model.ChipId || identity.BoardId != model.BoardId || (identity.BootFlags & 4) == 0)
+            throw new InvalidDataException("Expected a matching IMG4 Recovery identity with ECID and AP nonce.");
+        return RequestAsync(new PlistDictionary { ["HardwareModel"] = model.HardwareModel, ["UniqueChipID"] = identity.Ecid,
+            ["ApNonce"] = identity.ApNonce, ["SEPNonce"] = identity.SepNonce }, ipswPath, behavior, variant, token);
+    }
+
+    private static async Task<PlistDictionary> RequestAsync(PlistDictionary values, string ipswPath, string behavior, string? variant, CancellationToken token)
+    {
         var model = values.GetString("HardwareModel") ?? throw new InvalidDataException("The device did not identify its hardware model.");
         using var archive = ZipFile.OpenRead(ipswPath);
         var identity = await ReadBuildIdentityAsync(archive, model, behavior, variant, token).ConfigureAwait(false);
+        var request = BuildRequest(values, identity);
+        var reply = await AppleSigningService.RequestAsync(request, token).ConfigureAwait(false);
+        if (reply.GetData("ApImg4Ticket") is not { Length: > 0 }) throw new IOException("Apple returned no AP IMG4 ticket.");
+        return reply;
+    }
+
+    internal static PlistDictionary BuildRequest(PlistDictionary values, PlistDictionary identity)
+    {
         var manifest = identity.GetDictionary("Manifest") ?? throw new InvalidDataException("The identity has no firmware manifest.");
         var info = identity.GetDictionary("Info")!;
         var request = new PlistDictionary {
@@ -59,11 +84,11 @@ public static class FirmwareSigning
             if (identity.TryGetValue(key, out var node)) request[key] = NumericValue(node);
         if (request.ContainsKey("NeRDEpoch")) request["PermitNeRDPivot"] = Array.Empty<byte>();
         if (info.GetBoolean("RequiresUIDMode") == true || info.GetUInt64("RequiresUIDMode") == 1) { request["UID_MODE"] = false; request["Ap,SikaFuse"] = 0; }
-        var ap = await Optional("ApParameters").ConfigureAwait(false) as PlistDictionary;
+        var ap = values.GetDictionary("ApParameters");
         foreach (var (name, fallback) in new[] { ("ApNonce", "ApNonce"), ("SepNonce", "SEPNonce") })
         {
             var nonce = ap?.GetData(name);
-            if (nonce is not { Length: > 0 }) nonce = (await Optional(fallback).ConfigureAwait(false) as PlistData)?.Value;
+            if (nonce is not { Length: > 0 }) nonce = values.GetData(fallback);
             if (nonce is { Length: > 0 }) request[name] = nonce;
         }
         if (info.GetArray("RequestManifestProperties") is { } properties)
@@ -85,9 +110,43 @@ public static class FirmwareSigning
             if (request.ContainsKey(key) || key.StartsWith('@')) throw new InvalidDataException($"Invalid component name: {key}.");
             request[key] = signed;
         }
-        var reply = await AppleSigningService.RequestAsync(request, token).ConfigureAwait(false);
-        if (reply.GetData("ApImg4Ticket") is not { Length: > 0 }) throw new IOException("Apple returned no AP IMG4 ticket.");
-        return reply;
+        if (values.GetDictionary("FirmwarePreflightInfo") is { } cellular && cellular.GetData("ChipSerialNo") is { Length: > 0 } serial &&
+            cellular.ContainsKey("ChipID") && cellular.ContainsKey("CertID") && manifest.GetDictionary("BasebandFirmware") is { } firmware)
+        {
+            request["BbSNUM"] = serial;
+            request["BbChipID"] = NumericValue(cellular["ChipID"]);
+            request["BbGoldCertId"] = NumericValue(cellular["CertID"]);
+            if (cellular.GetData("Nonce") is { } nonce) request["BbNonce"] = nonce;
+            foreach (var key in new[] { "BbProvisioningManifestKeyHash", "BbActivationManifestKeyHash", "BbCalibrationManifestKeyHash",
+                "BbFactoryActivationManifestKeyHash", "BbFDRSecurityKeyHash", "BbSkeyId" })
+                if (identity.TryGetValue(key, out var field)) request[key] = NumericValue(field);
+            var baseband = new PlistDictionary();
+            foreach (var (key, field) in firmware) if (key != "Info") baseband[key] = field;
+            if (request.GetUInt64("BbChipID") == 0x68)
+            {
+                string prefix = request.GetUInt64("BbGoldCertId") is 0x26F3FACC or 0x5CF2EC4E or 0x8399785A ? "PSI2" : "PSI";
+                baseband.Remove(prefix + "-PartialDigest");
+                baseband.Remove("Restore" + prefix + "-PartialDigest");
+            }
+            request["BasebandFirmware"] = baseband;
+            if (cellular.GetUInt64("EUICCChipID") is >= 5)
+            {
+                request["@eUICC,Ticket"] = true;
+                request["eUICC,ChipID"] = cellular["EUICCChipID"];
+                request["eUICC,ApProductionMode"] = true;
+                if (cellular.TryGetValue("EUICCCSN", out var eid)) request["eUICC,EID"] = eid;
+                if (cellular.TryGetValue("EUICCCertIdentifier", out var root)) request["eUICC,RootKeyIdentifier"] = root;
+                foreach (string kind in new[] { "Gold", "Main" })
+                {
+                    var key = "eUICC," + kind;
+                    if (manifest.GetDictionary(key)?.GetData("Digest") is not { } digest) continue;
+                    var entry = request.GetDictionary(key) ?? new PlistDictionary { ["Digest"] = digest };
+                    if (cellular.GetData("EUICC" + kind + "Nonce") is { } value) entry["Nonce"] = value;
+                    request[key] = entry;
+                }
+            }
+        }
+        return request;
     }
 
     private static PlistNode NumericValue(PlistNode node) => node is PlistString text && text.Value.StartsWith("0x", StringComparison.OrdinalIgnoreCase)

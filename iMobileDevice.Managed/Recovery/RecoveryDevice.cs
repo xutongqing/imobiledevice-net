@@ -2,8 +2,11 @@ namespace iMobileDevice.Managed.Recovery;
 
 using Microsoft.Win32.SafeHandles;
 using System.Runtime.InteropServices;
+using System.Text;
 
 public sealed record RecoveryModel(string? ProductType, string? HardwareModel, uint BoardId, uint ChipId);
+
+public sealed record RecoveryIdentity(ulong Ecid, uint ChipId, uint BoardId, uint BootFlags, byte[] ApNonce, byte[] SepNonce);
 
 /// <summary>Recovery-mode controls provided by the host's libirecovery USB backend.</summary>
 public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
@@ -23,7 +26,12 @@ public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
         internal static readonly Mode GetMode = Bind<Mode>("irecv_get_mode");
         internal static readonly LookupModel GetModel = Bind<LookupModel>("irecv_devices_get_device_by_client");
         internal static readonly Command Send = Bind<Command>("irecv_send_command");
-        private static T Bind<T>(string name) where T : Delegate =>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate IntPtr Info(RecoveryDevice device);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int Receive(RecoveryDevice device);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int Event(IntPtr device, IntPtr data);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int Subscribe(RecoveryDevice device, int kind, Event callback, IntPtr data);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int Unsubscribe(RecoveryDevice device, int kind);
+        internal static T Bind<T>(string name) where T : Delegate =>
             Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(Module, name));
         private static IntPtr Load()
         {
@@ -68,6 +76,83 @@ public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
         // The libirecovery device database owns the returned strings and struct.
         return new(Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(model)), Marshal.PtrToStringUTF8(Marshal.ReadIntPtr(model, IntPtr.Size)),
             unchecked((uint)Marshal.ReadInt32(model, 2 * IntPtr.Size)), unchecked((uint)Marshal.ReadInt32(model, 2 * IntPtr.Size + 4)));
+    }
+
+    // ABI prefix of struct irecv_device_info. Native pointers are borrowed until irecv_close.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeIdentity
+    {
+        public uint Chip, Revision, Mode, Epoch, Board;
+        public ulong Ecid;
+        public uint BootFlags;
+        public IntPtr Serial, Imei, Bootloader, Description, ApNonce;
+        public uint ApLength;
+        public IntPtr SepNonce;
+        public uint SepLength;
+    }
+
+    public RecoveryIdentity ReadIdentity()
+    {
+        bool added = false;
+        try
+        {
+            DangerousAddRef(ref added);
+            var ptr = Usb.Bind<Usb.Info>("irecv_get_device_info")(this);
+            if (ptr == IntPtr.Zero) throw new InvalidDataException("No recovery identity.");
+            var info = Marshal.PtrToStructure<NativeIdentity>(ptr);
+            static byte[] Copy(IntPtr address, uint count)
+            {
+                if (count == 0) return [];
+                if (address == IntPtr.Zero || count > 256) throw new InvalidDataException("Invalid recovery nonce.");
+                byte[] value = new byte[count];
+                Marshal.Copy(address, value, 0, value.Length);
+                return value;
+            }
+            return new(info.Ecid, info.Chip, info.Board, info.BootFlags, Copy(info.ApNonce, info.ApLength), Copy(info.SepNonce, info.SepLength));
+        }
+        finally { if (added) DangerousRelease(); }
+    }
+
+    internal static void ValidateCommand(string command)
+    {
+        if (string.IsNullOrWhiteSpace(command) || command.Length > 255 || command.Any(c => c < ' ' || c > '~'))
+            throw new ArgumentException("Expected one printable iBoot command of at most 255 bytes.");
+    }
+
+    /// <summary>Sends a single command to the recovery console and captures its UTF-8 output.</summary>
+    public string ExecuteCommand(string command)
+    {
+        ValidateCommand(command);
+        if (!IsRecoveryMode) throw new InvalidOperationException("iBoot only accepts commands in Recovery mode.");
+        lock (this)
+        {
+            var subscribe = Usb.Bind<Usb.Subscribe>("irecv_event_subscribe");
+            var unsubscribe = Usb.Bind<Usb.Unsubscribe>("irecv_event_unsubscribe");
+            var receive = Usb.Bind<Usb.Receive>("irecv_receive");
+            using var output = new MemoryStream();
+            bool truncated = false;
+            Usb.Event callback = (_, message) =>
+            {
+                if (message == IntPtr.Zero) return 1;
+                int size = Marshal.ReadInt32(message);
+                var data = Marshal.ReadIntPtr(message, IntPtr.Size);
+                if (size <= 0 || data == IntPtr.Zero) return 0;
+                if (size > 4 * 1024 * 1024 - output.Length) { truncated = true; return 1; }
+                byte[] bytes = new byte[size];
+                Marshal.Copy(data, bytes, 0, size);
+                output.Write(bytes);
+                return 0;
+            };
+            Check(subscribe(this, 1, callback, IntPtr.Zero), "subscribe to iBoot");
+            try
+            {
+                Check(Usb.Send(this, command), "send iBoot command");
+                Check(receive(this), "read iBoot reply");
+            }
+            finally { unsubscribe(this, 1); GC.KeepAlive(callback); }
+            if (truncated) throw new InvalidDataException("iBoot output exceeded 4 MiB.");
+            return Encoding.UTF8.GetString(output.ToArray()).TrimEnd('\0');
+        }
     }
 
     public void Reboot(bool enableAutoBoot = false)
