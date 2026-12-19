@@ -1,6 +1,8 @@
 namespace iMobileDevice.Managed.RemoteXpc;
 
 using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.Services;
+using System.Runtime.CompilerServices;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
 public sealed record InstallRecord(string DatabaseUuid, ulong DatabaseSequence, string? InstallPath, byte[] PersistentIdentifier);
@@ -30,6 +32,36 @@ public static class RemoteDeviceServices
     }
 
     private const string NotificationService = "com.apple.mobile.notification_proxy.remote";
+    private static string NotificationProxy(bool insecure) => insecure ? "com.apple.mobile.insecure_notification_proxy.remote" : NotificationService;
+
+    public static async Task PostNotificationsAsync(RemoteServiceDiscoveryClient rsd, IEnumerable<string> names,
+        bool insecure = false, CancellationToken token = default)
+    {
+        await using var session = await rsd.OpenMessageServiceAsync(NotificationProxy(insecure), token).ConfigureAwait(false);
+        foreach (string name in names)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            await session.SendAsync(new Map { ["Command"] = "PostNotification", ["Name"] = name }, false, cancellationToken: token).ConfigureAwait(false);
+        }
+    }
+
+    public static async IAsyncEnumerable<NotificationEvent> ObserveNotificationsAsync(RemoteServiceDiscoveryClient rsd, IEnumerable<string> names,
+        bool insecure = false, [EnumeratorCancellation] CancellationToken token = default)
+    {
+        await using var session = await rsd.OpenMessageServiceAsync(NotificationProxy(insecure), token).ConfigureAwait(false);
+        foreach (string name in names.Distinct(StringComparer.Ordinal))
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(name);
+            await session.SendAsync(new Map { ["Command"] = "ObserveNotification", ["Name"] = name }, false, cancellationToken: token).ConfigureAwait(false);
+        }
+        while (true)
+        {
+            var item = NotificationEvent.FromMessage(await session.ReadServiceMessageAsync(token).ConfigureAwait(false));
+            yield return item;
+            if (item.Command == "ProxyDeath") yield break;
+        }
+    }
+
     private static void RequireNotificationState(RemoteServiceDiscoveryClient rsd)
     {
         if (Version.TryParse(rsd.OsVersion, out var version) && version < new Version(27, 2))

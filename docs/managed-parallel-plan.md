@@ -1,8 +1,8 @@
 # Managed 并行开发与合并计划
 
-以 2026-11-27 的 `origin/main@7b88829` 为功能盘点起点。当日核对的 pymobiledevice3 默认分支 HEAD 与仓库固定基线均为 `9d54c30`。下面按可交付的用户操作拆分，每个 agent 从最新 `origin/main` 建自己的工作树和分支，PR 的目标选 `main`。本仓库的默认分支当前是 `master`。[上游基线](https://github.com/doronz88/pymobiledevice3/tree/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2) · [逐项功能](managed-parity.md) · [SDK 与协议](managed-api-parity.md)
+以 2026-11-27 的 `origin/main@7b88829` 为功能盘点起点。当日核对的 pymobiledevice3 默认分支 HEAD 与仓库固定基线均为 `9d54c30`。下面按可交付的用户操作拆分，每个 agent 从最新 `origin/main` 建自己的工作树和分支，PR 的目标选 `main`。[上游基线](https://github.com/doronz88/pymobiledevice3/tree/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2) · [逐项功能](managed-parity.md) · [SDK 与协议](managed-api-parity.md)
 
-## 2026-12-12 的剩余工作
+## 2026-12-19 的剩余工作
 
 下表按当前功能对照表逐行统计。逻辑采集工作流复用这些服务，单独记录五阶段交付和验收结果。[采集实施与验证](managed-collection.md)
 
@@ -12,12 +12,12 @@
 | P1 连接 | 37 | 0 | 0 | 真机验收原生隧道和 Wi-Fi、旧版 USB RSD 的 QUIC 连接 |
 | P2 常用服务 | 73 | 0 | 0 | 联验已有 App、崩溃报告和日志服务；验证交互会话、描述文件及剩余服务入口 |
 | P3 备份 | 10 | 0 | 0 | 联验选择性备份、恢复选项和旧系统，使用专用测试账号与设备验收 iCloud 备份和抹除 |
-| P4 开发者服务 | 98 | 0 | 3 | 补充签名者信任和调试服务，继续校验不同系统版本的事件字段 |
+| P4 开发者服务 | 101 | 0 | 0 | 真机联验签名者信任和调试服务，继续校验不同系统版本的事件字段 |
 | P5 自动化、Web 与媒体 | 47 | 1 | 0 | 扩展 CDP 调试域，在签名 Runner 和 iOS 27+ 设备上联验自动化与投屏 |
 | P6 固件及其他 | 30 | 3 | 0 | 补充其他 USB-C 端口、批量 TSS 和托管恢复传输，在专用设备上验证官方固件流程 |
-| **合计** | **296** | **4** | **3** | **303 个命令操作** |
+| **合计** | **299** | **4** | **0** | **303 个命令操作** |
 
-SDK 与协议表另有 114 项，其中 58 项已有、47 项部分覆盖、9 项待实现。下方保留首批任务的原始安排。[命令逐项表](managed-parity.md) · [SDK 逐项表](managed-api-parity.md)
+SDK 与协议表另有 114 项，其中 67 项已有、47 项部分覆盖、0 项待实现。下方保留首批任务的原始安排。[命令逐项表](managed-parity.md) · [SDK 逐项表](managed-api-parity.md)
 
 ## 首批任务卡
 

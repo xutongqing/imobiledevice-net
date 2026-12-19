@@ -87,6 +87,15 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
         return client;
     }
 
+    internal static async Task<RemoteServiceDiscoveryClient> ConnectTunnelAsync(TunnelEndpoint endpoint,
+        Func<ushort, CancellationToken, Task<Stream>> open, CancellationToken token)
+    {
+        var client = await OpenAsync(open, endpoint.Port, token, null).ConfigureAwait(false);
+        client.PeerAddress = endpoint.Address;
+        if (endpoint.Metadata.Count > 0) client.AuxiliaryMetadata = endpoint.Metadata;
+        return client;
+    }
+
     private static async Task<RemoteServiceDiscoveryClient> OpenAsync(Func<ushort, CancellationToken, Task<Stream>> openPort,
         ushort portNumber, CancellationToken cancellationToken, Action<string>? trace)
     {

@@ -1,0 +1,137 @@
+namespace iMobileDevice.Managed.RemoteXpc;
+
+using System.Net;
+using System.Net.Sockets;
+using System.Net.WebSockets;
+using System.Text.Json;
+using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.Usbmuxd;
+
+public sealed record TunnelEndpoint(string Udid, string Address, ushort Port, string? Interface, PlistDictionary Metadata);
+
+/// <summary>Lists tunnels and opens each RSD connection either directly or over tunneld's binary WebSocket bridge.</summary>
+public sealed class TunnelDaemonClient
+{
+    private static readonly HttpClient Http = new(new HttpClientHandler { AllowAutoRedirect = false })
+        { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
+    private readonly Uri endpoint;
+    private readonly bool bridge;
+
+    public TunnelDaemonClient(Uri? endpoint = null, bool? bridge = null)
+    {
+        this.endpoint = endpoint ?? new Uri("http://127.0.0.1:49151/");
+        if (!this.endpoint.IsAbsoluteUri || this.endpoint.Scheme is not ("http" or "https") ||
+            this.endpoint.UserInfo.Length > 0 || this.endpoint.PathAndQuery != "/" || this.endpoint.Fragment.Length > 0)
+            throw new ArgumentException("Expected the HTTP(S) root address of tunneld.", nameof(endpoint));
+        this.bridge = bridge ?? !this.endpoint.IsLoopback;
+    }
+
+    public async Task<IReadOnlyList<TunnelEndpoint>> ListAsync(CancellationToken token = default) =>
+        Parse(await Http.GetByteArrayAsync(endpoint, token).ConfigureAwait(false));
+
+    internal static IReadOnlyList<TunnelEndpoint> Parse(byte[] json)
+    {
+        using var data = JsonDocument.Parse(json);
+        if (data.RootElement.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Expected a tunneld device map.");
+        var results = new List<TunnelEndpoint>();
+        foreach (var device in data.RootElement.EnumerateObject())
+        {
+            if (device.Value.ValueKind != JsonValueKind.Array || string.IsNullOrWhiteSpace(device.Name.Replace("-", ""))) continue;
+            foreach (var item in device.Value.EnumerateArray())
+            {
+                string? Field(string name) => item.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+                if (item.ValueKind != JsonValueKind.Object || Field("tunnel-address") is not string address || !IPAddress.TryParse(address, out _) ||
+                    !item.TryGetProperty("tunnel-port", out var number) || !ushort.TryParse(number.ToString(), out ushort port) || port == 0) continue;
+                results.Add(new(device.Name, address, port, Field("interface"),
+                    RemoteServiceDiscoveryClient.DecodeAuxiliaryMetadata(Field("auxiliary-metadata"))));
+            }
+        }
+        return results;
+    }
+
+    /// <summary>The caller owns each returned connection. A failure on one unreachable tunnel does not hide the others.</summary>
+    public async Task<IReadOnlyList<RemoteServiceDiscoveryClient>> GetDevicesAsync(string? udid = null, CancellationToken token = default)
+    {
+        var devices = new List<RemoteServiceDiscoveryClient>();
+        string? wanted = UsbmuxdClient.NormalizeUdid(udid);
+        try
+        {
+            foreach (var item in await ListAsync(token).ConfigureAwait(false))
+            {
+                if (wanted != null && !string.Equals(wanted, UsbmuxdClient.NormalizeUdid(item.Udid), StringComparison.OrdinalIgnoreCase)) continue;
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(5));
+                try
+                {
+                    var device = await RemoteServiceDiscoveryClient.ConnectTunnelAsync(item,
+                        (port, ct) => bridge ? OpenSocketAsync(item, port, ct) : TcpTransport.ConnectAsync(item.Address, port, ct),
+                        deadline.Token).ConfigureAwait(false);
+                    if (string.Equals(UsbmuxdClient.NormalizeUdid(item.Udid), device.UniqueDeviceId?.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
+                        devices.Add(device);
+                    else await device.DisposeAsync().ConfigureAwait(false);
+                }
+                catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or InvalidDataException or
+                    SocketException or WebSocketException or OperationCanceledException or HttpRequestException) { }
+            }
+            token.ThrowIfCancellationRequested();
+            return devices;
+        }
+        catch
+        {
+            foreach (var device in devices) await device.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal Uri BridgeUri(TunnelEndpoint item, ushort port) => new UriBuilder(endpoint)
+    {
+        Scheme = endpoint.Scheme == "https" ? "wss" : "ws",
+        Path = "/connect",
+        Query = $"udid={Uri.EscapeDataString(item.Udid)}&address={Uri.EscapeDataString(item.Address)}&port={port}"
+    }.Uri;
+
+    private async Task<Stream> OpenSocketAsync(TunnelEndpoint item, ushort port, CancellationToken token)
+    {
+        var socket = new ClientWebSocket();
+        try
+        {
+            await socket.ConnectAsync(BridgeUri(item, port), token).ConfigureAwait(false);
+            return new BinaryStream(socket);
+        }
+        catch { socket.Dispose(); throw; }
+    }
+
+    internal sealed class BinaryStream(WebSocket socket) : Stream
+    {
+        public override bool CanRead => true;
+        public override bool CanWrite => true;
+        public override bool CanSeek => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Flush() { }
+        protected override void Dispose(bool disposing)
+        {
+            if (disposing) socket.Dispose();
+            base.Dispose(disposing);
+        }
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            while (buffer.Length != 0 && socket.State == WebSocketState.Open)
+            {
+                var part = await socket.ReceiveAsync(buffer, cancellationToken).ConfigureAwait(false);
+                if (part.MessageType == WebSocketMessageType.Close) break;
+                if (part.MessageType != WebSocketMessageType.Binary) throw new InvalidDataException("Expected binary tunnel data.");
+                if (part.Count != 0) return part.Count;
+            }
+            return 0;
+        }
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
+            socket.SendAsync(buffer, WebSocketMessageType.Binary, true, cancellationToken);
+        public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        public override void Write(byte[] buffer, int offset, int count) => WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+    }
+}

@@ -4,6 +4,22 @@ using System.Runtime.CompilerServices;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 
+public sealed record NotificationEvent(string Command, string? Name, ulong? State, IReadOnlyDictionary<string, object?> Message)
+{
+    public static NotificationEvent FromMessage(IReadOnlyDictionary<string, object?> message) =>
+        new(message.GetValueOrDefault("Command") as string ?? "", message.GetValueOrDefault("Name") as string,
+            message.GetValueOrDefault("State") switch
+            {
+                ulong n => n, long n => unchecked((ulong)n), int n => unchecked((ulong)n), uint n => n, _ => null
+            }, message);
+
+    public static NotificationEvent FromMessage(PlistDictionary message) =>
+        FromMessage(message.ToDictionary(kv => kv.Key, kv => kv.Value switch
+        {
+            PlistString s => (object?)s.Value, PlistInteger i => i.UInt64Value, PlistBoolean b => b.Value, _ => kv.Value
+        }));
+}
+
 /// <summary>
 /// Standard Darwin notification names accepted by <c>com.apple.mobile.notification_proxy</c>.
 /// </summary>
@@ -120,6 +136,18 @@ public sealed class NotificationProxyClient : IAsyncDisposable
         }
     }
 
+    public async Task SetStateAsync(string name, ulong state, CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        ObjectDisposedException.ThrowIf(disposed, this);
+        await writeLock.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            await wire.SendAsync(new PlistDictionary { ["Command"] = "SetNotificationState", ["Name"] = name, ["State"] = state }, token).ConfigureAwait(false);
+        }
+        finally { writeLock.Release(); }
+    }
+
     public async Task ShutdownAsync(CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -138,6 +166,12 @@ public sealed class NotificationProxyClient : IAsyncDisposable
     /// Reads relayed notifications from the device until <c>ProxyDeath</c>, EOF, or cancellation.
     /// </summary>
     public async IAsyncEnumerable<string> WatchAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        await foreach (var item in WatchEventsAsync(cancellationToken).ConfigureAwait(false))
+            if (item.Command == "RelayNotification" && item.Name is { Length: > 0 }) yield return item.Name;
+    }
+
+    public async IAsyncEnumerable<NotificationEvent> WatchEventsAsync([EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
 
@@ -158,17 +192,9 @@ public sealed class NotificationProxyClient : IAsyncDisposable
                 continue;
             }
 
-            string? command = dict.GetString("Command");
-            if (string.Equals(command, "ProxyDeath", StringComparison.Ordinal))
-            {
-                yield break;
-            }
-
-            if (string.Equals(command, "RelayNotification", StringComparison.Ordinal) &&
-                dict.GetString("Name") is { Length: > 0 } name)
-            {
-                yield return name;
-            }
+            var item = NotificationEvent.FromMessage(dict);
+            yield return item;
+            if (item.Command == "ProxyDeath") yield break;
         }
     }
 

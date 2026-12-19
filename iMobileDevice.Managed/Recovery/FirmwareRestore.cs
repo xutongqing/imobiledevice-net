@@ -3,6 +3,7 @@ namespace iMobileDevice.Managed.Recovery;
 using System.Diagnostics;
 using System.IO.Compression;
 using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.Services;
 
 public enum RestoreOperation { BootRamdisk, Update, Erase }
 
@@ -67,6 +68,31 @@ public sealed class FirmwareRestore : IDisposable
         if (!components.TryGetValue(name, out var entry)) throw new InvalidDataException($"Missing component {name}.");
         await using var input = entry.Open();
         await input.CopyToAsync(destination, token).ConfigureAwait(false);
+    }
+
+    /// <summary>Answers a restored request on a caller-provided data port for the preselected build.</summary>
+    public async Task HandleDataRequestAsync(PlistDictionary request, Stream channel, IProgress<long>? progress = null, CancellationToken token = default)
+    {
+        var args = request.GetDictionary("Arguments");
+        if (args?.GetBoolean("IsRecoveryOS") == true) throw new NotSupportedException("A separate RecoveryOS identity is required.");
+        switch (request.GetString("DataType"))
+        {
+            case "BuildIdentityDict":
+                await new PlistServiceWire(channel).SendAsync(new PlistDictionary
+                {
+                    ["BuildIdentityDict"] = identity, ["Variant"] = args?.GetString("Variant") ?? (Operation == RestoreOperation.Erase ? "Erase" : "Update")
+                }, token).ConfigureAwait(false);
+                return;
+            case "SystemImageData" when Operation != RestoreOperation.BootRamdisk:
+                await using (var image = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), FileMode.CreateNew,
+                    FileAccess.ReadWrite, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose))
+                {
+                    await CopyComponentAsync("OS", image, token).ConfigureAwait(false);
+                    await AppleSoftwareRestore.TransferAsync(channel, image, progress, token).ConfigureAwait(false);
+                }
+                return;
+            default: throw new NotSupportedException("Unsupported restored data request.");
+        }
     }
 
     internal static ProcessStartInfo Command(string backend, ulong ecid, RestoreOperation operation, PlistDictionary identity,

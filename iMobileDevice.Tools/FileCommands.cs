@@ -63,6 +63,13 @@ internal static class FileCommands
     {
         if (a.Command == "apps install")
         {
+            if (a.Has("--streaming"))
+            {
+                if (a.Has("--upgrade")) throw new ArgumentException("--upgrade cannot be combined with --streaming.");
+                await using var conduit = await StreamingZipConduitClient.ConnectAsync(device, token);
+                await conduit.InstallAsync(a[0], a.Has("--developer"), token: token);
+                return;
+            }
             await InstallationProxyClient.InstallAsync(device, a[0], a.Has("--upgrade"),
                 a.Has("--developer") ? new AppInstallOptions { PackageType = "Developer" } : null, cancellationToken: token);
             return;

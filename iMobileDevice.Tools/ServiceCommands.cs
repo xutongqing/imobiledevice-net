@@ -58,14 +58,19 @@ internal static class ServiceCommands
             foreach (var name in a.Positionals) await proxy.PostAsync(name, token);
             return;
         }
+        await proxy.ObserveAsync(await NotificationNamesAsync(a, token), token);
+        await foreach (var name in proxy.WatchAsync(token)) Console.WriteLine(name);
+    }
+
+    internal static async Task<string[]> NotificationNamesAsync(Arguments a, CancellationToken token)
+    {
         IEnumerable<string> names = a.Positionals;
         if (a.Command == "notification observe-all")
         {
             names = typeof(NotificationProxyNames).GetFields().Select(f => (string)f.GetRawConstantValue()!);
             if (a.Value("--names") is { } path) names = names.Concat(await File.ReadAllLinesAsync(path, token));
         }
-        await proxy.ObserveAsync(names.Select(x => x.Trim()).Where(x => x.Length != 0).Distinct(), token);
-        await foreach (var name in proxy.WatchAsync(token)) Console.WriteLine(name);
+        return names.Select(x => x.Trim()).Where(x => x.Length != 0).Distinct().ToArray();
     }
 
     internal static async Task ProvisionAsync(Arguments a, LockdownClient device, CancellationToken token)

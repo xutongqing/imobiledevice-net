@@ -24,6 +24,7 @@ imobiledevice provision list
 imobiledevice profile list
 ```
 
+- `apps install PACKAGE --streaming` 使用设备的 StreamingZipConduit 服务，可传入 .ipa 或 .app，暂不接收含符号链接的包。通知命令可以用 `--remotexpc` 或 `--rsd HOST PORT` 选择远程通道。
 - `afc rm` 和 `apps rm` 递归删除目标。`--documents` 将相对路径限定到应用的 Documents。`crash pull OUT [REMOTE] --erase` 仅在整批下载成功后删除已下载文件。`crash clear` 不带过滤条件时清理全部报告。
 - `backup2 encryption` 不带参数只读状态。修改加密及更改密码时注意命令行历史和进程参数的可见性。`backup2 extract` 拒绝覆盖现有输出。
 - `profile erase-device` 和 `backup2 erase-device` 都会抹除设备，必须同时提供 `--udid UDID` 和 `--confirm-erase`。配置管理中的受监督操作要求 `--keybag PEM`，设备会验证监管身份。妥善保管监管凭据与授权令牌。

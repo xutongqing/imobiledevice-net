@@ -46,8 +46,8 @@ public sealed class DtxConnection : IAsyncDisposable
 
     private readonly Stream stream;
     private readonly Func<DtxMessage, object?>? dispatch;
-    internal Task Completion => readerTask;
-    internal Exception? TerminalError => readFailure?.SourceException;
+    public Task Completion => readerTask;
+    public Exception? TerminalError => readFailure?.SourceException;
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private readonly ConcurrentDictionary<uint, TaskCompletionSource<DtxMessage>> pendingReplies = new();
     private readonly ConcurrentDictionary<(uint Channel, uint Id), (MemoryStream Buffer, uint ExpectedLength)> fragmentBuffers = new();
@@ -194,8 +194,14 @@ public sealed class DtxConnection : IAsyncDisposable
         }
         aux.Position = 8;
         writer.Write(aux.Length - 16);
+        await SendDataAsync(channel, aux.ToArray(), [], token).ConfigureAwait(false);
+    }
+
+    internal async Task SendDataAsync(uint channel, byte[] auxiliary, byte[] data, CancellationToken token)
+    {
+        if ((long)auxiliary.Length + data.Length > MaxMessageLength - PayloadHeaderSize) throw new ArgumentException("DTX payload too large.");
         uint id = (uint)Interlocked.Increment(ref nextIdentifier);
-        byte[] packet = BuildSingleFragmentPacket(channel, id, 0, 1, false, aux.ToArray(), []);
+        byte[] packet = BuildSingleFragmentPacket(channel, id, 0, 1, false, auxiliary, data);
         readFailure?.Throw();
         await writeLock.WaitAsync(token).ConfigureAwait(false);
         try { await stream.WriteAsync(packet, token).ConfigureAwait(false); await stream.FlushAsync(token).ConfigureAwait(false); }

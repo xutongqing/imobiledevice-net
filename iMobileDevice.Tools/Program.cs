@@ -197,7 +197,7 @@ internal static class Program
                 await FileCommands.AppsAsync(args, lockdown, token); break;
             case "crash clear" or "crash parse" or "crash parse-latest" or "crash pull" or "crash ls" or "crash flush":
                 await FileCommands.CrashAsync(args, lockdown, token); break;
-            case "notification post" or "notification observe" or "notification observe-all":
+            case "notification post" or "notification observe" or "notification observe-all" when !args.Has("--remotexpc"):
                 await ServiceCommands.NotifyAsync(args, lockdown, token); break;
             case var _ when command.StartsWith("syslog ") || command.StartsWith("processes "):
                 await ServiceCommands.TraceAsync(args, lockdown, token); break;
@@ -497,6 +497,12 @@ internal static class Program
         {
             var record = await RemoteDeviceServices.GetInstallRecordAsync(rsd, args[0], token);
             DeviceCommands.Print(new { db_uuid = record.DatabaseUuid, db_sequence = record.DatabaseSequence, install_path = record.InstallPath, persistent_identifier = record.PersistentIdentifier });
+        }
+        else if (args.Command is "notification post" or "notification observe" or "notification observe-all")
+        {
+            var names = await ServiceCommands.NotificationNamesAsync(args, token);
+            if (args.Command == "notification post") await RemoteDeviceServices.PostNotificationsAsync(rsd, names, args.Has("--insecure"), token);
+            else await foreach (var item in RemoteDeviceServices.ObserveNotificationsAsync(rsd, names, args.Has("--insecure"), token)) Json(item.Message);
         }
         else if (args.Command == "notification get-state") DeviceCommands.Print(await RemoteDeviceServices.GetNotificationStatesAsync(rsd, args.Positionals, token));
         else if (args.Command == "notification set-state")
