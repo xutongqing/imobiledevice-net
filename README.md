@@ -278,7 +278,7 @@ dotnet add package iMobileDevice.Managed --version <包版本> --source <本地�
 
 普通 CI 构建使用 `0.1.0-ci.<run>.<attempt>`，版本标签 `vX.Y.Z` 构建使用 `X.Y.Z`。工作流验证新项目仅从临时包源安装并运行，再上传制品。[Managed 实施路线图](docs/managed-roadmap.md) · [pymobiledevice3 逐项对照](docs/managed-parity.md)
 
-每次推送到 `master` 或打 `v*` 标签都会触发 GitHub Actions [Build Native Libraries & NuGet Package](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml)，自动产出以下 Artifact：
+每次推送到 `main`、`master`、`codex/verify-*` 或打 `v*` 标签都会触发 GitHub Actions [Build Native Libraries & NuGet Package](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml)，自动产出以下 Artifact：
 
 - `imobiledevice-tools-nupkg` 提供设备管理工具 `imobiledevice`。
 - `imobiledevice-collect-nupkg` 提供 .NET 8 命令行工具 `imobile-collect`，支持采集、校验及离线时间线。

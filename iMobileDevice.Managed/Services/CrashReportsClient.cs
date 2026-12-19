@@ -121,7 +121,7 @@ public sealed partial class CrashReportsClient : IAsyncDisposable
         return await ParseReportAsync(latest.Path, cancellationToken).ConfigureAwait(false);
     }
 
-    private static bool IsCrashReportFile(string path) =>
+    internal static bool IsCrashReportFile(string path) =>
         path.EndsWith(".ips", StringComparison.OrdinalIgnoreCase)
         || path.EndsWith(".crash", StringComparison.OrdinalIgnoreCase)
         || path.EndsWith(".ips.synced", StringComparison.OrdinalIgnoreCase);

@@ -9,6 +9,35 @@ internal static class BackupCommands
     internal static async Task RunAsync(Arguments args, MobileBackupClient client, CancellationToken token)
     {
         string? password = args.Value("--password"), source = args.Value("--source");
+        switch (args.Command)
+        {
+            case "backup2 info": Console.WriteLine(await client.GetInfoAsync(args[0], source, password, token)); return;
+            case "backup2 unback": Console.WriteLine(await client.UnpackAsync(args[0], source, password, token)); return;
+            case "backup2 change-password":
+                ArgumentException.ThrowIfNullOrEmpty(args[0]);
+                ArgumentException.ThrowIfNullOrEmpty(args[1]);
+                await client.ChangePasswordAsync(args[0], args[1], token);
+                return;
+            case "backup2 encryption":
+                bool current = await client.GetWillEncryptAsync(token);
+                if (args.Optional == null) { Console.WriteLine(current ? "on" : "off"); return; }
+                bool enable = DeviceCommands.OnOff(args[0]);
+                if (args.Positionals.Count != 2 || string.IsNullOrEmpty(args[1])) throw new ArgumentException("Expected on|off PASSWORD.");
+                if (current != enable) await client.ChangePasswordAsync(enable ? null : args[1], enable ? args[1] : null, token);
+                return;
+            case "backup2 extract":
+                var output = args.Value("--output") ?? Path.Combine(args[2], Path.GetFileName(args[1]));
+                var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetRandomFileName());
+                try
+                {
+                    await using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                        await client.ExtractAsync(args[2], args[0], args[1], file, source, password, token);
+                    File.Move(temp, output);
+                }
+                finally { File.Delete(temp); }
+                Console.WriteLine(output);
+                return;
+        }
         if (args.Command == "backup2 restore")
         {
             await client.RestoreAsync(args[0], new BackupRestoreOptions
@@ -20,6 +49,7 @@ internal static class BackupCommands
             return;
         }
         if (args.Command == "backup2 list") { Console.WriteLine(await client.ListAsync(args[0], source, password, token)); return; }
+        if (args.Command != "backup2 backup") throw new ArgumentException(args.Command);
         var selection = new BackupSelection(args.Values("--only"), args.Values("--only-regex"));
         bool patch = args.Has("--patch-manifest"), unpack = args.Has("--unback");
         if (patch && selection.IsEmpty) throw new ArgumentException("--patch-manifest requires a selection.");

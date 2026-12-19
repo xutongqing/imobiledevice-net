@@ -1,0 +1,176 @@
+namespace iMobileDevice.Tools;
+
+using System.Security.Cryptography.X509Certificates;
+using System.Text.Json;
+using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.Services;
+using static DeviceCommands;
+
+internal static class ServiceCommands
+{
+    internal static async Task DiagnosticsAsync(Arguments a, LockdownClient device, CancellationToken token)
+    {
+        await using var diagnostics = await DiagnosticsRelayClient.ConnectAsync(device, token);
+        await DiagnosticsAsync(a, diagnostics, token);
+    }
+
+    internal static async Task DiagnosticsAsync(Arguments a, DiagnosticsRelayClient d, CancellationToken token)
+    {
+        bool wait = a.Has("--wait-for-disconnect"), pass = a.Has("--display-pass");
+        switch (a.Command)
+        {
+            case "diagnostics restart": await d.RestartAsync(wait, pass, token); break;
+            case "diagnostics shutdown": await d.ShutdownAsync(wait, pass, token); break;
+            case "diagnostics sleep": await d.SleepAsync(token); break;
+            case "diagnostics info": Print(await d.QueryDiagnosticsAsync(a.Optional ?? "All", token)); break;
+            case "diagnostics ioregistry": Print(await d.QueryIoRegistryAsync(a.Value("--entry-name"), a.Value("--entry-class"), token)); break;
+            case "diagnostics mg": Print(await d.QueryMobileGestaltAsync(a.Positionals, token)); break;
+            case "diagnostics battery single": Print((await d.GetBatteryInfoAsync(token)).RawProperties); break;
+            case "diagnostics battery wifi":
+                var wifi = await d.QueryIoRegistryAsync("AppleBCMWLANSkywalkInterface", cancellationToken: token);
+                Print(wifi.Count > 0 ? wifi : await d.QueryIoRegistryAsync(entryClass: "IO80211Interface", cancellationToken: token));
+                break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+
+    internal static async Task SpringBoardAsync(Arguments a, LockdownClient device, CancellationToken token)
+    {
+        await using var sb = await SpringBoardServicesClient.ConnectAsync(device, token);
+        switch (a.Command)
+        {
+            case "springboard icon": await File.WriteAllBytesAsync(a[1], await sb.GetIconPngDataAsync(a[0], token), token); break;
+            case "springboard orientation": Print((await sb.GetInterfaceOrientationAsync(token)).ToString()); break;
+            case "springboard wallpaper-home-screen": await File.WriteAllBytesAsync(a[0], await sb.GetHomeScreenWallpaperPngDataAsync(token), token); break;
+            case "springboard wallpaper-preview-image": await File.WriteAllBytesAsync(a[1], await sb.GetWallpaperPreviewImageAsync(a[0], token), token); break;
+            case "springboard homescreen-icon-metrics": Print(await sb.GetHomeScreenIconMetricsAsync(token)); break;
+            case "springboard state get": Print(await sb.GetIconStateAsync(cancellationToken: token)); break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+
+    internal static async Task NotifyAsync(Arguments a, LockdownClient device, CancellationToken token)
+    {
+        await using var proxy = await NotificationProxyClient.ConnectAsync(device, a.Has("--insecure"), token);
+        if (a.Command == "notification post")
+        {
+            foreach (var name in a.Positionals) await proxy.PostAsync(name, token);
+            return;
+        }
+        IEnumerable<string> names = a.Positionals;
+        if (a.Command == "notification observe-all")
+        {
+            names = typeof(NotificationProxyNames).GetFields().Select(f => (string)f.GetRawConstantValue()!);
+            if (a.Value("--names") is { } path) names = names.Concat(await File.ReadAllLinesAsync(path, token));
+        }
+        await proxy.ObserveAsync(names.Select(x => x.Trim()).Where(x => x.Length != 0).Distinct(), token);
+        await foreach (var name in proxy.WatchAsync(token)) Console.WriteLine(name);
+    }
+
+    internal static async Task ProvisionAsync(Arguments a, LockdownClient device, CancellationToken token)
+    {
+        await using var agent = await MisagentClient.ConnectAsync(device, token);
+        switch (a.Command)
+        {
+            case "provision install": await agent.InstallFileAsync(a[0], token); break;
+            case "provision remove": await agent.RemoveAsync(a[0], token); break;
+            case "provision clear": Print(await agent.ClearAsync(cancellationToken: token)); break;
+            case "provision list": Print((await agent.ListAsync(cancellationToken: token)).Select(x => Value(x.Plist))); break;
+            case "provision dump": Print(await agent.DumpAsync(a[0], a.Value("--uuid"), cancellationToken: token)); break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+
+    internal static async Task ProfileAsync(Arguments a, MobileConfigClient mc, X509Certificate2? identity, CancellationToken token)
+    {
+        if (a.Command is "profile request-unlock-token" or "profile clear-passcode" or "profile clear-restrictions-password"
+            or "profile security-info" or "profile set-wallpaper")
+            await mc.EscalateAsync(identity ?? throw new ArgumentException("This operation requires a supervision identity (--keybag PEM)."), token);
+
+        switch (a.Command)
+        {
+            case "profile list": Print((await mc.GetProfileListAsync(token)).RawReply); break;
+            case "profile install":
+                foreach (string path in a.Positionals)
+                {
+                    if (identity == null) await mc.InstallProfileFileAsync(path, token);
+                    else await mc.InstallSupervisedAsync(await File.ReadAllBytesAsync(path, token), identity, token);
+                }
+                break;
+            case "profile cloud-configuration":
+                if (a.Optional == null) Print(await mc.GetCloudConfigurationAsync(token));
+                else await mc.SetCloudConfigurationAsync(PlistSerializer.Parse(await File.ReadAllBytesAsync(a[0], token)).AsDictionary(), token);
+                break;
+            case "profile download-cloud-configuration":
+                await mc.DownloadAndApplyCloudConfigurationAsync(a.Value("--username") ?? "", a.Value("--password") ?? "", token);
+                break;
+            case "profile store":
+                foreach (string path in a.Positionals) await mc.StoreProfileAsync("PostSetupInstallation", await File.ReadAllBytesAsync(path, token), token);
+                break;
+            case "profile remove": await mc.RemoveProfileAsync(a[0], token); break;
+            case "profile set-wifi-power": await mc.SetWiFiPowerStateAsync(OnOff(a[0]), token); break;
+            case "profile erase-device": await mc.EraseDeviceAsync(a.Has("--preserve-data-plan"), a.Has("--disallow-proximity-setup"), token); break;
+            case "profile request-unlock-token":
+                var data = await mc.RequestUnlockTokenAsync(token);
+                if (data is not { Length: > 0 }) throw new InvalidDataException("The supervised device returned no unlock token.");
+                await PairRecord.WriteFileAsync(a[0], data, token);
+                break;
+            case "profile clear-passcode": await mc.ClearPasscodeAsync(await File.ReadAllBytesAsync(a[0], token), token); break;
+            case "profile clear-restrictions-password": await mc.ClearRestrictionsPasswordAsync(token); break;
+            case "profile security-info": Print(await mc.GetSecurityInfoAsync(token)); break;
+            case "profile set-wallpaper":
+                var target = a.Value("--screen") switch
+                {
+                    null or "home" => MobileConfigWallpaperTarget.HomeScreen,
+                    "lock" => MobileConfigWallpaperTarget.LockScreen,
+                    "both" => MobileConfigWallpaperTarget.Both,
+                    _ => throw new ArgumentException("Expected --screen home, lock or both.")
+                };
+                await mc.SetWallpaperAsync(await File.ReadAllBytesAsync(a[0], token), target, token);
+                break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+
+    internal static async Task TraceAsync(Arguments a, LockdownClient device, CancellationToken token)
+    {
+        if (a.Command == "syslog live-old")
+        {
+            await using var legacy = await SyslogRelayClient.ConnectAsync(device, token);
+            await foreach (var line in legacy.WatchLinesAsync(token)) Console.WriteLine(line);
+            return;
+        }
+        await using var trace = await OsTraceClient.ConnectAsync(device, token);
+        ulong? Number(string key) => a.Value(key) is { } text ? ulong.Parse(text) : null;
+        switch (a.Command)
+        {
+            case "processes ps": Print((await trace.GetPidListAsync(token)).ToDictionary(p => p.Pid, p => Value(p.RawProperties))); break;
+            case "processes pgrep":
+                Print((await trace.FindProcessesAsync(a[0], StringComparison.Ordinal, token)).Select(p => new { pid = p.Pid, name = p.ProcessName }));
+                break;
+            case "syslog collect":
+                Print(await trace.CreateArchiveToFileAsync(a[0], new OsTraceArchiveOptions
+                {
+                    StartTime = Number("--start-time"), SizeLimit = Number("--size-limit"), AgeLimit = Number("--age-limit")
+                }, cancellationToken: token));
+                break;
+            case "syslog live":
+                string format = a.Value("--format") ?? "text";
+                if (format is not ("text" or "json" or "jsonl")) throw new ArgumentException("Expected text or json.");
+                var options = new OsTraceStreamOptions { Pid = a.Has("--pid") ? a.Number("--pid", 0) : null };
+                var matches = TraceProfileCommands.LineFilter(a);
+                bool Excluded(string key, string value) => a.Has(key) && !a.Values(key).Contains(value);
+                await using (var file = a.Optional is { } output ? new StreamWriter(output) { AutoFlush = true } : null)
+                await foreach (var e in trace.WatchSyslogAsync(options, token))
+                {
+                    if (Excluded("--process-name", e.ProcessName) || Excluded("--subsystem", e.Subsystem) || Excluded("--category", e.Category) ||
+                        (a.Has("--no-debug") && e.Level == OsTraceLogLevel.Debug) || (a.Has("--no-info") && e.Level == OsTraceLogLevel.Info)) continue;
+                    var line = $"{e.Timestamp:O} {e.ProcessName}[{e.Pid}] {e.Level} {e.Subsystem}:{e.Category} {e.Message}";
+                    if (matches(line)) await (file ?? Console.Out).WriteLineAsync(format == "text" ? line : JsonSerializer.Serialize(e));
+                }
+                break;
+            default: throw new ArgumentException(a.Command);
+        }
+    }
+}

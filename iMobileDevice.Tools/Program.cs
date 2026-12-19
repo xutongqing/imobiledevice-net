@@ -58,6 +58,19 @@ internal static class Program
             return 0;
         }
         var mux = new UsbmuxdClient();
+        if (command == "version")
+        {
+            Console.WriteLine(typeof(Program).Assembly.GetName().Version);
+            return 0;
+        }
+        if (command == "usbmux list")
+        {
+            var devices = UsbmuxdClient.MatchingDevices(await mux.ListDevicesAsync(token),
+                UsbmuxdClient.NormalizeUdid(args.Value("--udid")), args.Has("--usb") == args.Has("--network")
+                    ? null : args.Has("--usb") ? UsbmuxdConnectionType.Usb : UsbmuxdConnectionType.Network);
+            Json(devices.Select(d => new { d.SerialNumber, d.DeviceId, d.ProductId, ConnectionType = d.ConnectionType.ToString(), d.LocationId }));
+            return 0;
+        }
         if (command == "lockdown pair-wireless") { await WirelessPairCommand.RunAsync(args, token); return 0; }
         if (command == "remote tunneld") { await TunnelDaemon.RunAsync(args, mux, token); return 0; }
         if (command is "restore tss" or "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell" or "restore ramdisk" or "restore update")
@@ -155,7 +168,7 @@ internal static class Program
             return 0;
         }
         if (command == "usbmux forward") { await ForwardCommand.RunAsync(args, mux, token); return 0; }
-        var device = command is "backup2 erase-device" or "backup2 restore"
+        var device = DeviceSelection.RequiresUniqueTarget(args)
             ? DeviceSelection.ForDataChange(args, await mux.ListDevicesAsync(token))
             : await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
         if (command.StartsWith("developer wda ") || command == "developer dvt xcuitest") { await WdaCommands.RunAsync(args, mux, device, token); return 0; }
@@ -165,9 +178,35 @@ internal static class Program
             await PairRecord.WriteFileAsync(args[0], bytes, token);
             return 0;
         }
-        await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
+        await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown pair" or "lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
         switch (command)
         {
+            case "lockdown pair":
+                int seconds = args.Number("--timeout", 120);
+                if (seconds <= 0) throw new ArgumentOutOfRangeException("--timeout");
+                await lockdown.PairAsync(TimeSpan.FromSeconds(seconds), cancellationToken: token);
+                break;
+            case "lockdown info": DeviceCommands.Print(await lockdown.GetAllValuesAsync(cancellationToken: token)); break;
+            case "lockdown get":
+                DeviceCommands.Print(await lockdown.GetValueAsync(args.Value("--domain") ?? args.Optional,
+                    args.Value("--key") ?? args.Positionals.ElementAtOrDefault(1), token));
+                break;
+            case "afc pull" or "afc push" or "afc rm" or "afc ls" or "apps pull" or "apps push" or "apps rm":
+                await FileCommands.TransferAsync(args, lockdown, token); break;
+            case "apps list" or "apps query" or "apps install" or "apps uninstall":
+                await FileCommands.AppsAsync(args, lockdown, token); break;
+            case "crash clear" or "crash parse" or "crash parse-latest" or "crash pull" or "crash ls" or "crash flush":
+                await FileCommands.CrashAsync(args, lockdown, token); break;
+            case "notification post" or "notification observe" or "notification observe-all":
+                await ServiceCommands.NotifyAsync(args, lockdown, token); break;
+            case var _ when command.StartsWith("syslog ") || command.StartsWith("processes "):
+                await ServiceCommands.TraceAsync(args, lockdown, token); break;
+            case var _ when command.StartsWith("provision "):
+                await ServiceCommands.ProvisionAsync(args, lockdown, token); break;
+            case var _ when command.StartsWith("diagnostics ") && command != "diagnostics battery monitor":
+                await ServiceCommands.DiagnosticsAsync(args, lockdown, token); break;
+            case var _ when command.StartsWith("springboard ") && command != "springboard shell":
+                await ServiceCommands.SpringBoardAsync(args, lockdown, token); break;
             case var _ when command.StartsWith("mobilesync "):
                 await MobileSyncCommands.RunAsync(args, new MobileSyncClient(lockdown), token); break;
             case "activation state": Console.WriteLine(await lockdown.GetActivationStateAsync(token)); break;
@@ -692,6 +731,7 @@ internal static class Program
             case "developer dvt network-statistics":
                 await foreach (var sample in dvt.WatchNetworkStatisticsAsync(args.Positionals.Select(int.Parse), args.Number("--interval", 1000), token)) DeviceCommands.Print(sample);
                 break;
+            case "developer dvt proclist": DeviceCommands.Print(await dvt.ListProcessesAsync(token)); break;
             case "developer dvt applist": DeviceCommands.Print(await dvt.ListApplicationsAsync(token)); break;
             case "developer dvt is-running-pid": Json(await dvt.IsProcessRunningAsync(int.Parse(args[0]), token)); break;
             case "developer dvt name-for-uid": Console.WriteLine(await dvt.GetUserNameAsync(int.Parse(args[0]), token)); break;
@@ -711,6 +751,7 @@ internal static class Program
         await using var mc = await MobileConfigClient.ConnectAsync(lockdown, token);
         switch (args.Command)
         {
+            default: await ServiceCommands.ProfileAsync(args, mc, identity, token); break;
             case "profile install-wifi-profile": await mc.InstallWifiProfileAsync(args[0], args[1], args[2], identity: identity, cancellationToken: token); break;
             case "profile install-http-proxy": await mc.InstallHttpProxyAsync(args[0], ushort.Parse(args[1]), identity, token); break;
             case "profile remove-http-proxy": await mc.RemoveHttpProxyAsync(token); break;

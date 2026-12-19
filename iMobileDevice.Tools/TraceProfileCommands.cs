@@ -89,12 +89,7 @@ internal static class TraceProfileCommands
         bool images = selected.Any(n => n.StartsWith("DYLD_") || n.StartsWith("DBG_DYLD_"));
         if (lookup) classes.Add(0x0301);
         if (images) classes.Add(0x0701);
-        var include = args.Values("--match");
-        var exclude = args.Values("--invert-match");
-        var includeI = args.Values("--match-insensitive");
-        var excludeI = args.Values("--invert-match-insensitive");
-        var expressions = args.Values("--regex").Select(p => Pattern(p, false))
-            .Concat(args.Values("--insensitive-regex").Select(p => Pattern(p, true))).ToArray();
+        var matches = LineFilter(args);
         double? maxLag = args.Value("--max-lag") is string limit ? double.Parse(limit, CultureInfo.InvariantCulture) : null;
         if (maxLag.HasValue && (!double.IsFinite(maxLag.Value) || maxLag <= 0)) throw new ArgumentOutOfRangeException("--max-lag");
         bool skip = args.Toggle("--skip-behind", true);
@@ -131,14 +126,25 @@ internal static class TraceProfileCommands
             if (tid.HasValue && tid != start.Thread) continue;
             if (process != null && process != start.Process && process != start.Pid?.ToString(CultureInfo.InvariantCulture)) continue;
             string line = $"{TimeText(start.Timestamp, clock, start.WallTime)} {(showTid ? start.Thread + " " : "")}{start.Process}({start.Pid}) {text}";
-            if (include.Any(p => !line.Contains(p, StringComparison.Ordinal)) || exclude.Any(p => line.Contains(p, StringComparison.Ordinal))
-                || includeI.Any(p => !line.Contains(p, StringComparison.OrdinalIgnoreCase)) || excludeI.Any(p => line.Contains(p, StringComparison.OrdinalIgnoreCase))
-                || expressions.Length > 0 && !expressions.Any(p => p.IsMatch(line))) continue;
+            if (!matches(line)) continue;
             if (args.Has("--json")) Program.Json(new { timestamp = start.Timestamp, time = start.WallTime ?? clock?.ConvertTimestamp(start.Timestamp),
                 tid = start.Thread, pid = start.Pid, process = start.Process ?? "", @event = eventName, fields, text });
             else Console.WriteLine(color ? $"\u001b[36m{line[..^text.Length]}\u001b[0m{text}" : line);
             if (remaining > 0 && --remaining == 0) break;
         }
+    }
+
+    internal static Func<string, bool> LineFilter(Arguments args)
+    {
+        var include = args.Values("--match");
+        var exclude = args.Values("--invert-match");
+        var includeI = args.Values("--match-insensitive");
+        var excludeI = args.Values("--invert-match-insensitive");
+        var expressions = args.Values("--regex").Select(p => Pattern(p, false))
+            .Concat(args.Values("--insensitive-regex").Select(p => Pattern(p, true))).ToArray();
+        return line => !(include.Any(p => !line.Contains(p, StringComparison.Ordinal)) || exclude.Any(p => line.Contains(p, StringComparison.Ordinal))
+                || includeI.Any(p => !line.Contains(p, StringComparison.OrdinalIgnoreCase)) || excludeI.Any(p => line.Contains(p, StringComparison.OrdinalIgnoreCase))
+                || expressions.Length > 0 && !expressions.Any(p => p.IsMatch(line)));
     }
 
     private static Regex Pattern(string pattern, bool ignoreCase) => new(pattern,

@@ -261,6 +261,12 @@ public sealed partial class MobileConfigClient : IAsyncDisposable
             ["RequestType"] = "DownloadAndApplyCloudConfiguration",
         }, cancellationToken);
 
+    public Task<PlistDictionary> DownloadAndApplyCloudConfigurationAsync(string username, string password, CancellationToken token = default) =>
+        SendAcknowledgedAsync(new PlistDictionary
+        {
+            ["RequestType"] = "DownloadAndApplyCloudConfiguration", ["MDMUsername"] = username, ["MDMPassword"] = password,
+        }, token);
+
     /// <summary>
     /// Toggles the device's Wi-Fi radio power state (<c>SetWiFiPowerState</c>).
     /// </summary>

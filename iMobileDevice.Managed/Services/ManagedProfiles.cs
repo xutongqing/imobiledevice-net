@@ -66,6 +66,13 @@ public sealed partial class MobileConfigClient
             ["PayloadUUID"] = identifier, ["PayloadType"] = "Configuration", ["PayloadVersion"] = 1
         });
         if (identity == null) return await InstallProfileAsync(profile, cancellationToken).ConfigureAwait(false);
+        return await InstallSupervisedAsync(profile, identity, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<PlistDictionary> InstallSupervisedAsync(byte[] profile, X509Certificate2 identity, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(identity);
+        if (profile is not { Length: > 0 }) throw new ArgumentException("Expected a configuration profile.");
         await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {

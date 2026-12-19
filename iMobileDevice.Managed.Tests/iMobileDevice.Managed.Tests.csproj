@@ -18,6 +18,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="../docs/managed-parity.md" Link="managed-parity.md" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../iMobileDevice.Tools/iMobileDevice.Tools.csproj" />
     <ProjectReference Include="../iMobileDevice.Collect/iMobileDevice.Collect.csproj" />
     <ProjectReference Include="..\iMobileDevice.Managed\iMobileDevice.Managed.csproj" />
