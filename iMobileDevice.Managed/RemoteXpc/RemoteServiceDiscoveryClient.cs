@@ -43,6 +43,16 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
     public IReadOnlyDictionary<string, object?> Handshake { get; }
 
     public PlistDictionary AuxiliaryMetadata { get; private set; }
+    public bool IsInProcessTunnel { get; private set; }
+    public PlistDictionary GetAuxiliaryMetadata(string domain) => AuxiliaryMetadata.GetDictionary(domain) ?? new();
+    public bool? IsRemoteWebInspectorEnabled
+    {
+        get
+        {
+            var meta = GetAuxiliaryMetadata("com.apple.WebInspector");
+            return meta.GetBoolean("EnableRemoteInspection") ?? (meta.GetInt64("EnableRemoteInspection") is long value ? value != 0 : null);
+        }
+    }
 
     public static PlistDictionary DecodeAuxiliaryMetadata(object? data)
     {
@@ -75,6 +85,7 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
 
         var client = await OpenAsync(tunnel.ConnectAsync, tunnel.Parameters.ServerRsdPort, cancellationToken, trace).ConfigureAwait(false);
         client.Tunnel = tunnel;
+        client.IsInProcessTunnel = true;
         client.PeerAddress = tunnel.Parameters.ServerAddress.ToString();
         return client;
     }
@@ -87,11 +98,12 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
         return client;
     }
 
-    internal static async Task<RemoteServiceDiscoveryClient> ConnectTunnelAsync(TunnelEndpoint endpoint,
+    internal static async Task<RemoteServiceDiscoveryClient> ConnectTunnelAsync(TunnelEndpoint endpoint, bool bridge,
         Func<ushort, CancellationToken, Task<Stream>> open, CancellationToken token)
     {
         var client = await OpenAsync(open, endpoint.Port, token, null).ConfigureAwait(false);
         client.PeerAddress = endpoint.Address;
+        client.IsInProcessTunnel = bridge;
         if (endpoint.Metadata.Count > 0) client.AuxiliaryMetadata = endpoint.Metadata;
         return client;
     }

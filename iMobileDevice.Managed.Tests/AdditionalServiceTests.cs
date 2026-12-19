@@ -107,6 +107,13 @@ public class AdditionalServiceTests
         await peer.GetStream().ReadExactlyAsync(packet, timeout.Token);
         Assert.Equal(4u, BinaryPrimitives.ReadUInt32LittleEndian(packet.AsSpan(24)));
         Assert.Equal(new byte[] { 41, 42 }, packet[48..]);
+        await service.SendNotificationAsync("event", token: timeout.Token);
+        byte[] header = new byte[48];
+        await peer.GetStream().ReadExactlyAsync(header, timeout.Token);
+        Assert.Equal(3u, BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(32)));
+        var body = new byte[BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(12)) - 16];
+        await peer.GetStream().ReadExactlyAsync(body, timeout.Token);
+        Assert.Equal("event", NsKeyedArchiver.Unarchive(body));
         await service.DisposeAsync();
         await service.Completion.WaitAsync(timeout.Token);
         Assert.Throws<ObjectDisposedException>(() => { _ = service.SendNotificationAsync("closed"); });
@@ -181,6 +188,39 @@ public class AdditionalServiceTests
             Assert.Equal(new byte[] { 80, 75, 1, 2 }, bytes.ToArray()[^4..]);
         }
         finally { root.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData("Versions/Current", true)]
+    [InlineData("/usr/lib", false)]
+    [InlineData("../../Library", false)]
+    public async Task StreamedLinksStayRelativeToTheirPackage(string target, bool allowed)
+    {
+        string package = Path.GetTempFileName();
+        try
+        {
+            using (var zip = ZipFile.Open(package, ZipArchiveMode.Update))
+            {
+                using (var plist = zip.CreateEntry("Payload/App.app/Info.plist").Open()) plist.Write([1]);
+                var link = zip.CreateEntry("Payload/App.app/Framework");
+                link.ExternalAttributes = unchecked((int)0xa1ff0000);
+                using var stream = link.Open();
+                stream.Write(Encoding.UTF8.GetBytes(target));
+            }
+            var device = new Duplex(await Frames(new PlistDictionary { ["Status"] = "DataComplete" }));
+            await using var client = new StreamingZipConduitClient(device);
+            if (allowed)
+            {
+                await client.InstallAsync(package);
+                Assert.Contains(target, Encoding.UTF8.GetString(device.Output.ToArray()));
+            }
+            else
+            {
+                await Assert.ThrowsAsync<InvalidDataException>(() => client.InstallAsync(package));
+                Assert.Equal(0, device.Output.Length);
+            }
+        }
+        finally { File.Delete(package); }
     }
 
     [Fact]

@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
+using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 using Xunit;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
@@ -50,6 +51,10 @@ public class TunnelDirectoryTests
         using var right = await Handshake();
         await using var client = Assert.Single(await discovery);
         Assert.Equal("fixture", client.UniqueDeviceId);
+        Assert.False(client.IsInProcessTunnel);
+        Assert.Null(client.IsRemoteWebInspectorEnabled);
+        client.AuxiliaryMetadata["com.apple.WebInspector"] = new PlistDictionary { ["EnableRemoteInspection"] = true };
+        Assert.True(client.IsRemoteWebInspectorEnabled);
         await using var bridge = await StorageMounterBridgeClient.ConnectAsync(client, ct);
         using var peer = await listener.AcceptTcpClientAsync(ct);
         var connection = peer.GetStream();

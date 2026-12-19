@@ -63,7 +63,7 @@ public sealed class TunnelDaemonClient
                 deadline.CancelAfter(TimeSpan.FromSeconds(5));
                 try
                 {
-                    var device = await RemoteServiceDiscoveryClient.ConnectTunnelAsync(item,
+                    var device = await RemoteServiceDiscoveryClient.ConnectTunnelAsync(item, bridge,
                         (port, ct) => bridge ? OpenSocketAsync(item, port, ct) : TcpTransport.ConnectAsync(item.Address, port, ct),
                         deadline.Token).ConfigureAwait(false);
                     if (string.Equals(UsbmuxdClient.NormalizeUdid(item.Udid), device.UniqueDeviceId?.Replace("-", ""), StringComparison.OrdinalIgnoreCase))

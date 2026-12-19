@@ -30,6 +30,14 @@ internal static class RecoveryCommands
         string? backend = null;
         if (a.Has("--erase") && !a.Has("--dry-run") && ecid == 0 && !a.Has("--udid"))
             throw new ArgumentException("An erase restore requires an explicit --ecid or --udid.");
+        if (a.Value("--hardware-model") is { } modelOverride)
+        {
+            if (!a.Has("--dry-run") || ecid == 0 || a.Has("--udid") || a.Has("--beta") ||
+                a.Value("--ipsw") is not string path || !File.Exists(path))
+                throw new ArgumentException("Offline preflight requires --dry-run, --ecid and a local --ipsw without --udid or --beta.");
+            await RunFirmwareAsync(a, null, ecid, modelOverride, null, token);
+            return;
+        }
         if (firmware && !a.Has("--dry-run"))
         {
             string filename = OperatingSystem.IsWindows() ? "idevicerestore.exe" : "idevicerestore";

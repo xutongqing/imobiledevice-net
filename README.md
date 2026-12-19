@@ -150,7 +150,7 @@ dotnet run -c Release --project iMobileDevice.Collect -- timeline ./case-001 > .
 
 ### 设备管理命令行
 
-`iMobileDevice.Tools` 提供独立的 .NET 8 工具 `imobiledevice`。从源码可直接运行：
+`iMobileDevice.Tools` 提供独立的 .NET 8 工具 `imobiledevice`。[命令行用法和注意事项](docs/managed-cli.md)涵盖设备选择、备份、调试和固件预检。下列示例可从源码运行。
 
 ```sh
 dotnet run -c Release --project iMobileDevice.Tools -- --help

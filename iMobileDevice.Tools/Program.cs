@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Net;
+using System.Reflection;
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
 using iMobileDevice.Managed.Afc;
@@ -60,7 +61,9 @@ internal static class Program
         var mux = new UsbmuxdClient();
         if (command == "version")
         {
-            Console.WriteLine(typeof(Program).Assembly.GetName().Version);
+            var assembly = typeof(Program).Assembly;
+            Console.WriteLine(assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion.Split('+')[0]
+                ?? assembly.GetName().Version?.ToString());
             return 0;
         }
         if (command == "usbmux list")

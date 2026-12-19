@@ -41,7 +41,7 @@ public sealed class DtxConnection : IAsyncDisposable
     private const uint AuxKeyEmpty = 0x0000000A;
 
     private const uint FlagDispatch = 0x00000002;
-    private const uint FlagResponse = 0x00000003;
+    private const uint FlagObject = 0x00000003;
     private const uint FlagError = 0x00000004;
 
     private readonly Stream stream;
@@ -197,11 +197,21 @@ public sealed class DtxConnection : IAsyncDisposable
         await SendDataAsync(channel, aux.ToArray(), [], token).ConfigureAwait(false);
     }
 
-    internal async Task SendDataAsync(uint channel, byte[] auxiliary, byte[] data, CancellationToken token)
+    internal Task SendNotificationAsync(uint channel, object payload, IReadOnlyList<DtxAuxArg>? arguments, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        return SendPacketAsync(channel, FlagObject, arguments is { Count: > 0 } ? SerializeAuxiliary(arguments) : [],
+            NsKeyedArchiver.Archive(payload), token);
+    }
+
+    internal Task SendDataAsync(uint channel, byte[] auxiliary, byte[] data, CancellationToken token) =>
+        SendPacketAsync(channel, 1, auxiliary, data, token);
+
+    private async Task SendPacketAsync(uint channel, uint flags, byte[] auxiliary, byte[] data, CancellationToken token)
     {
         if ((long)auxiliary.Length + data.Length > MaxMessageLength - PayloadHeaderSize) throw new ArgumentException("DTX payload too large.");
         uint id = (uint)Interlocked.Increment(ref nextIdentifier);
-        byte[] packet = BuildSingleFragmentPacket(channel, id, 0, 1, false, auxiliary, data);
+        byte[] packet = BuildSingleFragmentPacket(channel, id, 0, flags, false, auxiliary, data);
         readFailure?.Throw();
         await writeLock.WaitAsync(token).ConfigureAwait(false);
         try { await stream.WriteAsync(packet, token).ConfigureAwait(false); await stream.FlushAsync(token).ConfigureAwait(false); }
@@ -394,7 +404,7 @@ public sealed class DtxConnection : IAsyncDisposable
                 if (expectsReply && conversationIndex == 0)
                 {
                     // XCTest asks the IDE for a configuration object on a device-initiated channel.
-                    byte[] ack = BuildSingleFragmentPacket(channelCode, identifier, 1, response == null ? 0 : FlagResponse,
+                    byte[] ack = BuildSingleFragmentPacket(channelCode, identifier, 1, response == null ? 0 : FlagObject,
                         false, [], response == null ? [] : NsKeyedArchiver.Archive(response));
                     await writeLock.WaitAsync(cancellationToken).ConfigureAwait(false);
                     try
@@ -453,7 +463,7 @@ public sealed class DtxConnection : IAsyncDisposable
         if (objLen > 0 && objStart + objLen <= fullPayload.Length)
         {
             ReadOnlySpan<byte> objSpan = fullPayload.AsSpan(objStart, objLen);
-            payloadObj = (flags & 0xFF) == FlagResponse || (flags & 0xFF) == FlagDispatch || (flags & 0xFF) == FlagError
+            payloadObj = (flags & 0xFF) == FlagObject || (flags & 0xFF) == FlagDispatch || (flags & 0xFF) == FlagError
                 ? NsKeyedArchiver.Unarchive(objSpan)
                 : objSpan.ToArray();
         }

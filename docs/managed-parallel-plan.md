@@ -1,6 +1,6 @@
 # Managed 并行开发与合并计划
 
-以 2026-11-27 的 `origin/main@7b88829` 为功能盘点起点。当日核对的 pymobiledevice3 默认分支 HEAD 与仓库固定基线均为 `9d54c30`。下面按可交付的用户操作拆分，每个 agent 从最新 `origin/main` 建自己的工作树和分支，PR 的目标选 `main`。[上游基线](https://github.com/doronz88/pymobiledevice3/tree/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2) · [逐项功能](managed-parity.md) · [SDK 与协议](managed-api-parity.md)
+以 2026-11-27 的 `origin/main@7b88829` 为功能盘点起点。当日核对的 pymobiledevice3 默认分支 HEAD 与仓库固定基线均为 `9d54c30`。下面按可交付的用户操作拆分，每个 agent 从最新 `origin/main` 建自己的工作树和分支，PR 的目标选 `main`。2026-12-19 已将仓库默认分支切换到 `main`。[上游基线](https://github.com/doronz88/pymobiledevice3/tree/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2) · [逐项功能](managed-parity.md) · [SDK 与协议](managed-api-parity.md)
 
 ## 2026-12-19 的剩余工作
 
@@ -17,7 +17,7 @@
 | P6 固件及其他 | 30 | 3 | 0 | 补充其他 USB-C 端口、批量 TSS 和托管恢复传输，在专用设备上验证官方固件流程 |
 | **合计** | **299** | **4** | **0** | **303 个命令操作** |
 
-SDK 与协议表另有 114 项，其中 67 项已有、47 项部分覆盖、0 项待实现。下方保留首批任务的原始安排。[命令逐项表](managed-parity.md) · [SDK 逐项表](managed-api-parity.md)
+SDK 与协议表另有 114 项，其中 69 项已有、45 项部分覆盖、0 项待实现。下方保留首批任务的原始安排。[命令逐项表](managed-parity.md) · [SDK 逐项表](managed-api-parity.md)
 
 ## 首批任务卡
 

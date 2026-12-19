@@ -53,7 +53,7 @@ if (link != null) Console.WriteLine(await link.TextAsync(Token));
 | --- | --- |
 | `restore restart` | macvdmtool 限于可验证 ECID 的 RID 0 端口 |
 | `restore ramdisk` | 传输与引导仍由宿主工具执行 |
-| `restore update` | 托管恢复传输、批量预取与使用外设签名票据待补 |
+| `restore update` | SDK 支持已有数据通道上的构建身份回复和 ASR 文件系统传输。完整引导、恢复编排和外设票据批处理待补 |
 | `webinspector cdp` | 已覆盖控制台、截图、属性、断点、暂停堆栈和缓存开关。支持主世界启动脚本和恢复已暂停的目标，隔离上下文和部分调试域仍未对齐 |
 
 ## 验证范围

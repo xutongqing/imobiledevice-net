@@ -11,7 +11,7 @@ Set-Location (Join-Path $env:USERPROFILE '.codex/worktrees/agy-afc-transfer/iMob
 git status --short --branch
 ```
 
-如果在另一台机器执行，请在 `xutongqing/imobiledevice-net` 的独立检出目录使用同名分支。远端已有该分支时接着做，否则从 `origin/main` 创建。仓库默认分支是 `master`，本任务的集成目标是 `main`。
+如果在另一台机器执行，请在 `xutongqing/imobiledevice-net` 的独立检出目录使用同名分支。远端已有该分支时接着做，否则从 `origin/main` 创建。仓库默认分支和本任务的集成目标均为 `main`。
 
 ## 实现范围
 

@@ -38,6 +38,12 @@ public sealed class StreamingZipConduitClient(Stream stream) : IAsyncDisposable
                 !unique.Add(key) || Encoding.UTF8.GetByteCount(item.Name) > ushort.MaxValue || item.Length > uint.MaxValue)
                 throw new InvalidDataException("Unsafe, duplicate or oversized ZIP record.");
         }
+        var links = entries.Where(item => (item.Mode & 0xf000) == 0xa000).Select(x => x.Name).ToHashSet(StringComparer.Ordinal);
+        foreach (var name in unique)
+        {
+            for (int slash = name.IndexOf('/'); slash >= 0; slash = name.IndexOf('/', slash + 1))
+                if (links.Contains(name[..slash])) throw new InvalidDataException("A package entry descends through a symbolic link.");
+        }
         if (entries.Count(e => e.Name.Split('/') is ["Payload", var folder, "Info.plist"] && folder.EndsWith(".app")) != 1)
             throw new InvalidDataException("Expected exactly one app under Payload/.");
         var metadata = PlistSerializer.WriteXml(new PlistDictionary
@@ -99,11 +105,28 @@ public sealed class StreamingZipConduitClient(Stream stream) : IAsyncDisposable
             if (file.FullName.EndsWith('/')) records.Add(new(file.FullName, (mode & 0xf000) == 0x4000 ? mode : DirectoryMode, 0, 0, null));
             else
             {
-                if ((mode & 0xf000) == 0xa000) throw new NotSupportedException("Streamed packages cannot contain symbolic links.");
+                if ((mode & 0xf000) == 0xa000)
+                {
+                    if (file.Length is <= 0 or > 4096) throw new InvalidDataException("Invalid link length.");
+                    using var input = file.Open();
+                    var data = new byte[(int)file.Length];
+                    input.ReadExactly(data);
+                    records.Add(Link(file.FullName, new UTF8Encoding(false, true).GetString(data)));
+                    continue;
+                }
                 records.Add(new(file.FullName, (mode & 0xf000) == 0x8000 ? mode : FileMode, file.Length, file.Crc32, file.Open));
             }
         }
         return records;
+    }
+
+    private static Record Link(string name, string target)
+    {
+        if (target.Split('/').Any(x => x is "" or "..") || target.IndexOfAny(['\\', ':', '\0']) >= 0 ||
+            !name.StartsWith("Payload/", StringComparison.Ordinal) || name.EndsWith("/Info.plist", StringComparison.Ordinal))
+            throw new InvalidDataException("Only relative symbolic links within the app are supported.");
+        var bytes = Encoding.UTF8.GetBytes(target);
+        return new(name, 0xa1ff, bytes.Length, ~UpdateCrc(uint.MaxValue, bytes), () => new MemoryStream(bytes));
     }
 
     private static async Task<List<Record>> DirectoryRecordsAsync(DirectoryInfo app, CancellationToken token)
@@ -113,8 +136,13 @@ public sealed class StreamingZipConduitClient(Stream stream) : IAsyncDisposable
         async Task AddAsync(FileSystemInfo item, string prefix)
         {
             token.ThrowIfCancellationRequested();
-            if (item.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new NotSupportedException("Streamed packages cannot contain symbolic links.");
             string name = prefix + item.Name;
+            if (item.Attributes.HasFlag(FileAttributes.ReparsePoint))
+            {
+                if (item == app || item.LinkTarget == null) throw new InvalidDataException("Unsupported link in the application package.");
+                entries.Add(Link(name, item.LinkTarget));
+                return;
+            }
             int mode = OperatingSystem.IsWindows() ? 0x1ed : (int)File.GetUnixFileMode(item.FullName) & 0x1ff;
             if (item is DirectoryInfo folder)
             {

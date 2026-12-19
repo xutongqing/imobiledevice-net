@@ -71,6 +71,9 @@ public class DebugAndRestoreTests
                 using var image = zip.CreateEntry("ram.dmg").Open();
                 image.Write([1, 2, 3]);
             }
+            string[] offline = ["restore", "ramdisk", "--hardware-model", "demo", "--ecid", "1", "--ipsw", path];
+            await Assert.ThrowsAsync<ArgumentException>(() => RecoveryCommands.RunAsync(new(offline), new(), default));
+            await RecoveryCommands.RunAsync(new([..offline, "--dry-run"]), new(), default);
             using var restore = await FirmwareRestore.OpenAsync(path, 1, "demo", RestoreOperation.BootRamdisk, "Demo");
             using var copy = new MemoryStream();
             await restore.CopyComponentAsync("RestoreRamDisk", copy);

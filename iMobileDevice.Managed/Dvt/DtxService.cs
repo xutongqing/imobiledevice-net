@@ -7,6 +7,7 @@ public sealed class DtxService : IAsyncDisposable
 {
     private readonly DtxConnection connection;
     private readonly ChannelReader<DtxMessage> inbox;
+    private DvtClient? owner;
     private int closed;
     public uint ChannelCode { get; }
     public Task Completion => inbox.Completion;
@@ -20,8 +21,17 @@ public sealed class DtxService : IAsyncDisposable
         inbox = connection.Subscribe(channelCode, dropped, capacity);
     }
 
-    public static async Task<DtxService> OpenAsync(DvtClient client, string identifier, int capacity = 256, CancellationToken token = default) =>
-        new(client.Connection, await client.OpenChannelAsync(identifier, token).ConfigureAwait(false), capacity);
+    public static async Task<DtxService> OpenAsync(DvtClient client, string identifier, int capacity = 256, CancellationToken token = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
+        var channel = await client.OpenChannelAsync(identifier, token).ConfigureAwait(false);
+        try { return new DtxService(client.Connection, channel, capacity) { owner = client }; }
+        catch
+        {
+            await client.CloseChannelAsync(channel).ConfigureAwait(false);
+            throw;
+        }
+    }
 
     public Task<DtxMessage> InvokeAsync(string selector, IReadOnlyList<DtxAuxArg>? arguments = null, CancellationToken token = default)
     {
@@ -29,10 +39,10 @@ public sealed class DtxService : IAsyncDisposable
         return connection.InvokeAsync(ChannelCode, selector, arguments, true, token);
     }
 
-    public Task SendNotificationAsync(string selector, IReadOnlyList<DtxAuxArg>? arguments = null, CancellationToken token = default)
+    public Task SendNotificationAsync(object payload, IReadOnlyList<DtxAuxArg>? arguments = null, CancellationToken token = default)
     {
         ObjectDisposedException.ThrowIf(closed != 0, this);
-        return connection.InvokeAsync(ChannelCode, selector, arguments, false, token);
+        return connection.SendNotificationAsync(ChannelCode, payload, arguments, token);
     }
 
     public Task SendDataAsync(ReadOnlyMemory<byte> data, CancellationToken token = default)
@@ -56,9 +66,10 @@ public sealed class DtxService : IAsyncDisposable
             await handler(message, token).ConfigureAwait(false);
     }
 
-    public ValueTask DisposeAsync()
+    public async ValueTask DisposeAsync()
     {
-        if (Interlocked.Exchange(ref closed, 1) == 0) connection.Unsubscribe(ChannelCode);
-        return ValueTask.CompletedTask;
+        if (Interlocked.Exchange(ref closed, 1) != 0) return;
+        connection.Unsubscribe(ChannelCode);
+        if (owner != null) await owner.CloseChannelAsync(ChannelCode).ConfigureAwait(false);
     }
 }
