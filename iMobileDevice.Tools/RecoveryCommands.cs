@@ -2,7 +2,6 @@ namespace iMobileDevice.Tools;
 
 using System.Diagnostics;
 using System.Globalization;
-using System.IO.Compression;
 using System.Net.Sockets;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Recovery;
@@ -14,6 +13,8 @@ internal static class RecoveryCommands
 {
     internal static async Task RunAsync(Arguments a, UsbmuxdClient mux, CancellationToken token)
     {
+        if (a.Values("--ecid").Length > 1 || a.Values("--udid").Length > 1)
+            throw new ArgumentException("Specify only one device.");
         ulong ecid = a.Value("--ecid") is { } id ? id.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
             ? ulong.Parse(id.AsSpan(2), NumberStyles.HexNumber, CultureInfo.InvariantCulture)
             : ulong.Parse(id, CultureInfo.InvariantCulture) : 0;
@@ -27,7 +28,9 @@ internal static class RecoveryCommands
         bool ticket = a.Command == "restore tss";
         bool firmware = a.Command is "restore ramdisk" or "restore update";
         string? backend = null;
-        if (firmware)
+        if (a.Has("--erase") && !a.Has("--dry-run") && ecid == 0 && !a.Has("--udid"))
+            throw new ArgumentException("An erase restore requires an explicit --ecid or --udid.");
+        if (firmware && !a.Has("--dry-run"))
         {
             string filename = OperatingSystem.IsWindows() ? "idevicerestore.exe" : "idevicerestore";
             backend = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
@@ -79,8 +82,9 @@ internal static class RecoveryCommands
                 {
                     var values = await lockdown.GetAllValuesAsync(cancellationToken: token);
                     var chip = values.GetUInt64("UniqueChipID") ?? throw new InvalidDataException("Lockdown did not return an ECID.");
+                    if (ecid != 0 && ecid != chip) throw new InvalidDataException("The selected device changed.");
                     await lockdown.DisposeAsync();
-                    await RunFirmwareAsync(a, backend!, chip, values.GetString("HardwareModel"), values.GetString("ProductType"), token);
+                    await RunFirmwareAsync(a, backend, chip, values.GetString("HardwareModel"), values.GetString("ProductType"), token);
                 }
                 else if (a.Command == "restore enter-dfu")
                     await DfuGuide.RunAsync(mux, lockdown, matches[0].SerialNumber, ecid, a.Has("--manual"), token);
@@ -118,7 +122,7 @@ internal static class RecoveryCommands
                 await TicketAsync(a, await FirmwareSigning.RequestApTicketAsync(model, identity, ipsw.Path,
                     a.Value("--behavior") ?? "Update", a.Value("--variant"), token), token);
             }
-            else await RunFirmwareAsync(a, backend!, identity.Ecid, model.HardwareModel, model.ProductType, token);
+            else await RunFirmwareAsync(a, backend, identity.Ecid, model.HardwareModel, model.ProductType, token);
             return;
         }
         if (a.Command == "restore enter-dfu")
@@ -154,41 +158,26 @@ internal static class RecoveryCommands
         DeviceCommands.Print(ticket);
     }
 
-    internal static ProcessStartInfo FirmwareCommand(Arguments args, string backend, ulong ecid, PlistDictionary identity, string firmware)
+    private static RestoreOperation Operation(Arguments args) => args.Command switch
     {
-        var meta = identity.GetDictionary("Info") ?? throw new InvalidDataException("Missing build metadata.");
-        bool erase = args.Command == "restore update" && args.Has("--erase");
-        if (ecid == 0 || meta.GetString("RestoreBehavior") != (erase ? "Erase" : "Update"))
-            throw new InvalidDataException("The build behavior does not match the requested operation.");
-        var start = new ProcessStartInfo(backend) { UseShellExecute = false };
-        start.ArgumentList.Add("--ecid");
-        start.ArgumentList.Add($"0x{ecid:X}");
-        if (args.Command == "restore ramdisk") start.ArgumentList.Add("--no-restore");
-        else if (erase) start.ArgumentList.Add("--erase");
-        if (args.Value("--variant") is string variant)
-        {
-            if (variant != meta.GetString("Variant") || string.IsNullOrWhiteSpace(variant)) throw new InvalidDataException("Wrong firmware variant.");
-            start.ArgumentList.Add("--variant");
-            start.ArgumentList.Add(variant);
-        }
-        start.ArgumentList.Add(Path.GetFullPath(firmware));
-        return start;
-    }
+        "restore ramdisk" => RestoreOperation.BootRamdisk,
+        "restore update" => args.Has("--erase") ? RestoreOperation.Erase : RestoreOperation.Update,
+        _ => throw new ArgumentException(args.Command)
+    };
 
-    private static async Task RunFirmwareAsync(Arguments args, string backend, ulong ecid, string? model, string? product, CancellationToken token)
+    internal static ProcessStartInfo FirmwareCommand(Arguments args, string backend, ulong ecid, PlistDictionary identity, string firmware) =>
+        FirmwareRestore.Command(backend, ecid, Operation(args), identity, args.Value("--variant"), firmware);
+
+    private static async Task RunFirmwareAsync(Arguments args, string? backend, ulong ecid, string? model, string? product, CancellationToken token)
     {
         if (ecid == 0 || string.IsNullOrWhiteSpace(model)) throw new InvalidDataException("The device did not identify its ECID and hardware model.");
-        bool erase = args.Command == "restore update" && args.Has("--erase");
         using var firmware = await FirmwareSource.OpenAsync(args, product, token);
-        PlistDictionary identity;
-        using (var zip = ZipFile.OpenRead(firmware.Path))
-            identity = await FirmwareSigning.ReadBuildIdentityAsync(zip, model, erase ? "Erase" : "Update", args.Value("--variant"), token);
-        var start = FirmwareCommand(args, backend, ecid, identity, firmware.Path);
-        token.ThrowIfCancellationRequested();
-        using var process = Process.Start(start) ?? throw new IOException("Could not start idevicerestore.");
-        // The foreground backend owns progress, confirmations and Ctrl+C. Keep its IPSW until it exits.
-        await process.WaitForExitAsync();
-        if (process.ExitCode != 0) throw new IOException($"idevicerestore exited with status {process.ExitCode}.");
+        using var restore = await FirmwareRestore.OpenAsync(firmware.Path, ecid, model, Operation(args), args.Value("--variant"), token);
+        if (args.Has("--dry-run"))
+        {
+            Program.Json(new { restore.Ecid, restore.HardwareModel, Operation = restore.Operation.ToString(), restore.Variant, restore.ComponentSizes });
+            return;
+        }
+        await restore.ExecuteAsync(backend!, token);
     }
-
 }

@@ -5,6 +5,7 @@ using iMobileDevice.Managed.Usbmuxd;
 internal static class DeviceSelection
 {
     internal static bool RequiresUniqueTarget(Arguments args) => args.Command is
+        "amfi trust-app-signer" or "developer debugserver lldb" or "developer debugserver start-server" or
         "backup2 erase-device" or "backup2 restore" or "backup2 change-password" or "profile erase-device" or
         "profile clear-passcode" or "profile clear-restrictions-password" or "profile request-unlock-token" or
         "profile install" or "profile remove" or "profile set-wifi-power" or "profile store" or "profile download-cloud-configuration" or

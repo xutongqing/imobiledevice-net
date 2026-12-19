@@ -20,7 +20,7 @@ imobiledevice developer fetch-symbols download ./Symbols --cache-only
 - `live` 优先使用 v3 记录提供的时间。缺少设备时钟的独立 RSD 会话按宿主机时间估算。`parse-live` 可指定 `--event`、`--color`，设置 `--max-lag` 后可另加 `--no-skip-behind` 在滞后时终止。
 - `parse-live` 的[字段表](../iMobileDevice.Tools/Data/KdebugFields.tsv)参考 [XNU 系统调用声明](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/syscalls.master)和 [pykdebugparser 1.10.0](https://pypi.org/project/pykdebugparser/1.10.0/)，列出 463 个 BSD 调用的布局。文件路径来自同线程的 VFS 记录，磁盘完成事件用缓冲区标识关联发起线程。字段是设备记录的数值，指针不会被解引用。缺少布局的事件保留原始参数。
 - 下载到自定义目录默认保存原始共享缓存。在 macOS 上用 `--extract` 调用[系统提取器](https://github.com/apple-oss-distributions/dyld/blob/main/other-tools/dsc_extractor.cpp)，需要 Xcode Command Line Tools。未指定目录时 macOS 默认提取至 DeviceSupport。`--symbols` 读取已提取的薄 Mach-O 64 位文件，`--cache-slide` 接受十六进制共享缓存偏移。无法匹配时保留原始地址。
-- `webinspector js-shell --page APP:ID` 附着可检查页面。多个页面匹配时命令会提示可选标识。`--automation` 新建自动化窗口。`webinspector cdp` 的 `/json/list` 提供页面 WebSocket，浏览器 WebSocket 支持手动附着、释放和 `Target.setAutoAttach`（`flatten=true`，可按目标类型过滤）。附着时页面继续运行。需要设备开启 Web Inspector。
+- `webinspector js-shell --page APP:ID` 附着可检查页面。多个页面匹配时命令会提示可选标识。`--automation` 新建自动化窗口。`webinspector cdp` 的 `/json/list` 提供页面 WebSocket，浏览器 WebSocket 支持手动附着、释放和 `Target.setAutoAttach`（`flatten=true`，可按目标类型过滤）。默认附着时页面继续运行，`waitForDebuggerOnStart` 会请求设备暂停，实际结果以设备回报为准。需要设备开启 Web Inspector。
 
 在 `webinspector shell` 的 C# 会话内可以直接使用元素。以下命令只读取页面标题和第一个链接的文字。
 
@@ -54,7 +54,7 @@ if (link != null) Console.WriteLine(await link.TextAsync(Token));
 | `restore restart` | macvdmtool 限于可验证 ECID 的 RID 0 端口 |
 | `restore ramdisk` | 传输与引导仍由宿主工具执行 |
 | `restore update` | 托管恢复传输、批量预取与使用外设签名票据待补 |
-| `webinspector cdp` | 已覆盖控制台、截图、属性、断点、暂停堆栈和缓存开关。加载前暂停、隔离上下文和部分调试域仍未对齐 |
+| `webinspector cdp` | 已覆盖控制台、截图、属性、断点、暂停堆栈和缓存开关。支持主世界启动脚本和恢复已暂停的目标，隔离上下文和部分调试域仍未对齐 |
 
 ## 验证范围
 

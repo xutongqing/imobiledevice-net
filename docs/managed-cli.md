@@ -29,3 +29,11 @@ imobiledevice profile list
 - `profile erase-device` 和 `backup2 erase-device` 都会抹除设备，必须同时提供 `--udid UDID` 和 `--confirm-erase`。配置管理中的受监督操作要求 `--keybag PEM`，设备会验证监管身份。妥善保管监管凭据与授权令牌。
 - `notification observe-all` 订阅 SDK 的已知通知名。可用 `--names FILE` 追加固件相关的通知列表，每行一个。`syslog live` 支持文本和逐行 JSON，按 Ctrl+C 停止。
 - 连接设备的操作可能弹出配对请求。设备控制、安装、修改配置和删除数据的命令请仅用于已授权的目标。自动化回归使用本地模拟数据。
+
+## 调试、Safari 和恢复
+
+- `amfi trust-app-signer PROFILE_UUID` 由设备 AMFI 验证已安装描述文件。用 `provision list` 核对 UUID，设备拒绝时会报错。
+- `developer debugserver start-server --local-port 0` 为 LLDB 分配本机端口。传入 `--rsd HOST PORT` 且不指定本地端口时显示设备地址，要求外部隧道可路由。`developer debugserver lldb com.example.demo -b main --launch` 使用 iOS 17+ 开发者服务和本机 LLDB。省略 `--launch` 时只附着已经运行的进程。也可以传入受信任的本地 .app、.ipa 或 .xcodeproj，后者会调用 xcodebuild。自动安装需要同一 UDID 的配对连接。
+- `webinspector cdp` 支持主世界启动脚本的增删，使用 [WebKit Page.setBootstrapScript](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/inspector/protocol/Page.json)。自动附着时会转交暂停请求，按设备返回的暂停状态报告 `waitingForDebugger`。不支持隔离世界和立即注入。
+- `restore restart --rsd HOST PORT --udid UDID` 通过匹配设备的 restoreserviced 请求重启。`--vdm` 仍限于能核对 ECID 的 macvdmtool 端口。
+- `restore ramdisk` 和 `restore update` 的 `--dry-run` 会连接设备并读取或下载 IPSW，检查型号、恢复行为和映像目录，不启动固件后端。实际更新由 [idevicerestore](https://github.com/libimobiledevice/idevicerestore/blob/master/src/idevicerestore.c) 执行。使用 `--erase` 会清空数据，执行前必须以 `--ecid` 或 `--udid` 选定目标，且应先备份。

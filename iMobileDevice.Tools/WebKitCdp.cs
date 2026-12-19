@@ -3,9 +3,11 @@ namespace iMobileDevice.Tools;
 using System.Text.Json.Nodes;
 
 // Translate requests that differ between Chromium and WebKit. Preserve native errors and unknown domains.
-internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<JsonObject>> send)
+internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<JsonObject>> send,
+    Func<CancellationToken, Task<JsonObject>>? resume = null)
 {
     private int context = 1;
+    private readonly Dictionary<string, string> bootstrap = [];
     private readonly string debuggerId = Guid.NewGuid().ToString("N");
     private readonly Dictionary<string, string> sources = [];
     private static JsonObject Error(string message) => new() { ["error"] = new JsonObject { ["code"] = -32000, ["message"] = message } };
@@ -88,6 +90,41 @@ internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<
     {
         switch (method)
         {
+            case "Runtime.runIfWaitingForDebugger":
+                return resume == null ? new JsonObject { ["result"] = new JsonObject() } : await resume(token);
+            case "Page.addScriptToEvaluateOnNewDocument":
+            case "Page.removeScriptToEvaluateOnNewDocument":
+                if (!string.IsNullOrEmpty((string?)parameters["worldName"]) || (bool?)parameters["runImmediately"] == true ||
+                    (bool?)parameters["includeCommandLineAPI"] == true)
+                    return Error("Safari supports startup scripts in the main world of future documents only.");
+                bool adding = method.StartsWith("Page.add", StringComparison.Ordinal);
+                var identifier = adding ? Guid.NewGuid().ToString("N") : (string?)parameters["identifier"];
+                var next = new Dictionary<string, string>(bootstrap);
+                if (adding && (string?)parameters["source"] is string source) next.Add(identifier!, source);
+                else if (adding || identifier == null || !next.Remove(identifier)) return Error("Missing source or unknown startup script.");
+                var options = new JsonObject();
+                if (next.Count > 0) options["source"] = string.Join("\n;\n", next.Values);
+                var updated = await send("Page.setBootstrapScript", options, token);
+                if (updated["error"] != null) return updated;
+                if (adding) bootstrap.Add(identifier!, next[identifier!]);
+                else bootstrap.Remove(identifier!);
+                return new JsonObject { ["result"] = adding ? new JsonObject { ["identifier"] = identifier } : new JsonObject() };
+            case "Page.createIsolatedWorld":
+                return Error("This WebKit target cannot create an isolated execution world.");
+            case "Network.setUserAgentOverride":
+            case "Emulation.setUserAgentOverride":
+                if (parameters.Count != 1 || (string?)parameters["userAgent"] is not string agent)
+                    return Error("Safari supports overriding only userAgent.");
+                return await send("Page.overrideUserAgent", string.IsNullOrEmpty(agent) ? new JsonObject() : new JsonObject { ["value"] = agent }, token);
+            case "Emulation.setEmulatedMedia":
+                if (parameters["features"] is JsonArray { Count: > 0 }) return Error("Unsupported media features.");
+                return await send("Page.setEmulatedMedia", new JsonObject { ["media"] = (string?)parameters["media"] ?? "" }, token);
+            case "Debugger.getPossibleBreakpoints":
+                if (parameters["end"] == null || (bool?)parameters["restrictToFunction"] == true)
+                    return Error("Safari needs an explicit breakpoint range without function filtering.");
+                parameters.Remove("restrictToFunction");
+                method = "Debugger.getBreakpointLocations";
+                break;
             case "Network.setCacheDisabled":
                 if (parameters["cacheDisabled"] == null) return Error("Missing cacheDisabled.");
                 return await send("Network.setResourceCachingDisabled", new JsonObject { ["disabled"] = (bool)parameters["cacheDisabled"]! }, token);
@@ -141,7 +178,20 @@ internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<
                         return Error("WebKit did not return the requested global object.");
                     parameters["objectId"] = globalId;
                 }
+                if (parameters.Remove("silent", out var silent)) parameters["doNotPauseOnExceptionsAndMuteConsole"] = silent;
+                bool awaitPromise = method == "Runtime.evaluate" && parameters.Remove("awaitPromise", out var wait) && (bool?)wait == true;
+                bool byValue = (bool?)parameters["returnByValue"] == true;
+                if (awaitPromise && byValue) parameters["returnByValue"] = false;
                 var evaluated = await send(method, parameters, token);
+                if (awaitPromise && evaluated["result"]?["result"] is JsonObject obj && (string?)obj["objectId"] is string id &&
+                    (bool?)evaluated["result"]?["wasThrown"] != true)
+                {
+                    if ((string?)obj["className"] == "Promise" || (string?)obj["subtype"] == "promise")
+                        evaluated = await send("Runtime.awaitPromise", new JsonObject { ["promiseObjectId"] = id, ["returnByValue"] = byValue }, token);
+                    else if (byValue)
+                        evaluated = await send("Runtime.callFunctionOn", new JsonObject { ["objectId"] = id,
+                            ["functionDeclaration"] = "function() { return this; }", ["returnByValue"] = true }, token);
+                }
                 if (evaluated["result"] is JsonObject value && value.Remove("wasThrown", out var thrown) && (bool?)thrown == true)
                     value["exceptionDetails"] = new JsonObject { ["text"] = "Uncaught", ["exceptionId"] = 1,
                         ["lineNumber"] = 0, ["columnNumber"] = 0, ["exception"] = value["result"]?.DeepClone() };

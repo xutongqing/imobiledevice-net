@@ -12,8 +12,10 @@ using Xunit;
 
 public class CdpSessionTests
 {
-    [Fact]
-    public async Task AutoAttachFiltersTargetsRoutesCommandsAndReleasesThePage()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AutoAttachFiltersTargetsRoutesCommandsAndReleasesThePage(bool pause)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         var token = deadline.Token;
@@ -60,16 +62,27 @@ public class CdpSessionTests
                 ["WIRMessageDataKey"] = JsonSerializer.SerializeToUtf8Bytes(data) } }, token);
 
         await Send(new { id = 10, method = "Target.setAutoAttach", @params = new { autoAttach = true, flatten = true,
-            waitForDebuggerOnStart = false, filter = new object[] {new { type = "service_worker", exclude = true }, new { }} } });
+            waitForDebuggerOnStart = pause, filter = new object[] {new { type = "service_worker", exclude = true }, new { }} } });
         await Request("_rpc_reportIdentifier:");
         var setup = await Request("_rpc_forwardSocketSetup:");
         Assert.Equal(page.Id, setup.GetInt64("WIRPageIdentifierKey"));
-        await Reply(new { method = "Target.targetCreated", @params = new { targetInfo = new { targetId = "page" } } });
+        Assert.Equal(pause, setup.GetBoolean("WIRAutomaticallyPause"));
+        await Reply(new { method = "Target.targetCreated", @params = new { targetInfo = new { targetId = "page", isPaused = pause } } });
         var attached = await Receive();
         Assert.Equal("Target.attachedToTarget", (string?)attached["method"]);
         Assert.True((bool?)attached["params"]!["targetInfo"]!["attached"]);
         string sessionId = (string)attached["params"]!["sessionId"]!;
         Assert.Equal(10, (int?)(await Receive())["id"]);
+        Assert.Equal(pause, (bool?)attached["params"]!["waitingForDebugger"]);
+        if (pause)
+        {
+            await Send(new { id = 14, sessionId, method = "Runtime.runIfWaitingForDebugger" });
+            var resume = JsonNode.Parse((await Request("_rpc_forwardSocketData:")).GetData("WIRSocketDataKey")!)!;
+            Assert.Equal("Target.resume", (string?)resume["method"]);
+            Assert.Equal("page", (string?)resume["params"]!["targetId"]);
+            await Reply(new { id = (int)resume["id"]!, result = new { } });
+            Assert.Equal(14, (int?)(await Receive())["id"]);
+        }
         await Send(new { id = 11, sessionId, method = "Network.setCacheDisabled", @params = new { cacheDisabled = true } });
         var data = await Request("_rpc_forwardSocketData:");
         var command = JsonNode.Parse(data.GetData("WIRSocketDataKey")!)!;

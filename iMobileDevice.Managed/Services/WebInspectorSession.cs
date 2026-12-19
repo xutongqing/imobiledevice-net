@@ -22,13 +22,19 @@ public sealed class WebInspectorSession : IAsyncDisposable
     private Task reader = Task.CompletedTask;
     private volatile string? target;
     private int next, disposed;
+    private volatile string? pausedTarget;
+    public bool WaitingForDebugger => pausedTarget != null;
     private WebInspectorSession(Stream stream, InspectablePage page) { wire = new(stream); this.page = page; }
     private PlistDictionary Address() => new() { ["WIRApplicationIdentifierKey"] = page.ApplicationId,
         ["WIRPageIdentifierKey"] = page.Id, ["WIRSenderKey"] = sender };
     private Task SendAsync(string selector, PlistDictionary body, CancellationToken token) =>
         WebInspectorPages.SendAsync(wire, connection, selector, body, token);
 
-    public static async Task<WebInspectorSession> AttachAsync(Stream stream, InspectablePage page, TimeSpan timeout, CancellationToken token = default)
+    public static Task<WebInspectorSession> AttachAsync(Stream stream, InspectablePage page, TimeSpan timeout, CancellationToken token = default) =>
+        AttachAsync(stream, page, timeout, false, token);
+
+    public static async Task<WebInspectorSession> AttachAsync(Stream stream, InspectablePage page, TimeSpan timeout,
+        bool pauseOnStart, CancellationToken token)
     {
         if (page.Type == "WIRTypeAutomation") throw new ArgumentException("Choose an inspectable page.");
         var session = new WebInspectorSession(stream, page);
@@ -39,7 +45,7 @@ public sealed class WebInspectorSession : IAsyncDisposable
             await session.SendAsync("_rpc_reportIdentifier:", new(), deadline.Token).ConfigureAwait(false);
             var setup = session.Address();
             setup["WIRMessageDataTypeChunkSupportedKey"] = 0;
-            setup["WIRAutomaticallyPause"] = false;
+            setup["WIRAutomaticallyPause"] = pauseOnStart && page.Type != "WIRTypeJavaScript";
             await session.SendAsync("_rpc_forwardSocketSetup:", setup, deadline.Token).ConfigureAwait(false);
             session.reader = session.ReadAsync(session.lifetime.Token);
             if (page.Type != "WIRTypeJavaScript") await session.ready.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
@@ -54,7 +60,18 @@ public sealed class WebInspectorSession : IAsyncDisposable
 
     public IAsyncEnumerable<JsonObject> Events(CancellationToken token = default) => events.Reader.ReadAllAsync(token);
 
-    public async Task<JsonObject> CommandAsync(string method, JsonNode? parameters = null, CancellationToken token = default)
+    public Task<JsonObject> CommandAsync(string method, JsonNode? parameters = null, CancellationToken token = default) =>
+        SendCommandAsync(method, parameters, false, token);
+
+    public async Task<JsonObject> ResumeTargetAsync(CancellationToken token = default)
+    {
+        if (pausedTarget is not { } waiting) return new JsonObject { ["result"] = new JsonObject() };
+        var response = await SendCommandAsync("Target.resume", new JsonObject { ["targetId"] = waiting }, true, token).ConfigureAwait(false);
+        if (response["error"] == null && pausedTarget == waiting) pausedTarget = null;
+        return response;
+    }
+
+    private async Task<JsonObject> SendCommandAsync(string method, JsonNode? parameters, bool outer, CancellationToken token)
     {
         int id = Interlocked.Increment(ref next);
         var reply = new TaskCompletionSource<JsonObject>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -68,7 +85,7 @@ public sealed class WebInspectorSession : IAsyncDisposable
             {
                 var body = new { id, method, @params = parameters ?? new JsonObject() };
                 var args = Address();
-                args["WIRSocketDataKey"] = target is not string targetId ? JsonSerializer.SerializeToUtf8Bytes(body)
+                args["WIRSocketDataKey"] = outer || target is not string targetId ? JsonSerializer.SerializeToUtf8Bytes(body)
                     : JsonSerializer.SerializeToUtf8Bytes(new { id = -id, method = "Target.sendMessageToTarget",
                         @params = new { targetId, message = JsonSerializer.Serialize(body) } });
                 await SendAsync("_rpc_forwardSocketData:", args, ct).ConfigureAwait(false);
@@ -97,7 +114,11 @@ public sealed class WebInspectorSession : IAsyncDisposable
                 {
                     case "Target.targetCreated":
                         if (target == null && (string?)message["params"]?["targetInfo"]?["targetId"] is string created)
-                        { target = created; ready.TrySetResult(); }
+                        {
+                            target = created;
+                            if ((bool?)message["params"]?["targetInfo"]?["isPaused"] == true) pausedTarget = created;
+                            ready.TrySetResult();
+                        }
                         continue;
                     case "Target.didCommitProvisionalTarget":
                         if ((string?)message["params"]?["newTargetId"] is string changed) target = changed;

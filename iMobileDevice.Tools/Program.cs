@@ -73,7 +73,7 @@ internal static class Program
         }
         if (command == "lockdown pair-wireless") { await WirelessPairCommand.RunAsync(args, token); return 0; }
         if (command == "remote tunneld") { await TunnelDaemon.RunAsync(args, mux, token); return 0; }
-        if (command is "restore tss" or "restore enter" or "restore exit" or "restore restart" or "restore enter-dfu" or "restore shell" or "restore ramdisk" or "restore update")
+        if (command is "restore tss" or "restore enter" or "restore exit" or "restore enter-dfu" or "restore shell" or "restore ramdisk" or "restore update" || command == "restore restart" && !args.Has("--rsd"))
         {
             await RecoveryCommands.RunAsync(args, mux, token);
             return 0;
@@ -213,6 +213,10 @@ internal static class Program
             case "activation activate": await lockdown.ActivateAsync(!args.Has("--now"), PromptForActivationAsync, token); break;
             case "activation deactivate": await lockdown.DeactivateAsync(token); break;
             case "activation itunes": await lockdown.SetValueAsync(true, "iTunesHasConnected", cancellationToken: token); break;
+            case "amfi trust-app-signer":
+                await using (var service = await lockdown.ConnectToServiceAsync(DeveloperSettings.ServiceName, cancellationToken: token))
+                    Json(await DeveloperSettings.TrustAppSignerAsync(service, args[0], token));
+                break;
             case "amfi developer-mode-status": Json(await lockdown.GetDeveloperModeStatusAsync(token)); break;
             case "amfi enable-developer-mode":
                 int reconnect = args.Number("--reconnect-timeout", 180);
@@ -352,6 +356,8 @@ internal static class Program
                         symbolOs, await lockdown.GetStringValueAsync("BuildVersion", cancellationToken: token), token);
                 }
                 break;
+            case "developer debugserver start-server" or "developer debugserver lldb":
+                await DebugCommands.RunAsync(args, lockdown, token); break;
             case "developer debugserver applist":
                 await using (var stream = await lockdown.ConnectToServiceAsync(DeveloperAppList.ServiceName, cancellationToken: token))
                     DeviceCommands.Print(await DeveloperAppList.ReadAsync(stream, token));
@@ -413,6 +419,13 @@ internal static class Program
             var device = await mux.SelectDeviceAsync(id, cancellationToken: token) ?? throw new IOException("No matching WDA device on usbmux.");
             await WdaCommands.RunAsync(args, mux, device, token, rsd);
         }
+        else if (args.Command == "restore restart")
+        {
+            if (args.Has("--ecid") || args.Has("--vdm") || args.Values("--rsd").Length != 1 || args.Values("--udid").Length != 1)
+                throw new ArgumentException("Remote restart requires one --rsd and a matching --udid, without --vdm or --ecid.");
+            await using var service = await RemoteRestoreService.ConnectAsync(rsd, token);
+            await service.RebootAsync(token);
+        }
         else if (args.Command == "restore preflight-requests")
         {
             string? model = rsd.PeerProperties.GetValueOrDefault("HardwareModel") as string;
@@ -449,6 +462,8 @@ internal static class Program
             await using var stream = await rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", token);
             await WebInspectorAsync(args, stream, ct => rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", ct), token);
         }
+        else if (args.Command is "developer debugserver start-server" or "developer debugserver lldb")
+            await DebugCommands.RemoteAsync(args, rsd, null, token);
         else if (args.Command == "developer debugserver applist")
         {
             await using var stream = await rsd.OpenCheckedServiceAsync(DeveloperAppList.ServiceName, token);

@@ -8,6 +8,21 @@ public static class DeveloperSettings
 {
     public const string ServiceName = "com.apple.amfi.lockdown";
 
+    /// <summary>Asks AMFI to approve the signer of an installed provisioning profile on a paired device.</summary>
+    public static async Task<bool?> TrustAppSignerAsync(Stream service, string profileUuid, CancellationToken token = default)
+    {
+        if (!Guid.TryParseExact(profileUuid, "D", out var uuid) || uuid == Guid.Empty)
+            throw new ArgumentException("Expected an installed provisioning profile UUID.", nameof(profileUuid));
+        var response = await new PlistServiceWire(service).ExchangeDictionaryAsync(new()
+        {
+            ["action"] = 4, ["input_profile_uuid"] = profileUuid
+        }, token).ConfigureAwait(false);
+        if (response.GetString("Error") is { } error) throw new IOException(error);
+        if (response.GetBoolean("success") != true && response.GetInt64("success") != 1)
+            throw new IOException("AMFI did not approve the requested app signer.");
+        return response.GetBoolean("status");
+    }
+
     /// <summary>Reveals the Developer Mode switch in Settings for the device's owner.</summary>
     public static async Task RevealDeveloperModeAsync(Stream service, CancellationToken token = default)
     {

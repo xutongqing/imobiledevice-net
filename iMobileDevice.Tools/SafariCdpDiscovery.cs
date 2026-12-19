@@ -130,20 +130,20 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
         }
         var sessions = new Dictionary<string,(Stream Transport, WebInspectorSession Page, WebKitCdp Cdp, Task Events, string Target)>();
         var automatic = new HashSet<string>();
-        bool autoAttach = false;
+        bool autoAttach = false, waitForDebugger = false;
         JsonArray? filter = null;
         Target[] Targets() => Volatile.Read(ref pages).Select(p => p with { attached = sessions.Values.Any(s => s.Target == p.targetId) }).ToArray();
 
-        async Task<string> Attach(string targetId, bool flat)
+        async Task<string> Attach(string targetId, bool flat, bool pause = false)
         {
             var page = Volatile.Read(ref listings).SingleOrDefault(p => $"{p.ApplicationId}:{p.Id}" == targetId)
                 ?? throw new IOException("Target is no longer available.");
             var transport = await connect(token);
             WebInspectorSession session;
-            try { session = await WebInspectorSession.AttachAsync(transport, page, TimeSpan.FromSeconds(10), token); }
+            try { session = await WebInspectorSession.AttachAsync(transport, page, TimeSpan.FromSeconds(10), pause, token); }
             catch { await transport.DisposeAsync(); throw; }
             string sid = flat ? Guid.NewGuid().ToString("N") : "";
-            var cdp = new WebKitCdp(session.CommandAsync);
+            var cdp = new WebKitCdp(session.CommandAsync, session.ResumeTargetAsync);
             async Task Pump()
             {
                 await foreach (var raw in session.Events(token))
@@ -159,7 +159,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
                 {
                     var info = Volatile.Read(ref pages).FirstOrDefault(t => t.targetId == targetId)
                         ?? throw new IOException("Target closed during attachment.");
-                    await Send(new { method = "Target.attachedToTarget", @params = new { sessionId = sid, targetInfo = info with { attached = true }, waitingForDebugger = false } });
+                    await Send(new { method = "Target.attachedToTarget", @params = new { sessionId = sid, targetInfo = info with { attached = true }, waitingForDebugger = session.WaitingForDebugger } });
                 }
                 catch
                 {
@@ -209,7 +209,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
                 foreach (var target in current.Values)
                 {
                     if (!Includes(filter, target.type) || sessions.Values.Any(s => s.Target == target.targetId)) continue;
-                    try { automatic.Add(await Attach(target.targetId, true)); }
+                    try { automatic.Add(await Attach(target.targetId, true, waitForDebugger)); }
                     catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
                     catch (IOException) { }
                 }
@@ -270,7 +270,14 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
                             await Send(new { id, error = new { code = -32602, message = "Use autoAttach with flatten=true and an optional target filter." } });
                             continue;
                         }
+                        if (command["params"]?["waitForDebuggerOnStart"] is { } waitNode &&
+                            (waitNode is not JsonValue waitFlag || !waitFlag.TryGetValue<bool>(out _)))
+                        {
+                            await Send(new { id, error = new { code = -32602, message = "Expected a boolean waitForDebuggerOnStart." } });
+                            continue;
+                        }
                         autoAttach = enabled;
+                        waitForDebugger = (bool?)command["params"]?["waitForDebuggerOnStart"] == true;
                         filter = command["params"]?["filter"] as JsonArray;
                         await Publish();
                         result = new { }; break;

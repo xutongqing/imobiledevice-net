@@ -4,9 +4,11 @@
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 296 | 4 | 3 | 303 |
+| 299 | 4 | 0 | 303 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
+
+**2026-12-19 补充**　303 个命令均有[命令行入口](managed-cli.md)，其中 4 项保留版本或后端限制。命令注册由离线测试逐行核对。
 
 **2026-12-12 补充**　原有的 37 个部分覆盖命令均有改动。33 个补齐了表中列出的功能，另有 4 个保留明确的适用范围。参见[新增用法、验证结果与剩余缺口](managed-command-validation.md)。
 
@@ -59,7 +61,7 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`amfi reveal-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L22) | 显示开发者模式设置 | 已有 | [DeveloperSettings](../iMobileDevice.Managed/Services/DeveloperSettings.cs) | P4 |
 | [`amfi enable-developer-mode`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L32) | 启用开发者模式 | 已有 | [DeveloperSettings](../iMobileDevice.Managed/Services/DeveloperSettings.cs)，支持跳过已启用的设备、发起重启和 `--enable-post-restart` 重新连接同一设备，仍须机主按系统提示确认 | P4 |
 | [`amfi developer-mode-status`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L48) | 查询开发者模式 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P4 |
-| [`amfi trust-app-signer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L55) | 信任应用签名者 | 待实现 | — | P4 |
+| [`amfi trust-app-signer`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/amfi.py#L55) | 信任应用签名者 | 已有 | [DeveloperSettings](../iMobileDevice.Managed/Services/DeveloperSettings.cs) 请求配对设备确认已安装描述文件的签名者 | P4 |
 
 ## apps · 应用和文件容器
 
@@ -207,8 +209,8 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`developer accessibility settings set`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L31) | 写入辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
 | [`developer accessibility settings reset`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/accessibility/settings.py#L48) | 重置辅助功能设置 | 已有 | [AccessibilityAuditClient](../iMobileDevice.Managed/Dvt/AccessibilityAuditClient.cs) | P5 |
 | [`developer debugserver applist`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L56) | 列出可调试应用 | 已有 | [DeveloperAppList](../iMobileDevice.Managed/Services/DeveloperAppList.cs) | P4 |
-| [`developer debugserver start-server`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L63) | 启动调试服务 | 待实现 | — | P4 |
-| [`developer debugserver lldb`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L113) | 接入 LLDB | 待实现 | — | P4 |
+| [`developer debugserver start-server`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L63) | 启动调试服务 | 已有 | [DebugCommands](../iMobileDevice.Tools/DebugCommands.cs) 本机转发或 RSD 直连 | P4 |
+| [`developer debugserver lldb`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/debugserver.py#L113) | 接入 LLDB | 已有 | [DebugCommands](../iMobileDevice.Tools/DebugCommands.cs) 通过 PID 附着应用，支持 IPA、应用包和 Xcode 项目 | P4 |
 | [`developer arbitration version`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/arbitration.py#L23) | 查询仲裁协议版本 | 已有 | [DeviceServiceOperations](../iMobileDevice.Managed/Services/DeviceServiceOperations.cs) | P4 |
 | [`developer arbitration check-in`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/arbitration.py#L31) | 申请设备占用 | 已有 | [DeviceServiceOperations](../iMobileDevice.Managed/Services/DeviceServiceOperations.cs) | P4 |
 | [`developer arbitration check-out`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/arbitration.py#L55) | 释放设备占用 | 已有 | [DeviceServiceOperations](../iMobileDevice.Managed/Services/DeviceServiceOperations.cs) | P4 |
@@ -429,12 +431,12 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`restore shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L554) | 打开 Recovery/DFU 的 iBoot 会话 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，C# 交互会话提供机型、ECID、Nonce 与 USB 模式，`--iboot` 可向 Recovery 控制台逐行发送命令并读取响应 | P6 |
 | [`restore enter`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L568) | 进入恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
 | [`restore exit`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L576) | 退出恢复模式 | 已有 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs) | P6 |
-| [`restore restart`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L630) | 重启设备 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持正常与 Recovery 重启。macOS `--vdm` 可调用 macvdmtool，仅处理能核对 ECID 的 RID 0 端口，其他端口待补 | P6 |
+| [`restore restart`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L630) | 重启设备 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持正常、RSD 与 Recovery 重启。macOS `--vdm` 可调用 macvdmtool，仅处理能核对 ECID 的 RID 0 端口，其他端口待补 | P6 |
 | [`restore tss`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L678) | 请求固件签名票据 | 已有 | [FirmwareSource](../iMobileDevice.Tools/FirmwareSource.cs)，选择和校验固件，用 [FirmwareSigning](../iMobileDevice.Managed/Recovery/FirmwareSigning.cs) 请求正常或 Recovery 设备的 AP IMG4 票据，正常模式有预检信息时附加基带和 eUICC 参数 | P6 |
 | [`restore preflight`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L694) | 读取恢复预检信息 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P6 |
 | [`restore preflight-requests`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L714) | 取得预检请求 | 已有 | [FirmwareSource](../iMobileDevice.Tools/FirmwareSource.cs)，支持 USB/RSD、IPSW 选择与下载，以设备端预检服务汇总各 updater 的请求、标签和失败记录 | P6 |
-| [`restore ramdisk`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L739) | 启动恢复 RAM disk | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，macOS 可自动选中唯一的 Recovery 设备，按 ECID 和 Update 变体调用 idevicerestore 启动官方 RAM disk。纯托管传输待补 | P6 |
-| [`restore update`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L747) | 更新固件或抹除恢复 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，验证硬件型号、ECID、变体和 Update/Erase 行为，由 idevicerestore 执行更新或显式抹除。批量外设 TSS 和托管恢复传输待补 | P6 |
+| [`restore ramdisk`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L739) | 启动恢复 RAM disk | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持 `--dry-run` 预检构建与 RAM disk，macOS 可自动选中唯一的 Recovery 设备，按 ECID 和 Update 变体调用 idevicerestore 启动官方 RAM disk。纯托管传输待补 | P6 |
+| [`restore update`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L747) | 更新固件或抹除恢复 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持 `--dry-run`，验证硬件型号、ECID、变体、OS 镜像和 Update/Erase 行为，由 idevicerestore 执行更新或显式抹除。批量外设 TSS 和托管恢复传输待补 | P6 |
 
 ## springboard · 主屏
 
@@ -471,7 +473,7 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 已有 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，在 Safari 远程自动化窗口打开给定 URL，支持设置超时，退出命令时关闭窗口 | P5 |
 | [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 已有 | [SafariBrowser](../iMobileDevice.Managed/Services/SafariNavigation.cs) 和 [SafariElement](../iMobileDevice.Managed/Services/SafariElements.cs)，在交互会话中操作窗口、框架、元素、Cookie、对话框、脚本和组合输入 | P5 |
 | [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 已有 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，可按应用和页面附着[检查会话](../iMobileDevice.Managed/Services/WebInspectorSession.cs)，执行 JavaScript、显示控制台事件，另支持新建自动化窗口 | P5 |
-| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs)，支持页面和浏览器 WebSocket、手动和自动附着、会话路由、控制台、PNG 截图、布局、属性、条件断点和暂停堆栈。部分调试域仍按 WebKit 原生格式转发 | P5 |
+| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs)，支持页面和浏览器 WebSocket、手动和自动附着、会话路由、控制台、PNG 截图、布局、属性、条件断点、暂停堆栈、主世界预加载脚本、Promise 和目标恢复。隔离世界仍不支持，部分调试域仍按 WebKit 原生格式转发 | P5 |
 
 ## idam · 设备音频与 MIDI
 
