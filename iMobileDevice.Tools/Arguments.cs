@@ -99,7 +99,7 @@ internal sealed class Arguments
         ["restore preflight"] = "",
         ["amfi developer-mode-status"] = "",
         ["backup2 cloud"] = "on|off",
-        ["backup2 erase-device"] = "DIRECTORY",
+        ["backup2 erase-device"] = "DIRECTORY --confirm-erase",
         ["profile create-keybag"] = "PEM ORGANIZATION",
         ["crash watch"] = "[NAME] --raw --format=FORMAT",
         ["crash sysdiagnose"] = "OUTPUT --erase --timeout=SECONDS",

@@ -25,6 +25,14 @@ internal static class KdebugEvents
 
     internal static Dictionary<ulong, string> TraceNames() => LoadCatalog().ToDictionary(e => (ulong)e.Code, e => e.Name);
 
+    internal static string[] ResolveSyscall(string name, ISet<string> catalog)
+    {
+        var stems = name.StartsWith("sys_", StringComparison.Ordinal) ? new[] { name } : [name, "sys_" + name];
+        var matches = stems.SelectMany(stem => new[] { "BSC_" + stem, "BSC_" + stem + "_nocancel", "BSC_" + stem + "_dprotected_np" })
+            .Where(catalog.Contains).ToArray();
+        return matches.Length > 0 ? matches : throw new ArgumentException($"Unknown syscall: {name}");
+    }
+
     internal static void List(Arguments args)
     {
         var catalog = LoadCatalog();
@@ -35,12 +43,7 @@ internal static class KdebugEvents
             if (!byName.Contains(name)) throw new ArgumentException($"Unknown event: {name}");
             selected.Add(name);
         }
-        foreach (string syscall in args.Values("--syscall"))
-        {
-            var matches = new[] { "BSC_" + syscall, "BSC_" + syscall + "_nocancel", "BSC_" + syscall + "_dprotected_np" }.Where(byName.Contains).ToArray();
-            if (matches.Length == 0) throw new ArgumentException($"Unknown syscall: {syscall}");
-            selected.UnionWith(matches);
-        }
+        foreach (string syscall in args.Values("--syscall")) selected.UnionWith(ResolveSyscall(syscall, byName));
         var classes = args.Values("--class-filters").Select(Program.TraceFilter).ToHashSet();
         var subclasses = args.Values("--subclass-filters").Select(Program.TraceFilter).ToHashSet();
         if (args.Has("--dyld")) classes.Add(0x1f);

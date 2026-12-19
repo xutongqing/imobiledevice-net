@@ -155,7 +155,9 @@ internal static class Program
             return 0;
         }
         if (command == "usbmux forward") { await ForwardCommand.RunAsync(args, mux, token); return 0; }
-        var device = await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
+        var device = command is "backup2 erase-device" or "backup2 restore"
+            ? DeviceSelection.ForDataChange(args, await mux.ListDevicesAsync(token))
+            : await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
         if (command.StartsWith("developer wda ") || command == "developer dvt xcuitest") { await WdaCommands.RunAsync(args, mux, device, token); return 0; }
         if (command == "lockdown save-pair-record")
         {

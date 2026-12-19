@@ -78,3 +78,9 @@ Windows 11 x64（26H2，内部版本 26300）通过 USB 连接已配对的 `iPho
 `imobiledevice backup2 backup DIRECTORY` 支持重复传入 `--only` 和 `--only-regex`。预设包括 `sms`、`messages`、`contacts`、`bookmarks`、`call_history` 和 `whatsapp`。任一规则匹配即保留文件。未选中的负载会从传输流读完，设备仍可移动或复制其临时占位文件。`--patch-manifest` 强制全量备份，在发布快照前裁剪 SQLite 清单。加密清单需要备份密码。`--unback` 在本机按域和路径展开 SQLite 格式备份到 `<UDID>.unback`，使用筛选规则时还需开启清单裁剪。
 
 CLI 的 `backup2 restore` 默认直接从来源目录服务设备请求，设备可以修改来源与目标目录。使用 `--copy` 可在私有工作目录执行并请求设备复制备份。SDK 的 `RestoreAsync` 默认保留本机快照，需要原地恢复时显式设置 `UseSourceInPlace = true`。旧版 MBDB 列举验证备份密码后使用只含元数据的工作副本，并保留可选的 MBDX 索引。
+
+### 命令行如何选择目标设备
+
+`backup2 restore` 在检测到多台设备时要求用 `--udid` 选择目标。`--source` 只选择备份来源。同一台设备同时通过 USB 和网络连接时优先使用 USB。保护来源快照请加 `--copy`。
+
+`backup2 erase-device` 会抹除目标设备的全部数据，必须同时提供唯一匹配设备的 `--udid` 和 `--confirm-erase`。这两个选项不会由工具自动补上。

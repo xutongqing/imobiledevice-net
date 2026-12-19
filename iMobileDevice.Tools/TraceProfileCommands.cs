@@ -74,12 +74,7 @@ internal static class TraceProfileCommands
         var names = KdebugEvents.TraceNames();
         var catalog = names.Values.ToHashSet(StringComparer.Ordinal);
         var selected = new HashSet<string>();
-        foreach (var name in args.Values("--syscall"))
-        {
-            var matches = new[] { "BSC_" + name, "BSC_" + name + "_nocancel", "BSC_" + name + "_dprotected_np" }.Where(catalog.Contains).ToArray();
-            if (matches.Length == 0) throw new ArgumentException($"Unknown syscall {name}.");
-            selected.UnionWith(matches);
-        }
+        foreach (var name in args.Values("--syscall")) selected.UnionWith(KdebugEvents.ResolveSyscall(name, catalog));
         foreach (var name in args.Values("--event"))
         {
             if (!catalog.Contains(name)) throw new ArgumentException($"Unknown event {name}.");

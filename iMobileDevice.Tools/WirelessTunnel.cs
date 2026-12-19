@@ -51,9 +51,20 @@ internal static class WirelessTunnel
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = deadline.Token;
-        await using var control = await TcpTransport.ConnectAsync(device.Address, device.Port, ct);
+        await using var control = await ConnectControlAsync(device, TcpTransport.ConnectAsync, ct, token);
         using var session = new RemotePinSession(control, false, RemotePinCommands.HostIdentifier(), "", "", []);
         await RunPairedAsync(session, device.Identifier, device.Address, ready, deadline, token, quic, pin);
+    }
+
+    internal static async Task<Stream> ConnectControlAsync(PairedRemoteEndpoint device,
+        Func<string, ushort, CancellationToken, Task<Stream>> connect, CancellationToken deadline, CancellationToken caller)
+    {
+        try { return await connect(device.Address, device.Port, deadline); }
+        catch (OperationCanceledException ex) when (deadline.IsCancellationRequested && !caller.IsCancellationRequested)
+        {
+            // TunnelDaemon retries timeouts. Only a caller cancellation should stop the monitor.
+            throw new TimeoutException("RemotePairing control connection timed out.", ex);
+        }
     }
 
     internal static RsdDevice SelectUsb(IEnumerable<RsdDevice> devices, string? udid)
