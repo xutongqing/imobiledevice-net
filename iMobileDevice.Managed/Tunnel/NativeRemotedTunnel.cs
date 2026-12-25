@@ -44,46 +44,78 @@ public static class NativeRemotedTunnel
         }
     }
 
+    private static Task<string> ReadRemotedConnectionsAsync(CancellationToken token) =>
+        ReadAsync("/usr/bin/nettop", token, "-p", "remoted", "-n", "-x", "-L", "1", "-m", "tcp", "-J", "interface,state");
+
+    // An NCM peer can be absent from ndp even while remoted holds its RSD socket.
+    // Require the established remote endpoint and its scope to match this USB interface.
+    internal static IEnumerable<string> ConnectedUsbPeers(string sample, string link)
+    {
+        foreach (string line in sample.Split('\n'))
+        {
+            string[] fields = line.Split(',', StringSplitOptions.TrimEntries);
+            if (fields.Length < 3 || fields[1] != link || fields[2] != "Established") continue;
+            var match = Regex.Match(fields[0], @"^tcp6\s+\S+?<->([a-fA-F0-9:]+)%(\w+)\.58783$");
+            if (match.Success && match.Groups[2].Value == link && IPAddress.TryParse(match.Groups[1].Value, out var ip)
+                && ip.IsIPv6LinkLocal) yield return $"{ip}%{link}";
+        }
+    }
+
     public static async Task<List<RsdDevice>> DiscoverUsbAsync(TimeSpan timeout, CancellationToken token)
     {
         if (!OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("Native discovery requires macOS.");
         var result = new List<RsdDevice>();
         string list = await ReadAsync("/usr/libexec/remotectl", token, "list");
-        string neighbors = await ReadAsync("/usr/sbin/ndp", token, "-an");
+        string? neighbors = null;
+        string? connections = null;
         foreach (Match entry in Regex.Matches(list, @"\b(ncm-\d+)\b"))
         {
             var info = await ReadAsync("/usr/libexec/remotectl", token, "show", entry.Value);
             var iface = Regex.Match(info, @"InterfaceName\s*=>\s*(\w+)").Groups[1].Value;
             var id = Regex.Match(info, @"UniqueDeviceID\s*=>\s*([a-fA-F0-9-]+)").Groups[1].Value;
             if (iface == "" || id == "") continue;
+            bool connected = info.Contains("State: connected", StringComparison.Ordinal);
+            string Property(string key) => Regex.Match(info, key + @"\s*=>\s*(\S+)").Groups[1].Value;
+            RsdDevice FromRemoted(string address) => new(address, 58783, id, Property("ProductType"), Property("OSVersion"));
+
+            if (connected)
+            {
+                try { connections ??= await ReadRemotedConnectionsAsync(token).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception) { connections = ""; }
+                var peers = ConnectedUsbPeers(connections, iface).Distinct().ToArray();
+                // Reopening the active remoted socket can interrupt its exclusive RSD session.
+                if (peers.Length == 1) result.Add(FromRemoted(peers[0]));
+                if (peers.Length != 0) continue;
+            }
+
+            neighbors ??= await ReadAsync("/usr/sbin/ndp", token, "-an").ConfigureAwait(false);
             var candidates = Neighbors(neighbors, iface).Distinct().ToArray();
             foreach (string address in candidates)
             {
-                var device = await ProbeAsync(address, 58783, id, timeout, token);
+                // Only use the system's fallback when the endpoint did not answer,
+                // never after an identity mismatch.
+                var fallback = candidates.Length == 1 && connected ? FromRemoted(address) : null;
+                var device = await ProbeAsync(address, 58783, id, timeout, token, fallback);
                 if (device != null) result.Add(device);
-                else if (candidates.Length == 1 && info.Contains("State: connected", StringComparison.Ordinal))
-                {
-                    // macOS remoted can hold the exclusive connection. Its own peer properties are authoritative.
-                    string Property(string key) => Regex.Match(info, key + @"\s*=>\s*(\S+)").Groups[1].Value;
-                    result.Add(new(address, 58783, id, Property("ProductType"), Property("OSVersion")));
-                }
             }
         }
         return result;
     }
 
-    private static async Task<RsdDevice?> ProbeAsync(string address, ushort port, string udid, TimeSpan timeout, CancellationToken token)
+    private static async Task<RsdDevice?> ProbeAsync(string address, ushort port, string udid, TimeSpan timeout, CancellationToken token,
+        RsdDevice? unavailable = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(timeout);
         try
         {
             await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(address, port, deadline.Token);
-            if (Matches(rsd.UniqueDeviceId, udid)) return new(address, port, rsd.UniqueDeviceId!, rsd.ProductType, rsd.OsVersion);
+            return Matches(rsd.UniqueDeviceId, udid) ? new(address, port, rsd.UniqueDeviceId!, rsd.ProductType, rsd.OsVersion) : null;
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or SocketException or InvalidDataException or System.Threading.Channels.ChannelClosedException) { }
-        return null;
+        token.ThrowIfCancellationRequested();
+        return unavailable;
     }
 
     internal static IEnumerable<ushort> Ports(string sample, IPAddress expected)
@@ -160,7 +192,7 @@ public static class NativeRemotedTunnel
             if (!IPAddress.TryParse(host, out var ip) || ip.AddressFamily != AddressFamily.InterNetworkV6) throw new IOException("Invalid tunnel endpoint.");
             for (int attempt = 0; attempt < 4; attempt++)
             {
-                string rows = await ReadAsync("/usr/bin/nettop", token, "-p", "remoted", "-n", "-x", "-L", "1", "-m", "tcp", "-J", "interface,state").ConfigureAwait(false);
+                string rows = await ReadRemotedConnectionsAsync(token).ConfigureAwait(false);
                 foreach (ushort port in Ports(rows, ip).Distinct())
                     if (await ProbeAsync(host, port, peer.udid, TimeSpan.FromSeconds(2), token).ConfigureAwait(false) != null)
                         return (peer, host, port);

@@ -34,7 +34,7 @@ if (link != null) Console.WriteLine(await link.TextAsync(Token));
 
 ## 配对、隧道和媒体
 
-- macOS 的 `bonjour rsd --native` 读取 USB 接口。`remote browse --native` 和 `remote auxiliary-metadata --native` 通过 Apple 配对服务取数。`remote start-tunnel --native` 持有系统隧道，核对 RSD 的设备标识后才输出地址，退出时释放。原生配对接口使用系统框架和 Xcode Command Line Tools。
+- macOS 的 `bonjour rsd --native` 优先匹配同一 USB 接口上由 `remoted` 建立的 RSD 连接，要求接口、IPv6 作用域及服务端口一致。未找到活动连接时再查询邻居表。发现结果不代表可以同时打开第二条系统连接。`remote browse --native` 和 `remote auxiliary-metadata --native` 通过 Apple 配对服务取数。`remote start-tunnel --native` 持有系统隧道，核对 RSD 的设备标识后才输出地址，退出时释放。原生配对接口使用系统框架和 Xcode Command Line Tools。
 - `lockdown remotepairing --pair` 需要已信任的 USB 连接，可能写入新配对记录。`remote pair` 使用设备显示的 PIN。只有显式指定 `--remote-unlock` 才会额外请求密钥并将其保存在配对记录中。
 - 旧版 USB RSD 可使用 `remote start-tunnel --connection-type usb --protocol quic`，也可以用 `--rsd HOST PORT` 明确指定已发现的 RSD 服务。需要设备提供 RemotePairing 的 XPC 隧道服务且本机保存该设备的配对密钥。此命令不会自动配对。普通 USB 默认走 Lockdown 的 TCP 代理。
 - Wi-Fi 默认使用 TCP。已配对且支持 [RemotePairing QUIC](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/remote/tunnel_service.py) 的设备可指定 `--connection-type wifi --protocol quic`，需要可加载的 [libquiche](https://github.com/cloudflare/quiche) C 接口。本地验证使用 0.30.1。QUIC 控制通道验证已配对的设备，数据通道使用自签名证书。`--quic-peer-sha256` 可指定预先核实的 64 位十六进制证书摘要，省略时只提示摘要。请在可信网络上使用。

@@ -19,6 +19,22 @@ public class NativeAndRelayTests
     }
 
     [Fact]
+    public void NativeUsbDiscoveryOnlyUsesAnEstablishedRsdPeerOnTheSelectedInterface()
+    {
+        const string sample = """
+            tcp6 fe80::1%anri0.41000<->fe80::2%anri0.58783,anri0,Established,
+            tcp6 fe80::1%anri0.41001<->fe80::3%en0.58783,anri0,Established,
+            tcp6 fe80::1%anri0.41002<->fe80::4%anri0.58783,en0,Established,
+            tcp6 fe80::1%anri0.41003<->fe80::5%anri0.58783,anri0,TimeWait,
+            tcp6 fe80::1%anri0.58783<->fe80::6%anri0.41004,anri0,Established,
+            tcp6 fe80::1%anri0.41005<->fd00::7%anri0.58783,anri0,Established,
+            tcp6 fe80::1%anri0.58783<->*.*,anri0,Listen,
+            """;
+        Assert.Equal("fe80::2%anri0", Assert.Single(NativeRemotedTunnel.ConnectedUsbPeers(sample, "anri0")));
+        Assert.Empty(NativeRemotedTunnel.ConnectedUsbPeers(sample, "anri1"));
+    }
+
+    [Fact]
     public void WebsocketOnlyRoutesToPublishedDevices()
     {
         var rows = new Dictionary<string, object[]> { ["abc"] = [new Dictionary<string, object?>
