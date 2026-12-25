@@ -19,7 +19,7 @@ internal static partial class TunnelDaemon
         internal Directory() : base(StringComparer.OrdinalIgnoreCase) { }
     }
 
-    private sealed record Route(string Id, string Host, ushort Port, string? Name, string? Origin,
+    internal sealed record Route(string Id, string Host, ushort Port, string? Name, string? Origin,
         string? Metadata, Func<ushort, CancellationToken, Task<Stream>> Open)
     {
         public object Listing => new Dictionary<string, object?> {

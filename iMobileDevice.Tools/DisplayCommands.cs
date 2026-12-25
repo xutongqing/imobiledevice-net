@@ -38,6 +38,8 @@ internal static class DisplayCommands
         if (args.Has("--audio") && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("VNC audio requires macOS and ffplay.");
         if (web && (targetUdid != null || args.Has("--source") || device!.UsesFrameDisplay))
         {
+            if (args.Has("--ltrp") || args.Has("--rtcp-fb") || settings.ReceiverControl || args.Has("--motion-idr") || args.Has("--compensate"))
+                throw new NotSupportedException("Video feedback, keyframes and compensation require a CoreDevice video stream.");
             if (control || display.HasValue) throw new NotSupportedException("Screen mirroring is view only and uses the built-in display.");
             var options = Options(args);
             if (targetUdid != null)

@@ -27,7 +27,7 @@ internal static partial class TunnelDaemon
         var udid = UsbmuxdClient.NormalizeUdid(args.Value("--udid"));
         bool wifi = args.Toggle("--wifi", connection is "wifi" or "wi-fi");
         bool usb = args.Toggle("--usb", connection == "usb" && !args.Has("--wifi") && !args.Has("--mobdev2"));
-        bool network = connection == "network" && !args.Has("--no-usbmux");
+        bool network = args.Toggle("--usbmux", connection == "network");
         bool mobdev = args.Toggle("--mobdev2", false);
         bool userspace = args.Has("--userspace");
         var upstreams = args.Values("--upstream").Select(Upstream).Distinct().ToArray();
@@ -82,11 +82,10 @@ internal static partial class TunnelDaemon
                     if (sessions.Count >= 16) context.Response.StatusCode = 503;
                     else if (context.Request.Headers["Origin"] != null || context.Request.Headers["Host"] != new Uri(prefix).Authority)
                         context.Response.StatusCode = 403;
-                    else if (context.Request.QueryString["udid"] is string id && routes.TryGetValue(id, out var paths) &&
-                        paths.FirstOrDefault(r => context.Request.QueryString["address"] is not string requested || r.Host == requested) is { } route &&
-                        ushort.TryParse(context.Request.QueryString["port"] ?? route.Port.ToString(), out var target) && target != 0)
+                    else if (Resolve(context.Request.QueryString["udid"], context.Request.QueryString["address"],
+                        context.Request.QueryString["port"], routes) is { } target)
                     {
-                        sessions.Add(BridgeAsync(context, route, target, lifetime.Token));
+                        sessions.Add(BridgeAsync(context, target.Route, target.Port, lifetime.Token));
                         continue;
                     }
                     else context.Response.StatusCode = 404;
@@ -120,15 +119,15 @@ internal static partial class TunnelDaemon
         }
     }
 
-    internal static IPEndPoint? Resolve(string? id, string? address, string? port, IDictionary<string, object[]> listings)
+    internal static (Route Route, ushort Port)? Resolve(string? id, string? address, string? port,
+        IReadOnlyDictionary<string, Route[]> routes)
     {
-        if (string.IsNullOrEmpty(id) || !listings.TryGetValue(id, out var rows)) return null;
-        foreach (var row in rows.OfType<Dictionary<string, object?>>())
+        if (string.IsNullOrEmpty(id) || !routes.TryGetValue(id, out var paths)) return null;
+        foreach (var route in paths)
         {
-            if (row.GetValueOrDefault("tunnel-address") is not string host || !IPAddress.TryParse(host, out var ip)) continue;
-            if (address != null && address != host) continue;
-            if (ushort.TryParse(port ?? row.GetValueOrDefault("tunnel-port")?.ToString(), out var number) && number != 0)
-                return new(ip, number);
+            if (address != null && address != route.Host) continue;
+            if (ushort.TryParse(port ?? route.Port.ToString(), out var number) && number != 0)
+                return (route, number);
         }
         return null;
     }
@@ -227,7 +226,8 @@ internal static partial class TunnelDaemon
                     continue;
                 }
                 var connected = UsbmuxdClient.MatchingDevices(devices, udid, connection)
-                    .ToDictionary(d => d.SerialNumber, StringComparer.OrdinalIgnoreCase);
+                    .GroupBy(d => d.SerialNumber, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.Last(), StringComparer.OrdinalIgnoreCase);
                 foreach (var (id, worker) in workers.ToArray())
                 {
                     if (connected.TryGetValue(id, out var device) && device.DeviceId == worker.DeviceId && !worker.Running.IsCompleted) continue;

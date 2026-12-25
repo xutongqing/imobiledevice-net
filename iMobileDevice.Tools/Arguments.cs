@@ -43,7 +43,7 @@ internal sealed class Arguments
         ["pcap"] = "--out=FILE --count=COUNT --process=PID_OR_NAME --interface=IFACE --rsd=HOST,PORT",
         ["btlogger"] = "OUTPUT --format=FORMAT --rsd=HOST,PORT",
         ["remote start-tunnel"] = "--max-idle-timeout=SECONDS --rsd=HOST,PORT --connection-type=TYPE --protocol=PROTOCOL --quic-peer-sha256=HEX --script-mode --native --no-native",
-        ["remote tunneld"] = "--max-idle-timeout=SECONDS --upstream=URL --userspace --usb --no-usb --wifi --no-wifi --mobdev2 --no-mobdev2 --no-usbmux --daemonize --websocket --connection-type=TYPE --host=HOST --port=PORT --protocol=PROTOCOL --quic-peer-sha256=HEX --usbmux=ENDPOINT",
+        ["remote tunneld"] = "--max-idle-timeout=SECONDS --upstream=URL --userspace --usb --no-usb --wifi --no-wifi --mobdev2 --no-mobdev2 --no-usbmux --usbmux-address=ENDPOINT --daemonize --websocket --connection-type=TYPE --host=HOST --port=PORT --protocol=PROTOCOL --quic-peer-sha256=HEX --usbmux=ENDPOINT",
         ["remote browse"] = "--timeout=SECONDS --native --no-native",
         ["remote delete-pair"] = "UDID",
         ["bonjour rsd"] = "--native --no-native --timeout=SECONDS",
@@ -336,7 +336,6 @@ internal sealed class Arguments
                 "--name" when Command == "diagnostics ioregistry" => "--entry-name",
                 "--ioclass" when Command == "diagnostics ioregistry" => "--entry-class",
                 "-p" when Command == "remote tunneld" => "--protocol",
-                "--usbmux-address" when Command == "remote tunneld" => "--usbmux",
                 "-m" when Command is "crash parse-latest" or "crash pull" or "crash clear" or "syslog live" || Command.EndsWith(" parse-live") => "--match",
                 "-v" when Command.EndsWith(" parse-live") => "--invert-match",
                 "-mi" when Command.EndsWith(" parse-live") => "--match-insensitive",
@@ -383,6 +382,12 @@ internal sealed class Arguments
             };
             if (!allowed.TryGetValue(key, out var form)) throw new ArgumentException($"Unknown option {key} for {Command}.");
             if (!options.TryGetValue(key, out var list)) options[key] = list = [];
+            if (Command == "remote tunneld" && key == "--usbmux" && pair.Length == 1 &&
+                (i + 1 == args.Length || args[i + 1].StartsWith('-')))
+            {
+                flags.Add(key);
+                continue;
+            }
             if (!form.Contains('=')) { if (pair.Length > 1) throw new ArgumentException($"{key} takes no value."); flags.Add(key); continue; }
             string v = pair.Length == 2 ? pair[1] : ++i < args.Length ? args[i] : throw new ArgumentException($"Missing value for {key}.");
             if (key == "--rsd" && !v.Contains(',')) v += "," + (++i < args.Length ? args[i] : throw new ArgumentException("Expected --rsd HOST PORT."));

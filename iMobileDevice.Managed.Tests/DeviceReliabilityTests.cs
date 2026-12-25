@@ -61,6 +61,11 @@ public class DeviceReliabilityTests
         Assert.Equal(1500, QuicPacketStream.IdleMilliseconds(idle));
         var invalid = new Arguments(["remote", "start-tunnel", "--protocol", "quic", "--max-idle-timeout", "NaN"]);
         Assert.Throws<ArgumentException>(() => QuicPacketStream.IdleMilliseconds(invalid));
+        var sources = new Arguments(["remote", "tunneld", "--no-usb", "--usbmux", "--usbmux-address", "localhost:27015"]);
+        Assert.True(sources.Toggle("--usbmux", false));
+        Assert.False(sources.Toggle("--usb", true));
+        Assert.Equal("localhost:27015", sources.Value("--usbmux-address"));
+        Assert.Equal("localhost:27015", new Arguments(["remote", "tunneld", "--usbmux", "localhost:27015"]).Value("--usbmux"));
         var checkout = new Arguments(["diagnostics", "ioregistry", "--plane", "IOService", "--ioclass", "Power", "--name", "Battery"]);
         Assert.Equal("Power", checkout.Value("--entry-class"));
         Assert.Equal("Battery", checkout.Value("--entry-name"));

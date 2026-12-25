@@ -40,7 +40,7 @@ internal static class Program
     private static async Task<int> RunAsync(Arguments args, CancellationToken token)
     {
         string command = args.Command;
-        if (args.Value("--usbmux") is { } address) Environment.SetEnvironmentVariable("USBMUXD_SOCKET_ADDRESS",
+        if ((args.Value("--usbmux-address") ?? args.Value("--usbmux")) is { } address) Environment.SetEnvironmentVariable("USBMUXD_SOCKET_ADDRESS",
             !Path.IsPathRooted(address) && !address.StartsWith("UNIX:", StringComparison.OrdinalIgnoreCase) &&
             !address.StartsWith("TCP:", StringComparison.OrdinalIgnoreCase) && address.Contains(':') ? "TCP:" + address : address);
         if (args.Value("--tunnel") is { } selector)

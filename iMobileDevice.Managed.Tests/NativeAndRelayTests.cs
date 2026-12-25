@@ -37,13 +37,13 @@ public class NativeAndRelayTests
     [Fact]
     public void WebsocketOnlyRoutesToPublishedDevices()
     {
-        var rows = new Dictionary<string, object[]> { ["abc"] = [new Dictionary<string, object?>
-            { ["tunnel-address"] = "fd00::1", ["tunnel-port"] = 42 }] };
+        var rows = new Dictionary<string, TunnelDaemon.Route[]> { ["abc"] =
+            [new("abc", "fd00::1", 42, "test", null, null, (_, _) => throw new NotSupportedException())] };
         Assert.Null(TunnelDaemon.Resolve("other", null, "80", rows));
         Assert.Null(TunnelDaemon.Resolve("abc", "::1", "80", rows));
         Assert.Null(TunnelDaemon.Resolve("abc", null, "65536", rows));
-        Assert.Equal(42, TunnelDaemon.Resolve("abc", null, null, rows)!.Port);
-        Assert.Equal(80, TunnelDaemon.Resolve("abc", null, "80", rows)!.Port);
+        Assert.Equal(42, TunnelDaemon.Resolve("abc", null, null, rows)!.Value.Port);
+        Assert.Equal(80, TunnelDaemon.Resolve("abc", null, "80", rows)!.Value.Port);
     }
 
     [Fact]

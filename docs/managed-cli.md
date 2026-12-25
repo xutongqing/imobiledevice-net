@@ -1,5 +1,7 @@
 # Managed 命令行
 
+[重启重连、隧道选机、日志、崩溃分析和多平台镜像用法](managed-device-reliability.md)
+
 在仓库根目录执行 `dotnet run --project iMobileDevice.Tools -- --help` 查看命令、位置参数和选项。下文用 `imobiledevice` 代指安装后的命令。全局选项 `--udid UDID` 放在命令后。跨平台测试逐行检查[上游基线](managed-parity.md)的命令路径和参数解析。选项、输出格式和平台依赖可能与 Python 工具不同。
 
 录屏、触控、运动状态、实时日志和签名请求的新增参数见[分阶段功能与剩余差距](managed-service-gaps.md)。

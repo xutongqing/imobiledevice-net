@@ -74,6 +74,11 @@ public class TraceExtensionTests
             Word(128, 2); Word(132, 24); Word(136, 152); Word(140, 1); Word(144, 168); Word(148, 24);
             Word(152, 1); Word(156, 0xf); Word(160, 4100); "_demo"u8.CopyTo(bytes.AsSpan(169));
             File.WriteAllBytes(Path.Combine(dir.FullName, "Foo"), bytes);
+            var kernel = new TraceSymbols(Path.Combine(dir.FullName, "Foo"));
+            Assert.Equal("_demo + 6", kernel.ResolveCrash(uuid, 10, null));
+            Assert.Equal("_demo + 6", kernel.ResolveCrash(null, 0, 4106));
+            Assert.Null(kernel.ResolveCrash(Guid.NewGuid(), 10, null));
+            Assert.Null(kernel.ResolveCrash(uuid, 1024, null));
             var symbols = new TraceSymbols(dir.FullName, 0x1000);
             Assert.Equal(("_demo", 6UL), symbols.ResolveLog(uuid, 10));
             Assert.Null(symbols.ResolveLog(uuid, 4));

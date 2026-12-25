@@ -64,6 +64,14 @@ imobiledevice developer core-device screen-capture record wifi.mp4 --connection-
 
 第一条命令只查询开关。如需开启，可在连接 USB 时运行 `imobiledevice lockdown wifi-connections on --udid UDID`。结束后可用 `off` 恢复。投屏自身不会改变同步设置。使用 `--connection-type wifi` 时必须提供设备标识，只允许网络连接，核对 TLS 和设备身份，无法连接时不会改走 USB。SDK 设置 `Transport = MirrorTransport.WiFi`。
 
+## HTTPS 与 CoreDevice 视频
+
+在 `developer core-device display serve-web` 后加 `--https` 可使用当前进程临时生成的自签名证书。浏览器会提示证书未受信任。工具不修改系统信任设置。截图流仍仅允许回环地址，输入控制同样限回环地址。服务端关闭后临时证书失效。
+
+CoreDevice 视频模式可用 `--ltrp` 和 `--rtcp-fb` 请求长期参考帧和 RTCP 反馈，实际由设备协商。Web 端的 `--rctl` 开启逐帧回执及接收反馈，默认关闭。`--motion-idr` 会在持续运动时请求关键帧，`--compensate` 会检测右侧和底部的灰色填充并放大有效画面。两者默认开启，可用 `--no-motion-idr` 和 `--no-compensate` 分别关闭。
+
+VNC 支持 `--decoder auto`、`--decoder av` 和仅限 macOS 的 `--decoder vt`。均通过 FFmpeg 解码，自动模式在 macOS 使用 VideoToolbox，其他平台使用软件解码。SDK 可通过 `DisplayViewerOptions` 配置。以上视频选项不适用于普通截图流。
+
 ## 性能与验证范围
 
 在 iOS 18.7.12 上实测 1242 × 2688。macOS 原生路径 5 秒收到约 150 帧。通过 Mac 上的 TCP 转接验证了 Windows 共用的 USB 通信协议。此路径处理较大的 PNG 时实测约 1.7 帧/秒。拔线后在设置页滑动，两次无线采集约 9.5 和 9.0 帧/秒。画面内容、屏幕状态、主机性能和网络会影响实际速率，不宜据此比较两种连接的带宽。仍需在真实 Windows 电脑上验证 Apple 驱动和相同手机的端到端表现。
