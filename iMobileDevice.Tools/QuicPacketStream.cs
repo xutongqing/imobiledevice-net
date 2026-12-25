@@ -21,20 +21,30 @@ internal sealed class QuicPacketStream : Stream
     private ReadOnlyMemory<byte> current;
     private int closed;
 
-    internal QuicPacketStream(IPEndPoint endpoint, RSA identity, byte[]? peerHash)
+    internal QuicPacketStream(IPEndPoint endpoint, RSA identity, byte[]? peerHash, int idleMilliseconds = 30000)
     {
         if (peerHash is not null and not { Length: 32 }) throw new ArgumentException("Invalid QUIC server certificate SHA-256.");
         worker = Task.Factory.StartNew(() =>
         {
             Exception? error = null;
-            try { Pump(endpoint, identity, peerHash); }
+            try { Pump(endpoint, identity, peerHash, idleMilliseconds); }
             catch (Exception e) { if (!stop.IsCancellationRequested) error = e; }
             finally { inbound.Writer.TryComplete(error); outbound.Writer.TryComplete(error); }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
+    internal static int IdleMilliseconds(Arguments args)
+    {
+        if (args.Value("--max-idle-timeout") is not string value) return 30000;
+        if (!double.TryParse(value, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var seconds) ||
+            !double.IsFinite(seconds) || seconds is < 0.1 or > 86400)
+            throw new ArgumentException("Expected 0.1 to 86400 seconds for --max-idle-timeout.");
+        return (int)Math.Ceiling(seconds * 1000);
+    }
+
     internal static byte[]? ParseProtocol(Arguments args, out bool quic)
     {
+        _ = IdleMilliseconds(args);
         string protocol = (args.Value("--protocol") ?? "tcp").ToLowerInvariant();
         quic = protocol == "quic";
         if (protocol is not ("tcp" or "quic")) throw new NotSupportedException("Expected --protocol tcp or quic.");
@@ -43,7 +53,7 @@ internal sealed class QuicPacketStream : Stream
         return Convert.FromHexString(pin);
     }
 
-    internal static byte[] Configure(nint config, RSA key)
+    internal static byte[] Configure(nint config, RSA key, int idleMilliseconds = 30000)
     {
         var request = new CertificateRequest("CN=RemotePairing", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
         using var certificate = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddDays(1));
@@ -65,7 +75,7 @@ internal sealed class QuicPacketStream : Stream
             throw new IOException("Cannot set RemotePairing ALPN.");
         // RemotePairing uses ephemeral self-signed certificates. Check the certificate pin before sending CDTunnel data.
         quiche_config_verify_peer(config, 0);
-        quiche_config_set_max_idle_timeout(config, 30000);
+        quiche_config_set_max_idle_timeout(config, (ulong)idleMilliseconds);
         quiche_config_set_max_recv_udp_payload_size(config, 1500);
         quiche_config_set_max_send_udp_payload_size(config, 1472);
         quiche_config_set_initial_max_data(config, 1048576);
@@ -88,7 +98,7 @@ internal sealed class QuicPacketStream : Stream
         if (expected == null) Console.Error.WriteLine($"Paired QUIC listener uses a self-signed certificate. SHA-256 {Convert.ToHexString(digest)}");
     }
 
-    private void Pump(IPEndPoint endpoint, RSA identity, byte[]? peerHash)
+    private void Pump(IPEndPoint endpoint, RSA identity, byte[]? peerHash, int idleMilliseconds)
     {
         using var socket = new Socket(endpoint.AddressFamily, SocketType.Dgram, ProtocolType.Udp);
         socket.Connect(endpoint);
@@ -100,7 +110,7 @@ internal sealed class QuicPacketStream : Stream
         var outputInfo = Marshal.AllocHGlobal(512);
         try
         {
-            Configure(config, identity);
+            Configure(config, identity, idleMilliseconds);
             var id = RandomNumberGenerator.GetBytes(16);
             connection = quiche_connect(0, id, 16, local.Value, local.Length, remote.Value, remote.Length, config);
             if (connection == 0) throw new IOException("Could not initialize QUIC.");
@@ -146,7 +156,7 @@ internal sealed class QuicPacketStream : Stream
                         if (length < 0) throw new IOException($"QUIC DATAGRAM read failed ({length}).");
                         if (received && ValidPacket(data.AsSpan(0, length))) inbound.Writer.TryWrite(data[..length]);
                     }
-                    if (Environment.TickCount64 - ping > 10000) { quiche_conn_send_ack_eliciting(connection); ping = Environment.TickCount64; }
+                    if (Environment.TickCount64 - ping >= idleMilliseconds / 3) { quiche_conn_send_ack_eliciting(connection); ping = Environment.TickCount64; }
                 }
                 while (true)
                 {

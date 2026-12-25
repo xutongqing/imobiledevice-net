@@ -94,6 +94,43 @@ public sealed class UsbmuxdClient
         return devices.Where(device => device.ConnectionType == connectionType).ToArray();
     }
 
+    /// <summary>Wait for a fresh attachment on the original transport and a responsive lockdown service.</summary>
+    public async Task<UsbmuxdDeviceInfo> WaitForReconnectAsync(UsbmuxdDeviceInfo previous, TimeSpan timeout,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(previous);
+        ArgumentException.ThrowIfNullOrWhiteSpace(previous.SerialNumber);
+        if (timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        deadline.CancelAfter(timeout);
+        var ct = deadline.Token;
+        bool detached = false;
+        try
+        {
+            while (true)
+            {
+                ct.ThrowIfCancellationRequested();
+                try
+                {
+                    var device = await SelectDeviceAsync(previous.SerialNumber, previous.ConnectionType, ct).ConfigureAwait(false);
+                    if (device == null) detached = true;
+                    else if (detached || device.DeviceId != previous.DeviceId)
+                    {
+                        await using var client = await LockdownClient.ConnectAsync(this, device, handshake: false, cancellationToken: ct).ConfigureAwait(false);
+                        if (await client.QueryTypeAsync(ct).ConfigureAwait(false) == "com.apple.mobile.lockdown")
+                            return device;
+                    }
+                }
+                catch (Exception e) when (e is SocketException or IOException or UsbmuxdException or LockdownException) { }
+                await Task.Delay(500, ct).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new TimeoutException("Device restart requested, but the original device did not reconnect before timeout.");
+        }
+    }
+
     /// <summary>Finds a matching route. USB is preferred, followed by the last matching route in daemon order.</summary>
     public async Task<UsbmuxdDeviceInfo?> SelectDeviceAsync(string? udid = null,
         UsbmuxdConnectionType? connectionType = null, CancellationToken cancellationToken = default)

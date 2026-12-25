@@ -25,7 +25,7 @@ internal static class ServiceCommands
             case "diagnostics shutdown": await d.ShutdownAsync(wait, pass, token); break;
             case "diagnostics sleep": await d.SleepAsync(token); break;
             case "diagnostics info": Print(await d.QueryDiagnosticsAsync(a.Optional ?? "All", token)); break;
-            case "diagnostics ioregistry": Print(await d.QueryIoRegistryAsync(a.Value("--entry-name"), a.Value("--entry-class"), token)); break;
+            case "diagnostics ioregistry": Print(await d.QueryIoRegistryAsync(a.Value("--plane"), a.Value("--entry-name"), a.Value("--entry-class"), token)); break;
             case "diagnostics mg": Print(await d.QueryMobileGestaltAsync(a.Positionals, token)); break;
             case "diagnostics battery single": Print((await d.GetBatteryInfoAsync(token)).RawProperties); break;
             case "diagnostics battery wifi":
@@ -175,7 +175,10 @@ internal static class ServiceCommands
             case "syslog live":
                 string format = a.Value("--format") ?? "text";
                 if (format is not ("text" or "json" or "jsonl")) throw new ArgumentException("Expected text or json.");
-                var options = new OsTraceStreamOptions { Pid = a.Has("--pid") ? a.Number("--pid", 0) : null };
+                bool activities = a.Has("--activities");
+                string? startAfter = a.Value("--start-after");
+                if (a.Optional != null && a.Has("--out")) throw new ArgumentException("Specify only one output file.");
+                var options = new OsTraceStreamOptions { MessageFilter = activities ? 5u : 4u, Pid = a.Has("--pid") ? a.Number("--pid", 0) : null };
                 var symbolDirectory = a.Value("--symbols");
                 if (symbolDirectory == null && a.Has("--symbolicate"))
                 {
@@ -193,15 +196,21 @@ internal static class ServiceCommands
                 bool showOffset = a.Has("--image-offset") || a.Has("--symbolicate") || symbols != null;
                 var matches = TraceProfileCommands.LineFilter(a);
                 bool Excluded(string key, string value) => a.Has(key) && !a.Values(key).Contains(value);
-                await using (var file = a.Optional is { } output ? new StreamWriter(output) { AutoFlush = true } : null)
+                await using (var file = (a.Optional ?? a.Value("--out")) is { } output ? new StreamWriter(output) { AutoFlush = true } : null)
                 await foreach (var e in trace.WatchSyslogAsync(options, token))
                 {
+                    if (e.IsActivity && !activities) continue;
                     if (Excluded("--process-name", e.ProcessName) || Excluded("--subsystem", e.Subsystem) || Excluded("--category", e.Category) ||
                         (a.Has("--no-debug") && e.Level == OsTraceLogLevel.Debug) || (a.Has("--no-info") && e.Level == OsTraceLogLevel.Info)) continue;
                     var symbol = symbols?.ResolveLog(e.ImageUuid, e.ImageOffset);
                     string location = symbol is { } resolved ? $" {e.ImageName} {resolved.Name}+0x{resolved.Offset:x}"
                         : showOffset ? $" {e.ImageName}+0x{e.ImageOffset:x}" : "";
-                    var line = $"{e.Timestamp:O} {e.ProcessName}[{e.Pid}] {e.Level}{location} {e.Subsystem}:{e.Category} {e.Message}";
+                    var label = a.Has("--label") && e.Subsystem.Length > 0 ? $" {e.Subsystem}:{e.Category}" : "";
+                    var activity = activities ? $" [activity 0x{e.ActivityId:x}]" : "";
+                    var level = e.IsActivity ? e.RecordType.ToString() : e.Level.ToString();
+                    var line = $"{e.Timestamp:O} {e.ProcessName}[{e.Pid}] {level}{location}{label} {e.Message}{activity}";
+                    if (startAfter != null && !line.Contains(startAfter, StringComparison.Ordinal)) continue;
+                    startAfter = null;
                     if (!matches(line)) continue;
                     if (format != "text")
                     {

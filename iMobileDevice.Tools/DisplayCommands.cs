@@ -10,6 +10,22 @@ internal static class DisplayCommands
         string host = args.Value("--bind") ?? "127.0.0.1";
         var address = host == "localhost" ? IPAddress.Loopback : IPAddress.Parse(host);
         bool web = args.Command.EndsWith(" serve-web");
+        var settings = new DisplayViewerOptions
+        {
+            Https = args.Has("--https"),
+            Stream = new DisplayStreamOptions(args.Has("--rtcp-fb"), args.Has("--ltrp")),
+            ReceiverControl = args.Toggle("--rctl", false),
+            MotionKeyFrames = web && args.Toggle("--motion-idr", true),
+            Compensate = args.Toggle("--compensate", true),
+            Decoder = args.Value("--decoder") switch
+            {
+                null or "auto" => MirrorDecoder.Auto,
+                "av" => MirrorDecoder.Av,
+                "vt" when OperatingSystem.IsMacOS() => MirrorDecoder.VideoToolbox,
+                "vt" => throw new PlatformNotSupportedException("VideoToolbox requires macOS."),
+                _ => throw new ArgumentException("Choose --decoder auto, av or vt.")
+            }
+        };
         int port = args.Number(web ? "--http-port" : "--port", web ? 8080 : 5901);
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException("--port");
         long? display = args.Value("--display-id") is string id ? long.Parse(id, System.Globalization.CultureInfo.InvariantCulture) : null;
@@ -26,21 +42,21 @@ internal static class DisplayCommands
             var options = Options(args);
             if (targetUdid != null)
             {
-                await DisplayMirror.ServeScreenAsync(address, port, password, targetUdid, options, token, Console.Error.WriteLine);
+                await DisplayMirror.ServeScreenAsync(address, port, password, targetUdid, options, token, Console.Error.WriteLine, settings);
             }
             else
             {
                 if (options.Backend == MirrorBackend.Native) throw new ArgumentException("Native capture requires direct USB.");
                 var capture = ScreenCaptureSources.Instruments(device!.Discovery, options.MaxFramesPerSecond);
-                await DisplayMirror.ServeFramesAsync(address, port, password, capture, token, Console.Error.WriteLine);
+                await DisplayMirror.ServeFramesAsync(address, port, password, capture, token, Console.Error.WriteLine, settings: settings);
             }
             return;
         }
         ArgumentNullException.ThrowIfNull(device);
         if (web) await DisplayMirror.ServeWebAsync(address, port, password, device, display, control, token,
-            OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency, Console.Error.WriteLine);
+            OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency, Console.Error.WriteLine, settings);
         else await DisplayMirror.ServeVncAsync(address, port, password, device, display, control, token,
-            args.Has("--audio"), clipboard, lowLatency, Console.Error.WriteLine);
+            args.Has("--audio"), clipboard, lowLatency, Console.Error.WriteLine, settings);
     }
 
     internal static bool IsHostCapture(Arguments args) =>

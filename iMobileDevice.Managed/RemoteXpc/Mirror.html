@@ -10,7 +10,7 @@ header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 18px
 strong{margin-right:auto}
 #state{color:#acc1c7;font-size:13px}
 main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
-img{max-width:100%;max-height:100%;user-select:none;-webkit-user-select:none;touch-action:none}
+img,canvas{max-width:100%;max-height:100%;user-select:none;-webkit-user-select:none;touch-action:none}
 button{background:#31393e;color:inherit;border:1px solid #505a61;border-radius:6px;padding:6px 10px;cursor:pointer}
 button:disabled{opacity:.5;cursor:default}
 button:not(:disabled):hover{background:#414a50}
@@ -21,6 +21,57 @@ button:not(:disabled):hover{background:#414a50}
 <main><img id="screen" draggable="false" alt="Connecting to the device"></main>
 <script>
 const display=document.getElementById('screen'), state=document.getElementById('state');
+// A moving CoreDevice stream may briefly pad a smaller picture with
+// uniform grey on the right and bottom. Require two matching edges with
+// the source aspect ratio before stretching. Keep the image as the input target.
+const compensate=__COMPENSATE__;
+let crop=1;
+function paint(ctx,x,y,w,h){
+  ctx.drawImage(display,0,0,Math.round(display.naturalWidth*crop),Math.round(display.naturalHeight*crop),x,y,w,h);
+}
+function activeRatio(pixels,size){
+  const grey=pixels[pixels.length-4];
+  if(grey<80||grey>180)return 1;
+  function uniform(row,col){
+    const i=(row*size+col)*4;
+    return Math.abs(pixels[i]-grey)<7&&Math.abs(pixels[i+1]-grey)<7&&Math.abs(pixels[i+2]-grey)<7;
+  }
+  let right=size,bottom=size;
+  for(let i=size-1;i>=size*.3;i--){
+    let row=true,col=true;
+    for(let j=0;j<size;j++){row&&=uniform(i,j);col&&=uniform(j,i)}
+    if(col&&right===i+1)right=i;
+    if(row&&bottom===i+1)bottom=i;
+    if(!row&&!col)break;
+  }
+  const edge=Math.max(right,bottom);
+  return Math.abs(right-bottom)<=2&&edge<size-2&&edge>size*.31?(edge+0.5)/size:1;
+}
+if(compensate){
+  const sample=document.createElement('canvas'),overlay=document.createElement('canvas');
+  sample.width=sample.height=96;
+  const probe=sample.getContext('2d',{willReadFrequently:true}),output=overlay.getContext('2d');
+  display.parentNode.style.position='relative';
+  overlay.style.cssText='position:absolute;pointer-events:none';
+  overlay.hidden=true;display.after(overlay);
+  let last=0;
+  function correct(now){
+    if(display.naturalWidth&&now-last>=100){
+      probe.drawImage(display,0,0,96,96);
+      crop=activeRatio(probe.getImageData(0,0,96,96).data,96);
+      overlay.hidden=crop===1;
+      last=now;
+    }
+    if(!overlay.hidden){
+      if(overlay.width!==display.naturalWidth||overlay.height!==display.naturalHeight){
+        overlay.width=display.naturalWidth;overlay.height=display.naturalHeight;
+      }
+      paint(output,0,0,overlay.width,overlay.height);
+    }
+    requestAnimationFrame(correct);
+  }
+  requestAnimationFrame(correct);
+}
 const ticket="__TICKET__";
 display.src='/stream.mjpg'+(ticket?'?viewer='+ticket:'');
 document.getElementById('full').onclick=()=>display.requestFullscreen?.();
@@ -37,7 +88,7 @@ function save(blob,extension){
 function canvas(){
   const c=document.createElement('canvas');
   c.width=display.naturalWidth;c.height=display.naturalHeight;
-  c.getContext('2d').drawImage(display,0,0);
+  paint(c.getContext('2d'),0,0,c.width,c.height);
   return c;
 }
 const canRecord=!!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream);
@@ -84,7 +135,7 @@ record.onclick=()=>{
       const ratio=Math.min(c.width/display.naturalWidth,c.height/display.naturalHeight);
       const w=display.naturalWidth*ratio,h=display.naturalHeight*ratio;
       ctx.fillRect(0,0,c.width,c.height);
-      ctx.drawImage(display,(c.width-w)/2,(c.height-h)/2,w,h);
+      paint(ctx,(c.width-w)/2,(c.height-h)/2,w,h);
       record.textContent='Stop '+seconds+'s';
     },1000/30);
   }catch{

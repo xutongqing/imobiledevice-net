@@ -192,8 +192,10 @@ public sealed class ScreenMirrorTests
         Assert.Equal(new[] { 1, 2, 3 }, seen);
     }
 
-    [Fact]
-    public async Task AuthenticatedWebPreviewHoldsOneReaderAndReleasesOnCancellation()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AuthenticatedWebPreviewHoldsOneReaderAndReleasesOnCancellation(bool https)
     {
         using var reserve = new TcpListener(IPAddress.Loopback, 0);
         reserve.Start();
@@ -207,11 +209,14 @@ public sealed class ScreenMirrorTests
         {
             Interlocked.Increment(ref captures);
             await StillAsync(publish, token);
-        }, ct, null);
+        }, ct, null, settings: new DisplayViewerOptions { Https = https });
         try
         {
-            using var http = new HttpClient(new HttpClientHandler { UseProxy = false })
-                { BaseAddress = new Uri($"http://127.0.0.1:{port}/") };
+            var handler = new HttpClientHandler { UseProxy = false };
+            if (https) handler.ServerCertificateCustomValidationCallback = (req, cert, chain, errors) =>
+                req.RequestUri!.IsLoopback && cert?.Subject == "CN=localhost";
+            using var http = new HttpClient(handler)
+                { BaseAddress = new Uri($"{(https ? "https" : "http")}://127.0.0.1:{port}/") };
             using var denied = await http.GetAsync("stream.mjpg", ct);
             Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
             Assert.Equal(0, captures);
@@ -221,6 +226,7 @@ public sealed class ScreenMirrorTests
             Assert.Contains("snapshot", page);
             Assert.Contains("MediaRecorder", page);
             Assert.DoesNotContain("__CONTROL__", page);
+            Assert.DoesNotContain("__COMPENSATE__", page);
             using var response = await http.GetAsync("stream.mjpg", HttpCompletionOption.ResponseHeadersRead, ct);
             Assert.True(response.Headers.CacheControl?.NoStore);
             Assert.Equal("multipart/x-mixed-replace", response.Content.Headers.ContentType?.MediaType);

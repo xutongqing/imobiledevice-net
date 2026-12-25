@@ -33,7 +33,11 @@ internal static class FileCommands
         switch (a.Command)
         {
             case "afc ls" or "crash ls":
-                var options = new AfcListOptions { MaxDepth = a.Number("--depth", a.Has("--recursive") ? -1 : 1) };
+                var options = new AfcListOptions
+                {
+                    MaxDepth = a.Number("--depth", a.Has("--recursive") ? -1 : 1),
+                    OnEntryError = (path, code) => Console.Error.WriteLine($"AFC {code}: {path}")
+                };
                 await foreach (var entry in afc.EnumerateDirectoryAsync(a.Optional ?? "/", options, token))
                     Console.WriteLine(entry.Path);
                 return;
@@ -51,7 +55,8 @@ internal static class FileCommands
         PrintResult(result);
     }
 
-    private static AfcPullOptions PullOptions(Arguments a) => new() { IgnoreErrors = a.Has("--ignore-errors") };
+    private static AfcPullOptions PullOptions(Arguments a, Predicate<string>? filter = null) =>
+        new() { IgnoreErrors = a.Has("--ignore-errors"), FileFilter = filter };
 
     private static void PrintResult(AfcTransferResult result) => Program.Json(new
     {
@@ -89,21 +94,34 @@ internal static class FileCommands
         var patterns = a.Values("--match").Select(p => new Regex(p, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
             .Concat(a.Values("--match-insensitive").Select(p => new Regex(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))).ToArray();
         bool Matches(string name) => patterns.All(p => p.IsMatch(name));
+        async Task PrintReportAsync(string path)
+        {
+            var report = await crash.ParseReportAsync(path, token);
+            if (!new[] { "--process", "--running", "--all", "--symbols", "--kernelcache", "--kernel-signatures", "--symbol-server" }.Any(a.Has))
+            {
+                Program.Json(report);
+                return;
+            }
+            var analysis = CrashAnalysis.Parse(report, a.Values("--process"), a.Has("--running"), a.Has("--all"));
+            Program.Json(await analysis.SymbolicateAsync(a.Value("--symbols"), a.Value("--kernelcache"), a.Value("--kernel-signatures"),
+                a.Value("--symbol-server") is string url ? new Uri(url) : null, token));
+        }
         switch (a.Command)
         {
             case "crash ls": await TransferAsync(a, crash.Afc, 0, false, token); break;
-            case "crash parse": Program.Json(await crash.ParseReportAsync(a[0], token)); break;
+            case "crash parse": await PrintReportAsync(a[0]); break;
             case "crash parse-latest":
                 int count = a.Number("--count", 1);
                 if (count < 1) throw new ArgumentOutOfRangeException("--count");
                 var latest = (await crash.ListAsync(a.Optional ?? "/", true, token))
                     .Where(e => e.IsRegularFile && CrashReportsClient.IsCrashReportFile(e.Name) && Matches(e.Name))
                     .OrderByDescending(e => e.Info.ModifyTime).ThenByDescending(e => e.Path, StringComparer.Ordinal).Take(count);
-                foreach (var entry in latest) Program.Json(await crash.ParseReportAsync(entry.Path, token));
+                foreach (var entry in latest) await PrintReportAsync(entry.Path);
                 break;
             case "crash pull":
+                if (a.Values("--match").Any(string.IsNullOrWhiteSpace)) throw new ArgumentException("Empty crash filter.");
                 Directory.CreateDirectory(a[0]);
-                var result = await crash.PullAsync(a.Positionals.ElementAtOrDefault(1) ?? "/", a[0], PullOptions(a), cancellationToken: token);
+                var result = await crash.PullAsync(a.Positionals.ElementAtOrDefault(1) ?? "/", a[0], PullOptions(a, Matches), cancellationToken: token);
                 PrintResult(result);
                 if (a.Has("--erase") && !result.HasFailures)
                     foreach (var file in result.CompletedFiles)

@@ -114,6 +114,8 @@ public class P2RemainingServicesTests
             "6c6f636174696f6e6400434c3a20496e636f6d696e67206d65737361676500");
         var entry = OsTraceClient.ParseLogPacket(record);
         Assert.Equal(245u, entry.Pid);
+        Assert.True(entry.IsActivity);
+        Assert.Equal(0x85c68u, entry.ImageOffset);
         Assert.Equal(0x5084UL, entry.ThreadId64);
         Assert.Equal(0xa1b6dafc4UL, entry.MachTimestamp);
         Assert.Equal("/usr/libexec/locationd", entry.ImagePath);

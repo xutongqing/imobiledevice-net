@@ -7,8 +7,8 @@ internal sealed class Arguments
     {
         ["developer core-device display start-video-stream"] = "OUTPUT --display-id=ID --duration=SECONDS --port=PORT --rsd=HOST,PORT",
         ["developer core-device display start-audio-stream"] = "OUTPUT --duration=SECONDS --port=PORT --rsd=HOST,PORT",
-        ["developer core-device display serve-web"] = "--connection-type=TYPE --source=SOURCE --fps=FPS --low-latency --control --bind=ADDRESS --http-port=PORT --password=PASSWORD --display-id=ID --no-audio --rsd=HOST,PORT",
-        ["developer core-device display serve-vnc"] = "--low-latency --share-clipboard --audio --control --bind=ADDRESS --port=PORT --password=PASSWORD --display-id=ID --rsd=HOST,PORT",
+        ["developer core-device display serve-web"] = "--https --ltrp --rtcp-fb --rctl --no-rctl --motion-idr --no-motion-idr --compensate --no-compensate --connection-type=TYPE --source=SOURCE --fps=FPS --low-latency --control --bind=ADDRESS --http-port=PORT --password=PASSWORD --display-id=ID --no-audio --rsd=HOST,PORT",
+        ["developer core-device display serve-vnc"] = "--decoder=DECODER --ltrp --rtcp-fb --low-latency --share-clipboard --audio --control --bind=ADDRESS --port=PORT --password=PASSWORD --display-id=ID --rsd=HOST,PORT",
         ["developer dvt core-profile-session events"] = "[PATTERN] --bsc --dyld --class-filters=CLASS --subclass-filters=SUBCLASS --syscall=NAME --event=NAME --fs --net --proc --io --mem --signal --cred --sync --mach --xpc --dispatch --runloop",
         ["developer dvt core-profile-session live"] = "--count=N --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --tid=TID --timestamp --no-timestamp --event-name --no-event-name --func-qual --no-func-qual --show-tid --no-show-tid --process-name --no-process-name --args --no-args --rsd=HOST,PORT",
         ["developer dvt core-profile-session save"] = "OUTPUT --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --rsd=HOST,PORT",
@@ -42,8 +42,8 @@ internal sealed class Arguments
         ["amfi enable-developer-mode"] = "--enable-post-restart --no-enable-post-restart --reconnect-timeout=SECONDS",
         ["pcap"] = "--out=FILE --count=COUNT --process=PID_OR_NAME --interface=IFACE --rsd=HOST,PORT",
         ["btlogger"] = "OUTPUT --format=FORMAT --rsd=HOST,PORT",
-        ["remote start-tunnel"] = "--rsd=HOST,PORT --connection-type=TYPE --protocol=PROTOCOL --quic-peer-sha256=HEX --script-mode --native --no-native",
-        ["remote tunneld"] = "--daemonize --websocket --connection-type=TYPE --host=HOST --port=PORT --protocol=PROTOCOL --quic-peer-sha256=HEX --usbmux=ENDPOINT",
+        ["remote start-tunnel"] = "--max-idle-timeout=SECONDS --rsd=HOST,PORT --connection-type=TYPE --protocol=PROTOCOL --quic-peer-sha256=HEX --script-mode --native --no-native",
+        ["remote tunneld"] = "--max-idle-timeout=SECONDS --upstream=URL --userspace --usb --no-usb --wifi --no-wifi --mobdev2 --no-mobdev2 --no-usbmux --daemonize --websocket --connection-type=TYPE --host=HOST --port=PORT --protocol=PROTOCOL --quic-peer-sha256=HEX --usbmux=ENDPOINT",
         ["remote browse"] = "--timeout=SECONDS --native --no-native",
         ["remote delete-pair"] = "UDID",
         ["bonjour rsd"] = "--native --no-native --timeout=SECONDS",
@@ -247,22 +247,22 @@ internal sealed class Arguments
         ["backup2 encryption"] = "[on|off] [PASSWORD]",
         ["backup2 change-password"] = "OLD_PASSWORD NEW_PASSWORD",
         ["crash clear"] = "[REMOTE] --flush --match=REGEX",
-        ["crash parse"] = "REMOTE",
-        ["crash parse-latest"] = "[REMOTE] --match=REGEX --match-insensitive=REGEX --count=N",
-        ["crash pull"] = "OUT [REMOTE] --ignore-errors --erase",
+        ["crash parse"] = "REMOTE --symbols=DIR --process=NAME_OR_PID --running --all --kernelcache=FILE --kernel-signatures=DIR --symbol-server=URL",
+        ["crash parse-latest"] = "[REMOTE] --symbols=DIR --process=NAME_OR_PID --running --all --kernelcache=FILE --kernel-signatures=DIR --symbol-server=URL --match=REGEX --match-insensitive=REGEX --count=N",
+        ["crash pull"] = "OUT [REMOTE] --match=REGEX --ignore-errors --erase",
         ["crash ls"] = "[REMOTE] --depth=N",
         ["crash flush"] = "",
         ["developer dvt proclist"] = "--rsd=HOST,PORT",
-        ["diagnostics restart"] = "--wait-for-disconnect --display-pass",
+        ["diagnostics restart"] = "--reconnect --timeout=SECONDS --wait-for-disconnect --display-pass",
         ["diagnostics shutdown"] = "--wait-for-disconnect --display-pass",
         ["diagnostics sleep"] = "",
         ["diagnostics info"] = "[TYPE]",
-        ["diagnostics ioregistry"] = "--entry-name=NAME --entry-class=CLASS",
+        ["diagnostics ioregistry"] = "--plane=PLANE --entry-name=NAME --entry-class=CLASS",
         ["diagnostics mg"] = "KEY...",
         ["diagnostics battery single"] = "",
         ["diagnostics battery wifi"] = "",
-        ["lockdown info"] = "",
-        ["lockdown get"] = "[DOMAIN] [KEY] --domain=DOMAIN --key=KEY",
+        ["lockdown info"] = "--rsd=HOST,PORT",
+        ["lockdown get"] = "--rsd=HOST,PORT [DOMAIN] [KEY] --domain=DOMAIN --key=KEY",
         ["lockdown pair"] = "--timeout=SECONDS",
         ["notification post"] = "NAME... --insecure --remotexpc --rsd=HOST,PORT",
         ["notification observe"] = "NAME... --insecure --remotexpc --rsd=HOST,PORT",
@@ -295,7 +295,7 @@ internal sealed class Arguments
         ["springboard state get"] = "",
         ["syslog sandbox"] = "--format=FORMAT --pid=PID --process-name=NAME",
         ["syslog live-old"] = "",
-        ["syslog live"] = "[OUT] --image-offset --symbolicate --symbols=DIR --pid=PID --process-name=NAME --match=TEXT --invert-match=TEXT --match-insensitive=TEXT --invert-match-insensitive=TEXT --regex=PATTERN --insensitive-regex=PATTERN --subsystem=NAME --category=NAME --no-debug --no-info --format=FORMAT",
+        ["syslog live"] = "[OUT] --out=FILE --activities --label --start-after=TEXT --image-offset --symbolicate --symbols=DIR --pid=PID --process-name=NAME --match=TEXT --invert-match=TEXT --match-insensitive=TEXT --invert-match-insensitive=TEXT --regex=PATTERN --insensitive-regex=PATTERN --subsystem=NAME --category=NAME --no-debug --no-info --format=FORMAT",
         ["syslog collect"] = "OUT --size-limit=BYTES --age-limit=SECONDS --start-time=UNIX",
         ["usbmux list"] = "--usbmux=ENDPOINT --usb --network",
         ["amfi trust-app-signer"] = "PROFILE_UUID",
@@ -322,6 +322,7 @@ internal sealed class Arguments
             ?? throw new ArgumentException("Unknown command. Use --help for the command list.");
         var spec = Commands[Command].Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var allowed = spec.Where(s => s.StartsWith("--")).Append("--udid=UDID").ToDictionary(s => s.Split('=')[0]);
+        if (allowed.ContainsKey("--rsd")) allowed.Add("--tunnel", "--tunnel=SELECTOR");
         bool literal = false;
         for (int i = Command.Split(' ').Length; i < args.Length; i++)
         {
@@ -332,9 +333,11 @@ internal sealed class Arguments
             string key = pair[0] switch
             {
                 "-i" when Command is "restore tss" or "restore preflight-requests" or "restore ramdisk" or "restore update" => "--ipsw",
+                "--name" when Command == "diagnostics ioregistry" => "--entry-name",
+                "--ioclass" when Command == "diagnostics ioregistry" => "--entry-class",
                 "-p" when Command == "remote tunneld" => "--protocol",
                 "--usbmux-address" when Command == "remote tunneld" => "--usbmux",
-                "-m" when Command is "crash parse-latest" or "crash clear" or "syslog live" || Command.EndsWith(" parse-live") => "--match",
+                "-m" when Command is "crash parse-latest" or "crash pull" or "crash clear" or "syslog live" || Command.EndsWith(" parse-live") => "--match",
                 "-v" when Command.EndsWith(" parse-live") => "--invert-match",
                 "-mi" when Command.EndsWith(" parse-live") => "--match-insensitive",
                 "-vi" when Command.EndsWith(" parse-live") => "--invert-match-insensitive",
@@ -363,6 +366,10 @@ internal sealed class Arguments
                 "-f" => "--filter",
                 "-u" when Command == "usbmux list" => "--usb",
                 "-n" when Command == "usbmux list" => "--network",
+                "-p" when Command is "crash parse" or "crash parse-latest" => "--process",
+                "-r" when Command is "crash parse" or "crash parse-latest" => "--running",
+                "-a" when Command is "crash parse" or "crash parse-latest" => "--all",
+                "-r" when Command == "diagnostics restart" => "--reconnect",
                 "-r" when Command is "afc ls" or "developer dvt ls" => "--recursive",
                 "-r" when Command == "crash watch" => "--raw",
                 "-e" when Command == "crash sysdiagnose" => "--erase",
@@ -381,6 +388,11 @@ internal sealed class Arguments
             if (key == "--rsd" && !v.Contains(',')) v += "," + (++i < args.Length ? args[i] : throw new ArgumentException("Expected --rsd HOST PORT."));
             list.Add(v);
         }
+        if (Has("--max-idle-timeout") && (Has("--native") || !string.Equals(Value("--protocol"), "quic", StringComparison.OrdinalIgnoreCase)))
+            throw new ArgumentException("--max-idle-timeout requires --protocol quic.");
+        if (Has("--tunnel") && (Has("--rsd") || Has("--native") || Has("--connection-type") ||
+            Values("--tunnel").Length != 1 || Values("--udid").Length > 1))
+            throw new ArgumentException("Specify a single --tunnel without --native, --rsd or --connection-type.");
         var parameters = spec.Where(s => !s.StartsWith("--")).ToArray();
         if (positional.Count < parameters.Count(p => !p.StartsWith('[')) || (positional.Count > parameters.Length && parameters.LastOrDefault()?.TrimEnd(']').EndsWith("...", StringComparison.Ordinal) != true))
             throw new ArgumentException($"Usage: {Command} {Commands[Command]}");

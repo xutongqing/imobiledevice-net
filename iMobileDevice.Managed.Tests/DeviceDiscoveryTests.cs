@@ -19,6 +19,27 @@ public partial class DeviceDiscoveryTests
     };
 
     [Fact]
+    public async Task ReconnectRequiresDetachmentOrNewIdOnTheOriginalRoute()
+    {
+        await WithDaemonAsync(async (listener, ct) =>
+        {
+            await ListAsync(listener, new PlistArray { Route(3, "ab-cd", "USB") }, ct);
+            await ListAsync(listener, new PlistArray { Route(2, "ABCD", "Network"), Route(1, "other", "USB") }, ct);
+            await ListAsync(listener, new PlistArray { Route(3, "ABCD", "USB") }, ct);
+            using var socket = await listener.AcceptTcpClientAsync(ct);
+            var connect = await ExchangeAsync(socket, true, "Connect", Result(0), ct);
+            Assert.Equal(3L, connect.GetInt64("DeviceID"));
+            await ExchangeAsync(socket, false, "QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" }, ct);
+        }, async (mux, ct) =>
+        {
+            var before = new UsbmuxdDeviceInfo(3, "ab-cd", 1, UsbmuxdConnectionType.Usb);
+            var device = await mux.WaitForReconnectAsync(before, TimeSpan.FromSeconds(5), ct);
+            Assert.Equal("ABCD", device.SerialNumber);
+            Assert.Equal(UsbmuxdConnectionType.Usb, device.ConnectionType);
+        });
+    }
+
+    [Fact]
     public async Task SelectsOnlyMatchingRouteAndConnectsToItsDeviceId()
     {
         var devices = new PlistArray { Route(1, "AB-CD", "Network"), Route(2, "DIFFERENT", "USB"), Route(3, "AB-CD", "USB") };

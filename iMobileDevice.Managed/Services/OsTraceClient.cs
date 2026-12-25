@@ -28,6 +28,15 @@ public sealed record OsTraceProcessInfo(
     string ProcessName,
     PlistDictionary RawProperties);
 
+public enum OsTraceRecordType : uint
+{
+    ActivityCreate = 2,
+    Trace = 4,
+    Log = 8,
+    ActivityUserAction = 16,
+    ActivityTransition = 32,
+}
+
 /// <summary>
 /// A decoded unified logging entry streamed from <c>com.apple.os_trace_relay</c> <c>StartActivity</c>.
 /// </summary>
@@ -49,6 +58,8 @@ public sealed record OsTraceLogEntry(
     string Subsystem,
     string Category)
 {
+    public OsTraceRecordType RecordType { get; init; } = OsTraceRecordType.Log;
+    public bool IsActivity => RecordType is OsTraceRecordType.ActivityCreate or OsTraceRecordType.ActivityTransition or OsTraceRecordType.ActivityUserAction;
     public ulong ThreadId64 { get; init; } = ThreadId;
     public ulong MachTimestamp { get; init; }
     public uint ImageOffset { get; init; }
@@ -364,9 +375,29 @@ public sealed class OsTraceClient : IAsyncDisposable
         ulong threadId = BinaryPrimitives.ReadUInt64LittleEndian(packet.Slice(83, 8));
         Guid imageUuid = new(packet.Slice(91, 16), bigEndian: true);
         ushort imagePathLen = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(107, 2));
-        ushort messageLen = BinaryPrimitives.ReadUInt16LittleEndian(packet.Slice(109, 2));
-        uint subsystemLen = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(117, 4));
-        uint categoryLen = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(121, 4));
+        var kind = (OsTraceRecordType)BinaryPrimitives.ReadUInt32LittleEndian(packet[1..]);
+        // Only ordinary log records have label lengths. Activity tails use a
+        // 16-bit name length, followed by a creator ID and/or an image offset.
+        var tail = packet[109..MinHeaderSize];
+        uint messageLen = 0, imageOffset = 0, subsystemLen = 0, categoryLen = 0;
+        switch (kind)
+        {
+            case OsTraceRecordType.Log:
+                messageLen = BinaryPrimitives.ReadUInt32LittleEndian(tail);
+                imageOffset = BinaryPrimitives.ReadUInt32LittleEndian(tail[4..]);
+                subsystemLen = BinaryPrimitives.ReadUInt32LittleEndian(tail[8..]);
+                categoryLen = BinaryPrimitives.ReadUInt32LittleEndian(tail[12..]);
+                break;
+            case OsTraceRecordType.Trace:
+                messageLen = BinaryPrimitives.ReadUInt32LittleEndian(tail);
+                imageOffset = BinaryPrimitives.ReadUInt32LittleEndian(tail[8..]);
+                break;
+            case OsTraceRecordType.ActivityCreate:
+            case OsTraceRecordType.ActivityUserAction:
+                messageLen = BinaryPrimitives.ReadUInt16LittleEndian(tail);
+                imageOffset = BinaryPrimitives.ReadUInt32LittleEndian(tail[(kind == OsTraceRecordType.ActivityCreate ? 10 : 2)..]);
+                break;
+        }
 
         DateTimeOffset timestamp = DateTimeOffset.UnixEpoch
             .AddSeconds(timeSec)
@@ -378,7 +409,7 @@ public sealed class OsTraceClient : IAsyncDisposable
             throw new InvalidDataException("Truncated os_trace_relay record fields.");
         string processPath = ReadNullTrimmedUtf8(packet, ref cursor, procPathLen);
         string imagePath = ReadNullTrimmedUtf8(packet, ref cursor, imagePathLen);
-        string message = ReadNullTrimmedUtf8(packet, ref cursor, messageLen);
+        string message = ReadNullTrimmedUtf8(packet, ref cursor, (int)messageLen);
         // Some iOS records carry stale label lengths and end immediately after the message.
         // The reference decoder slices optional labels to the available bytes.
         string subsystem = string.Empty, category = string.Empty;
@@ -408,7 +439,8 @@ public sealed class OsTraceClient : IAsyncDisposable
         {
             ThreadId64 = threadId,
             MachTimestamp = BinaryPrimitives.ReadUInt64LittleEndian(packet.Slice(75, 8)),
-            ImageOffset = BinaryPrimitives.ReadUInt32LittleEndian(packet.Slice(113, 4)),
+            ImageOffset = imageOffset,
+            RecordType = kind,
         };
     }
 

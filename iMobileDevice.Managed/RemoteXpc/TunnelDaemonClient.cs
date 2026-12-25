@@ -7,7 +7,11 @@ using System.Text.Json;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Usbmuxd;
 
-public sealed record TunnelEndpoint(string Udid, string Address, ushort Port, string? Interface, PlistDictionary Metadata);
+public sealed record TunnelEndpoint(string Udid, string Address, ushort Port, string? Interface, PlistDictionary Metadata)
+{
+    internal bool IsFederated { get; init; }
+    public bool RequiresBridge { get; init; }
+}
 
 /// <summary>Lists tunnels and opens each RSD connection either directly or over tunneld's binary WebSocket bridge.</summary>
 public sealed class TunnelDaemonClient
@@ -24,6 +28,34 @@ public sealed class TunnelDaemonClient
             this.endpoint.UserInfo.Length > 0 || this.endpoint.PathAndQuery != "/" || this.endpoint.Fragment.Length > 0)
             throw new ArgumentException("Expected the HTTP(S) root address of tunneld.", nameof(endpoint));
         this.bridge = bridge ?? !this.endpoint.IsLoopback;
+    }
+
+    public static (TunnelDaemonClient Client, string? Udid) FromSelector(string selector)
+    {
+        ArgumentNullException.ThrowIfNull(selector);
+        var parts = selector.Trim().Split('@');
+        if (parts.Length > 2) throw new ArgumentException("Expected UDID[:PORT] or UDID@HOST[:PORT].");
+        bool remote = parts.Length == 2;
+        var local = parts[0].Split(':');
+        string host = remote ? parts[1] : "127.0.0.1:" + (local.Length == 2 ? local[1] : "49151");
+        if (local.Length > (remote ? 1 : 2) || local[0].Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-') ||
+            host.Length == 0 || host.EndsWith(':') || host.Any(c => "/?#@".Contains(c) || char.IsWhiteSpace(c)) ||
+            !Uri.TryCreate("http://" + host, UriKind.Absolute, out var uri) || uri.Port == 0)
+            throw new ArgumentException("Invalid tunnel selector.");
+        if (remote && host.LastIndexOf(':') <= host.LastIndexOf(']'))
+            uri = new UriBuilder(uri) { Port = 49151 }.Uri;
+        return (new TunnelDaemonClient(uri, remote), local[0].Length == 0 ? null : UsbmuxdClient.NormalizeUdid(local[0]));
+    }
+
+    public async Task<RemoteServiceDiscoveryClient> GetDeviceAsync(string? udid = null, CancellationToken token = default)
+    {
+        var devices = await GetDevicesAsync(udid, token).ConfigureAwait(false);
+        if (devices.Count == 0) throw new IOException("No matching responsive device in tunneld.");
+        bool ambiguous = devices.Select(d => UsbmuxdClient.NormalizeUdid(d.UniqueDeviceId))
+            .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+        foreach (var device in devices.Skip(ambiguous ? 0 : 1)) await device.DisposeAsync().ConfigureAwait(false);
+        if (ambiguous) throw new ArgumentException("Multiple devices in tunneld. Specify a UDID.");
+        return devices[0];
     }
 
     public async Task<IReadOnlyList<TunnelEndpoint>> ListAsync(CancellationToken token = default) =>
@@ -43,7 +75,11 @@ public sealed class TunnelDaemonClient
                 if (item.ValueKind != JsonValueKind.Object || Field("tunnel-address") is not string address || !IPAddress.TryParse(address, out _) ||
                     !item.TryGetProperty("tunnel-port", out var number) || !ushort.TryParse(number.ToString(), out ushort port) || port == 0) continue;
                 results.Add(new(device.Name, address, port, Field("interface"),
-                    RemoteServiceDiscoveryClient.DecodeAuxiliaryMetadata(Field("auxiliary-metadata"))));
+                    RemoteServiceDiscoveryClient.DecodeAuxiliaryMetadata(Field("auxiliary-metadata")))
+                {
+                    IsFederated = Field("origin") is not (null or "userspace"),
+                    RequiresBridge = Field("origin") != null || item.TryGetProperty("bridge", out var flag) && flag.ValueKind == JsonValueKind.True
+                });
             }
         }
         return results;
@@ -63,8 +99,9 @@ public sealed class TunnelDaemonClient
                 deadline.CancelAfter(TimeSpan.FromSeconds(5));
                 try
                 {
-                    var device = await RemoteServiceDiscoveryClient.ConnectTunnelAsync(item, bridge,
-                        (port, ct) => bridge ? OpenSocketAsync(item, port, ct) : TcpTransport.ConnectAsync(item.Address, port, ct),
+                    bool relay = bridge || item.RequiresBridge;
+                    var device = await RemoteServiceDiscoveryClient.ConnectTunnelAsync(item, relay,
+                        (port, ct) => relay ? OpenSocketAsync(item, port, ct) : TcpTransport.ConnectAsync(item.Address, port, ct),
                         deadline.Token).ConfigureAwait(false);
                     if (string.Equals(UsbmuxdClient.NormalizeUdid(item.Udid), device.UniqueDeviceId?.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
                         devices.Add(device);
@@ -90,7 +127,7 @@ public sealed class TunnelDaemonClient
         Query = $"udid={Uri.EscapeDataString(item.Udid)}&address={Uri.EscapeDataString(item.Address)}&port={port}"
     }.Uri;
 
-    private async Task<Stream> OpenSocketAsync(TunnelEndpoint item, ushort port, CancellationToken token)
+    internal async Task<Stream> OpenSocketAsync(TunnelEndpoint item, ushort port, CancellationToken token)
     {
         var socket = new ClientWebSocket();
         try

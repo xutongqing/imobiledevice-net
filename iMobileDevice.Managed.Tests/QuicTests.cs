@@ -40,7 +40,7 @@ public class QuicTests
         nint config = quiche_config_new(1);
         var hash = QuicPacketStream.Configure(config, key);
         using var client = RSA.Create(2048);
-        await using var stream = new QuicPacketStream((IPEndPoint)server.LocalEndPoint!, client, hash);
+        await using var stream = new QuicPacketStream((IPEndPoint)server.LocalEndPoint!, client, hash, idleMilliseconds: 1500);
         var peer = Task.Run(() => Echo(server, config, timeout.Token));
         try
         {
@@ -48,6 +48,8 @@ public class QuicTests
             if (await Task.WhenAny(peer, opening) == peer) await peer;
             await using var proxy = await opening;
             Assert.Equal(1234, proxy.Parameters.ServerRsdPort);
+            // More than one negotiated idle period: the keepalive must preserve the session.
+            await Task.Delay(1800, timeout.Token);
             var packet = new byte[1420];
             packet[0] = 0x60;
             BinaryPrimitives.WriteUInt16BigEndian(packet.AsSpan(4), 1380);

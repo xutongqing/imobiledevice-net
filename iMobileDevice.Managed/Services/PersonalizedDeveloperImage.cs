@@ -133,7 +133,10 @@ public sealed partial class MobileImageMounterClient
                 await new CryptexClient(remoteServices!).InstallDeveloperImageAsync(null, replace, token).ConfigureAwait(false);
                 return;
             }
-            var directory = await DeveloperImageRepository.PersonalizedAsync(token).ConfigureAwait(false);
+            var product = remoteServices?.ProductType;
+            if (product == null && pairedDevice != null)
+                product = await pairedDevice.GetStringValueAsync("ProductType", cancellationToken: token).ConfigureAwait(false);
+            var directory = await DeveloperImageRepository.PersonalizedAsync(token, product).ConfigureAwait(false);
             await MountPersonalizedAsync(Path.Combine(directory, "Image.dmg"), Path.Combine(directory, "Image.trustcache"),
                 Path.Combine(directory, "BuildManifest.plist"), replace, token).ConfigureAwait(false);
             return;

@@ -26,7 +26,7 @@ internal static class Program
     {
         if (argv.Length == 0 || argv.Contains("--help") || argv.Contains("-h"))
         {
-            Console.WriteLine("imobiledevice COMMAND [--udid UDID]\n  Use --rsd HOST PORT for an existing tunnel. Repeat --only, --only-regex, --filter or --key to combine them.");
+            Console.WriteLine("imobiledevice COMMAND [--udid UDID]\n  Use --rsd HOST PORT or --tunnel UDID[:PORT] / UDID@HOST[:PORT] for an existing tunnel. Repeat --only, --only-regex, --filter or --key to combine them.");
             foreach (var (name, spec) in Arguments.Commands) Console.WriteLine($"  {name} {spec}".TrimEnd());
             return 0;
         }
@@ -43,6 +43,16 @@ internal static class Program
         if (args.Value("--usbmux") is { } address) Environment.SetEnvironmentVariable("USBMUXD_SOCKET_ADDRESS",
             !Path.IsPathRooted(address) && !address.StartsWith("UNIX:", StringComparison.OrdinalIgnoreCase) &&
             !address.StartsWith("TCP:", StringComparison.OrdinalIgnoreCase) && address.Contains(':') ? "TCP:" + address : address);
+        if (args.Value("--tunnel") is { } selector)
+        {
+            var (daemon, id) = TunnelDaemonClient.FromSelector(selector);
+            var expected = UsbmuxdClient.NormalizeUdid(args.Value("--udid"));
+            if (expected != null && id != null && !string.Equals(expected, id, StringComparison.OrdinalIgnoreCase))
+                throw new ArgumentException("--udid and --tunnel identify different devices.");
+            await using var remote = await daemon.GetDeviceAsync(expected ?? id, token);
+            await RemoteAsync(args, remote, token);
+            return 0;
+        }
         if (command.StartsWith("backup2 ", StringComparison.Ordinal) && args.Has("--offline"))
         {
             await BackupCommands.RunOfflineAsync(args, token);
@@ -194,6 +204,18 @@ internal static class Program
         {
             byte[] bytes = await mux.ReadPairRecordDataAsync(device.SerialNumber, token) ?? throw new IOException("No pair record found.");
             await PairRecord.WriteFileAsync(args[0], bytes, token);
+            return 0;
+        }
+        if (command == "diagnostics restart" && (args.Has("--reconnect") || args.Has("--timeout")))
+        {
+            int timeout = args.Number("--timeout", 180);
+            if (!args.Has("--reconnect") || timeout is < 1 or > 3600)
+                throw new ArgumentException("Use --reconnect with a timeout of 1 to 3600 seconds.");
+            await using (var restart = await LockdownClient.ConnectAsync(mux, device, cancellationToken: token))
+                await ServiceCommands.DiagnosticsAsync(args, restart, token);
+            // The phone defers reboot until the requesting connections are closed.
+            var online = await mux.WaitForReconnectAsync(device, TimeSpan.FromSeconds(timeout), token);
+            Json(new { reconnected = true, online.DeviceId, online.ConnectionType });
             return 0;
         }
         await using var lockdown = command.StartsWith("backup2 ", StringComparison.Ordinal)
@@ -465,7 +487,19 @@ internal static class Program
 
     private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {
-        if (args.Command == "remote start-tunnel")
+        if (args.Command is "lockdown get" or "lockdown info")
+        {
+            const string trusted = "com.apple.mobile.lockdown.remote.trusted";
+            string service = rsd.Services.ContainsKey(trusted) ? trusted : "com.apple.mobile.lockdown.remote.untrusted";
+            await using var stream = await rsd.OpenCheckedServiceAsync(service, token);
+            var request = new PlistDictionary { ["Request"] = "GetValue", ["Label"] = "iMobileDevice.Managed" };
+            if ((args.Value("--domain") ?? args.Optional) is { } domain) request["Domain"] = domain;
+            if ((args.Value("--key") ?? args.Positionals.ElementAtOrDefault(1)) is { } key) request["Key"] = key;
+            var response = await new PlistServiceWire(stream).ExchangeDictionaryAsync(request, token);
+            if (response.GetString("Error") is { } error) throw new IOException(error);
+            DeviceCommands.Print(response.TryGetValue("Value", out var value) ? value : null);
+        }
+        else if (args.Command == "remote start-tunnel")
         {
             await WirelessTunnel.RunUsbAsync(args, rsd, token);
         }
@@ -478,7 +512,7 @@ internal static class Program
         }
         else if (args.Command == "restore restart")
         {
-            if (args.Has("--ecid") || args.Has("--vdm") || args.Values("--rsd").Length != 1 || args.Values("--udid").Length != 1)
+            if (args.Has("--ecid") || args.Has("--vdm") || args.Values("--rsd").Length + args.Values("--tunnel").Length != 1 || args.Values("--udid").Length != 1)
                 throw new ArgumentException("Remote restart requires one --rsd and a matching --udid, without --vdm or --ecid.");
             await using var service = await RemoteRestoreService.ConnectAsync(rsd, token);
             await service.RebootAsync(token);

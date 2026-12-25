@@ -30,11 +30,17 @@ public sealed partial class CryptexClient
             throw new IOException("A personalized developer disk image is already mounted.");
         var existing = (await ListAsync(token).ConfigureAwait(false)).FirstOrDefault(item => item.Identifier == DeveloperImageId);
 
-        var directory = restoreDirectory ?? await FetchDeveloperImageAsync(token).ConfigureAwait(false);
+        var chip = await GetPersonalizationIdentifiersAsync(token).ConfigureAwait(false);
+        ulong? productClass = chip.TryGetValue("img4_chip_clas", out var value) && value != null
+            ? Convert.ToUInt64(value, CultureInfo.InvariantCulture) : null;
+        var directory = restoreDirectory ?? await DeveloperImageRepository.CryptexAsync(token, productClass
+            ?? throw new InvalidDataException("Missing developer image product class.")).ConfigureAwait(false);
         var bytes = await File.ReadAllBytesAsync(BackupStorage.Resolve(directory, "BuildManifest.plist"), token).ConfigureAwait(false);
         var identity = PlistSerializer.Parse(bytes).AsDictionary().GetArray("BuildIdentities")?.OfType<PlistDictionary>()
             .FirstOrDefault(id => id.GetDictionary("Info")?.GetString("Variant")?.EndsWith("Developer Disk Image Cryptex", StringComparison.Ordinal) == true)
             ?? throw new InvalidDataException("BuildManifest.plist contains no developer disk image Cryptex identity.");
+        if (productClass.HasValue && Number(identity["Cryptex1,ProductClass"]) != productClass.Value)
+            throw new InvalidDataException("Developer Cryptex product class does not match the device.");
         var components = identity.GetDictionary("Manifest") ?? throw new InvalidDataException("Missing Cryptex manifest.");
         FileStream OpenComponent(string key)
         {
@@ -51,7 +57,6 @@ public sealed partial class CryptexClient
         await using var info = OpenComponent("Cryptex1,CryptexInfoPlist");
         await using var volumeHash = OpenComponent("Cryptex1,GenericVolume");
         ulong nonceDomain = Number(identity["Cryptex1,NonceDomain"]);
-        var chip = await GetPersonalizationIdentifiersAsync(token).ConfigureAwait(false);
         var nonce = UnwrapNonce(await GetNonceAsync(handle: nonceDomain, token: token).ConfigureAwait(false));
         var signed = await AppleSigningService.RequestAsync(BuildTicketRequest(identity, components, chip, nonce), token).ConfigureAwait(false);
         var ticketBytes = signed.GetData("Cryptex1,Ticket") ?? signed.GetData("ApImg4Ticket");

@@ -82,9 +82,13 @@ public sealed class DiagnosticsRelayClient : IAsyncDisposable
         return reply.GetDictionary("Diagnostics") ?? new PlistDictionary();
     }
 
-    public async Task<PlistDictionary> QueryIoRegistryAsync(string? entryName = null, string? entryClass = null, CancellationToken cancellationToken = default)
+    public Task<PlistDictionary> QueryIoRegistryAsync(string? entryName = null, string? entryClass = null, CancellationToken cancellationToken = default) =>
+        QueryIoRegistryAsync(null, entryName, entryClass, cancellationToken);
+
+    public async Task<PlistDictionary> QueryIoRegistryAsync(string? plane, string? entryName, string? entryClass, CancellationToken cancellationToken = default)
     {
         var req = new PlistDictionary { ["Request"] = "IORegistry" };
+        if (!string.IsNullOrEmpty(plane)) req["CurrentPlane"] = plane;
         if (!string.IsNullOrEmpty(entryName))
         {
             req["EntryName"] = entryName;

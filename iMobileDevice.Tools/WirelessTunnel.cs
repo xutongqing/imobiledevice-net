@@ -43,18 +43,18 @@ internal static class WirelessTunnel
         {
             if (!args.Has("--script-mode")) Console.Error.WriteLine($"Wi-Fi tunnel interface {name}.");
             Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
-        }, token, quic, pin);
+        }, token, quic, pin, QuicPacketStream.IdleMilliseconds(args));
     }
 
     internal static async Task RunAsync(PairedRemoteEndpoint device, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token,
-        bool quic = false, byte[]? pin = null)
+        bool quic = false, byte[]? pin = null, int idleMilliseconds = 30000)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = deadline.Token;
         await using var control = await ConnectControlAsync(device, TcpTransport.ConnectAsync, ct, token);
         using var session = new RemotePinSession(control, false, RemotePinCommands.HostIdentifier(), "", "", []);
-        await RunPairedAsync(session, device.Identifier, device.Address, ready, deadline, token, quic, pin);
+        await RunPairedAsync(session, device.Identifier, device.Address, ready, deadline, token, quic, pin, idleMilliseconds);
     }
 
     internal static async Task<Stream> ConnectControlAsync(PairedRemoteEndpoint device,
@@ -99,11 +99,11 @@ internal static class WirelessTunnel
         {
             if (!args.Has("--script-mode")) Console.Error.WriteLine($"USB RSD tunnel interface {name}.");
             Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
-        }, deadline, token, quic, pin);
+        }, deadline, token, quic, pin, QuicPacketStream.IdleMilliseconds(args));
     }
 
     private static async Task RunPairedAsync(RemotePinSession session, string identifier, string address,
-        Action<string, CoreDeviceTunnelParameters> ready, CancellationTokenSource deadline, CancellationToken token, bool quic, byte[]? pin)
+        Action<string, CoreDeviceTunnelParameters> ready, CancellationTokenSource deadline, CancellationToken token, bool quic, byte[]? pin, int idleMilliseconds)
     {
         var ct = deadline.Token;
         var key = new byte[32];
@@ -116,7 +116,7 @@ internal static class WirelessTunnel
                 CryptographicOperations.ZeroMemory(key);
                 var ip = IPAddress.TryParse(address, out var parsed) ? parsed : (await Dns.GetHostAddressesAsync(address, ct)).First();
                 var remote = new IPEndPoint(ip, port);
-                await using var quicStream = new QuicPacketStream(remote, identity, pin);
+                await using var quicStream = new QuicPacketStream(remote, identity, pin, idleMilliseconds);
                 await using var quicTunnel = await CoreDeviceProxyClient.OpenAsync(quicStream, ct, 1420);
                 deadline.CancelAfter(Timeout.InfiniteTimeSpan);
                 await ExternalTunnel.RunAsync(quicTunnel, ready, token);

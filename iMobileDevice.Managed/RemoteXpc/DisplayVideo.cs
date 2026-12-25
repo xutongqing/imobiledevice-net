@@ -8,10 +8,10 @@ public static class DisplayVideo
     public static async Task WriteHevcAsync(CoreDeviceClient device, Stream output, long? displayId = null, CancellationToken token = default)
         => await WriteHevcAsync(device, output, displayId, Guid.NewGuid(), token).ConfigureAwait(false);
 
-    internal static async Task WriteHevcAsync(CoreDeviceClient device, Stream output, long? displayId, Guid session, CancellationToken token)
+    internal static async Task WriteHevcAsync(CoreDeviceClient device, Stream output, long? displayId, Guid session, CancellationToken token, DisplayViewerOptions? viewer = null)
     {
         using var decoder = new Frames();
-        await foreach (var packet in device.MirrorPacketsAsync(true, displayId, session, token).ConfigureAwait(false))
+        await foreach (var packet in device.MirrorPacketsAsync(true, displayId, session, token, viewer).ConfigureAwait(false))
         {
             if (decoder.Accept(packet.Span) is not byte[] frame) continue;
             await output.WriteAsync(frame, token).ConfigureAwait(false);

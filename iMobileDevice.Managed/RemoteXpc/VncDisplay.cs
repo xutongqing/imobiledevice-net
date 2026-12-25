@@ -48,7 +48,7 @@ internal static class VncDisplay
     }
 
     internal static async Task ServeAsync(Stream net, string? password, CoreDeviceClient device, long? display, CancellationToken token, bool control = false,
-        bool audio = false, bool clipboard = false, bool lowLatency = false)
+        bool audio = false, bool clipboard = false, bool lowLatency = false, DisplayViewerOptions? settings = null)
     {
         using var handshake = CancellationTokenSource.CreateLinkedTokenSource(token);
         handshake.CancelAfter(TimeSpan.FromSeconds(15));
@@ -217,7 +217,7 @@ internal static class VncDisplay
                 await net.WriteAsync(header, session.Token);
                 if (pixels.Length != 0) await net.WriteAsync(pixels, session.Token);
             }
-        }, token, sessionId, lowLatency);
+        }, token, sessionId, lowLatency, settings);
     }
 
     internal static byte[] Hextile(byte[] pixels, int width, int height, int bpp)

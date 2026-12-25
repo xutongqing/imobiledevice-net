@@ -302,6 +302,41 @@ public sealed class AfcTransferTests : IDisposable
     }
 
     [Fact]
+    public async Task WalkPreservesVanishedNamesAndSkipsUnreadableDescendantsButNotRootOrDisconnect()
+    {
+        await using var server = new SimulatedAfcServer();
+        server.AddDirectory("/media/locked");
+        server.AddFile("/media/good", [1]);
+        server.OverrideRawDirectoryListing("/media", ["gone", "locked", "good"]);
+        server.FailReadDir("/media/locked", AfcErrorCode.PermDenied);
+        await using var afc = server.CreateClient();
+        var errors = new List<AfcErrorCode>();
+        var options = new AfcListOptions { Recursive = true, OnEntryError = (_, code) => errors.Add(code) };
+        var entries = await afc.ListDirectoryAsync("/media", options);
+        Assert.Equal(AfcErrorCode.ObjectNotFound, entries.Single(x => x.Name == "gone").StatError);
+        Assert.True(entries.Single(x => x.Name == "good").IsRegularFile);
+        Assert.Equal(new[] { AfcErrorCode.ObjectNotFound, AfcErrorCode.PermDenied }, errors);
+        await Assert.ThrowsAsync<AfcException>(() => afc.ListDirectoryAsync("/media/locked", options));
+        await Assert.ThrowsAsync<AfcException>(() => afc.ListDirectoryAsync("/media", new AfcListOptions { ContinueOnEntryError = false }));
+        server.FailReadDir("/media/locked", AfcErrorCode.ServiceNotConnected);
+        await Assert.ThrowsAsync<AfcException>(() => afc.ListDirectoryAsync("/media", options));
+    }
+
+    [Fact]
+    public async Task FileFilterChecksBasenamesBeforeOpeningAndDoesNotHideNestedReports()
+    {
+        await using var server = new SimulatedAfcServer();
+        server.AddFile("/logs/a/ok.ips", [1,2]);
+        server.AddFile("/logs/private.txt", [3]);
+        server.FailOpen("/logs/private.txt", AfcErrorCode.PermDenied);
+        await using var afc = server.CreateClient();
+        var filter = new AfcPullOptions { FileFilter = name => name == "ok.ips" };
+        var result = await afc.PullAsync("/logs", tempRoot, filter);
+        Assert.Equal("/logs/a/ok.ips", Assert.Single(result.CompletedFiles).RemotePath);
+        Assert.Empty((await afc.PullAsync("/logs/private.txt", tempRoot, filter)).CompletedFiles);
+    }
+
+    [Fact]
     public async Task Pull_WithIgnoreErrors_ContinuesAfterPerFileAndSubdirectoryErrors()
     {
         byte[] good1 = "good-one"u8.ToArray();

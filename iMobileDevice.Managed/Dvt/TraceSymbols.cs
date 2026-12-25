@@ -20,28 +20,45 @@ public sealed class TraceSymbols
         slide = cacheSlide;
         if (directory == null) return;
         var options = new EnumerationOptions { RecurseSubdirectories = true, AttributesToSkip = FileAttributes.ReparsePoint };
-        foreach (string path in Directory.EnumerateFiles(directory, "*", options))
+        if (File.Exists(directory)) Index(directory, true);
+        else foreach (string path in Directory.EnumerateFiles(directory, "*", options)) Index(path, false);
+    }
+
+    private void Index(string path, bool kernel)
+    {
+        using var file = File.OpenRead(path);
+        using var reader = new BinaryReader(file);
+        var headers = new HashSet<long> { 0 };
+        var pending = new Queue<long>();
+        pending.Enqueue(0);
+        while (pending.TryDequeue(out long header))
         {
-            using var file = File.OpenRead(path);
-            using var reader = new BinaryReader(file);
-            if (file.Length < 32 || reader.ReadUInt32() != 0xfeedfacf) continue;
-            file.Position = 16;
+            file.Position = header;
+            if (file.Length - header < 32 || reader.ReadUInt32() != 0xfeedfacf) continue;
+            file.Position = header + 16;
             uint count = reader.ReadUInt32(), bytes = reader.ReadUInt32();
-            if (bytes > file.Length - 32 || count > 65536) continue;
-            file.Position = 32;
+            if (bytes > file.Length - header - 32 || count > 65536) continue;
+            file.Position = header + 32;
             Guid uuid = default;
-            ulong address = 0, size = 0;
+            ulong address = 0, size = 0, exec = 0, execSize = 0;
             uint offset = 0, entries = 0, strings = 0, length = 0;
-            for (int i = 0; i < count && file.Position + 8 <= 32L + bytes; i++)
+            for (int i = 0; i < count && file.Position + 8 <= header + 32L + bytes; i++)
             {
                 long start = file.Position;
                 uint cmd = reader.ReadUInt32(), n = reader.ReadUInt32();
-                if (n < 8 || start + n > 32L + bytes) break;
+                if (n < 8 || start + n > header + 32L + bytes) break;
                 if (cmd == 0x1b && n >= 24) uuid = new Guid(reader.ReadBytes(16), bigEndian: true);
-                if (cmd == 0x19 && n >= 72 && Encoding.ASCII.GetString(reader.ReadBytes(16)).TrimEnd('\0') == "__TEXT")
+                if (cmd == 0x19 && n >= 72)
                 {
-                    address = reader.ReadUInt64();
-                    size = reader.ReadUInt64();
+                    var segment = Encoding.ASCII.GetString(reader.ReadBytes(16)).TrimEnd('\0');
+                    if (segment == "__TEXT") { address = reader.ReadUInt64(); size = reader.ReadUInt64(); }
+                    if (kernel && segment == "__TEXT_EXEC") { exec = reader.ReadUInt64(); execSize = reader.ReadUInt64(); }
+                }
+                if (kernel && cmd == 0x80000035 && n >= 32) // LC_FILESET_ENTRY
+                {
+                    file.Position = start + 16;
+                    long child = reader.ReadInt64();
+                    if (child > 0 && child < file.Length && headers.Count < 8192 && headers.Add(child)) pending.Enqueue(child);
                 }
                 if (cmd == 2 && n >= 24)
                 {
@@ -50,10 +67,32 @@ public sealed class TraceSymbols
                 }
                 file.Position = start + n;
             }
+            if (execSize > 0) { address = exec; size = execSize; }
             if (uuid == default || size == 0) continue;
             images[uuid] = new(path, address, size, offset, entries, strings, length);
             if (address != 0) shared[address] = uuid;
         }
+    }
+
+    internal bool HasImages => images.Count > 0;
+
+    internal string? ResolveCrash(Guid? id, ulong offset, ulong? unslid, SortedList<ulong, string>? signatures = null)
+    {
+        if (unslid is ulong pc)
+        {
+            int i = Floor(shared.Keys, pc);
+            if (i < 0) return null;
+            id = shared.Values[i];
+            offset = pc - shared.Keys[i];
+        }
+        if (id == null || !images.TryGetValue(id.Value, out var image) || offset >= image.Size) return null;
+        var names = image.Symbols ??= ReadSymbols(image);
+        int index = Floor(names.Keys, offset);
+        ulong start = index < 0 ? 0 : names.Keys[index];
+        if (signatures != null && Floor(signatures.Keys, image.Base + offset) is int match && match >= 0 &&
+            signatures.Keys[match] >= image.Base && (index < 0 || signatures.Keys[match] - image.Base > start))
+            return $"{signatures.Values[match]} + {image.Base + offset - signatures.Keys[match]}";
+        return index < 0 ? null : $"{names.Values[index]} + {offset - start}";
     }
 
     private static SortedList<ulong, string> ReadSymbols(Image image)

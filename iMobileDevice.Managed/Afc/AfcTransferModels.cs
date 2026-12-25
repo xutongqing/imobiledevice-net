@@ -9,6 +9,8 @@ public sealed record AfcDirectoryEntry(
     string Name,
     AfcFileInfo Info)
 {
+    /// <summary>Set when a name was listed but its attributes could not be read.</summary>
+    public AfcErrorCode? StatError { get; init; }
     public bool IsDirectory => Info.IsDirectory;
     public bool IsRegularFile => Info.IsRegularFile;
     public bool IsSymbolicLink => Info.IsSymbolicLink;
@@ -43,6 +45,10 @@ public sealed class AfcListOptions
     /// When <see langword="true"/>, skips per-entry or subdirectory read errors while continuing traversal.
     /// </summary>
     public bool IgnoreErrors { get; init; }
+
+    /// <summary>Retain names on failed stat and skip unreadable descendants. Root, protocol and transport failures still throw.</summary>
+    public bool ContinueOnEntryError { get; init; } = true;
+    public Action<string, AfcErrorCode>? OnEntryError { get; init; }
 }
 
 public enum AfcTransferDirection
@@ -65,6 +71,9 @@ public enum AfcTransferStage
 /// </summary>
 public sealed class AfcPullOptions
 {
+    /// <summary>Optional predicate on the remote basename. Directories are still traversed.</summary>
+    public Predicate<string>? FileFilter { get; init; }
+
     /// <summary>
     /// When <see langword="true"/>, continues downloading remaining entries after per-entry errors and
     /// records failures in <see cref="AfcTransferResult.Failures"/> (equivalent to <c>--ignore-errors</c>).

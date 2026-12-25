@@ -84,8 +84,10 @@ public sealed partial class AfcClient
             {
                 rawNames = await ReadDirectoryAsync(remoteReadDir, cancellationToken).ConfigureAwait(false);
             }
-            catch (Exception ex) when (CanIgnoreListError(ex, options.IgnoreErrors, cancellationToken))
+            catch (AfcException ex) when (depth > 0 && CanIgnoreListError(ex,
+                options.ContinueOnEntryError || options.IgnoreErrors, cancellationToken))
             {
+                options.OnEntryError?.Invoke(displayDir, ex.ErrorCode);
                 continue;
             }
 
@@ -119,16 +121,21 @@ public sealed partial class AfcClient
                     : $"{relativePrefix}/{entryName}";
 
                 AfcFileInfo childInfo;
+                AfcErrorCode? statError = null;
                 try
                 {
                     childInfo = await GetFileInfoAsync(childReadPath, cancellationToken).ConfigureAwait(false);
                 }
-                catch (Exception ex) when (CanIgnoreListError(ex, options.IgnoreErrors, cancellationToken))
+                catch (AfcException ex) when (CanIgnoreListError(ex,
+                    options.ContinueOnEntryError || options.IgnoreErrors, cancellationToken))
                 {
-                    continue;
+                    options.OnEntryError?.Invoke(childDisplayPath, ex.ErrorCode);
+                    if (options.IgnoreErrors) continue;
+                    statError = ex.ErrorCode;
+                    childInfo = new AfcFileInfo(0, 0, "Unknown", null, null, new Dictionary<string, string>());
                 }
 
-                yield return new AfcDirectoryEntry(childDisplayPath, childRelativePath, entryName, childInfo);
+                yield return new AfcDirectoryEntry(childDisplayPath, childRelativePath, entryName, childInfo) { StatError = statError };
 
                 // Match upstream walk(): do not descend into symbolic links to directories, and avoid revisiting
                 // any canonical directory path so malformed listings cannot form a cycle.
@@ -209,6 +216,7 @@ public sealed partial class AfcClient
         if (!rootEntry.Info.IsDirectory)
         {
             string sourceName = GetRemoteFileName(normalizedRemote);
+            if (options.FileFilter?.Invoke(sourceName) == false) return state.BuildResult();
             string targetLocalFile;
             try
             {
@@ -516,6 +524,7 @@ public sealed partial class AfcClient
                 }
                 else if (resolved.Info.IsRegularFile)
                 {
+                    if (options.FileFilter?.Invoke(entryName) == false) continue;
                     await PullSingleFileAsync(
                         resolved.Path,
                         childRemoteDisplay,

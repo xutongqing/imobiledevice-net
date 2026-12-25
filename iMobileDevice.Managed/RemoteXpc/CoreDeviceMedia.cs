@@ -84,8 +84,8 @@ public sealed partial class CoreDeviceClient
 
     internal CoreDevicePasteboard Pasteboard => new(rsd);
 
-    internal IAsyncEnumerable<ReadOnlyMemory<byte>> MirrorPacketsAsync(bool video, long? display, Guid session, CancellationToken token) =>
-        ReceiveMediaAsync(video, null, display, 0, token, session);
+    internal IAsyncEnumerable<ReadOnlyMemory<byte>> MirrorPacketsAsync(bool video, long? display, Guid session, CancellationToken token, DisplayViewerOptions? viewer = null) =>
+        ReceiveMediaAsync(video, null, display, 0, token, session, viewer);
 
     internal static byte[] ReceiverReport(uint local, uint remote, uint highest)
     {
@@ -102,17 +102,18 @@ public sealed partial class CoreDeviceClient
     }
 
     private async IAsyncEnumerable<ReadOnlyMemory<byte>> ReceiveMediaAsync(bool video, TimeSpan? duration, long? displayId, ushort port,
-        [EnumeratorCancellation] CancellationToken token, Guid? sharedSession = null)
+        [EnumeratorCancellation] CancellationToken token, Guid? sharedSession = null, DisplayViewerOptions? viewer = null)
     {
         var peer = rsd.PeerAddress ?? throw new IOException("RSD did not supply a peer address.");
         var address = IPAddress.TryParse(peer, out var ip) ? ip :
             (await Dns.GetHostAddressesAsync(peer, token).ConfigureAwait(false)).First(a => a.AddressFamily == AddressFamily.InterNetworkV6);
         long id = video ? displayId ?? await ActiveDisplayAsync(token).ConfigureAwait(false) : 0;
         using var receiver = rsd.Tunnel?.BindMediaReceiver(port) ?? new MediaDatagramReceiver(address, port);
-        var answer = await StartMediaAsync(video, receiver.Local.Address.ToString(), (ushort)receiver.Local.Port, address.ToString(), id, sharedSession ?? Guid.NewGuid(), token).ConfigureAwait(false);
+        var answer = await StartMediaAsync(video, receiver.Local.Address.ToString(), (ushort)receiver.Local.Port, address.ToString(), id, sharedSession ?? Guid.NewGuid(), token, viewer?.Stream).ConfigureAwait(false);
         var config = ((answer as Map)?.GetValueOrDefault("connection") as Map)?.GetValueOrDefault("streamConfig") as Map;
         uint Field(string key) => uint.TryParse(config?.GetValueOrDefault(key)?.ToString(), out var value) ? value : 0;
         uint portNumber = Field("SourcePort"), local = Field("RemoteSSRC"), remote = Field("LocalSSRC"), highest = 0;
+        var feedback = video && viewer != null ? new DisplayFeedback(local, remote, viewer) : null;
         long lastReport = Environment.TickCount64;
         bool first = true;
         try
@@ -134,6 +135,9 @@ public sealed partial class CoreDeviceClient
                         ushort delta = unchecked((ushort)(seq - highest));
                         if (delta < 32768) highest += delta;
                     }
+                    if (feedback?.Observe(data.Span, Environment.TickCount64) is { } reports)
+                        foreach (var report in reports)
+                            await receiver.ReportAsync((ushort)portNumber, report, token).ConfigureAwait(false);
                     if (Environment.TickCount64 - lastReport >= 1000)
                     {
                         await receiver.ReportAsync((ushort)portNumber, ReceiverReport(local, remote, highest), token).ConfigureAwait(false);
