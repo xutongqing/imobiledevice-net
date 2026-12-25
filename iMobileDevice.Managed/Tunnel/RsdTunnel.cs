@@ -67,15 +67,15 @@ public sealed class RsdTunnel : IAsyncDisposable
     private static async Task<RsdTunnel> StartAsync(string udid, CoreDeviceProxyClient proxy, RsdTransport transport, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(proxy);
-        UserspaceTcpTunnel tunnel;
         try
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(udid);
             if (proxy.RemoteIdentifier != null && !Matches(proxy.RemoteIdentifier, udid))
                 throw new LockdownException("Proxy belongs to another device.", "DeviceMismatch");
-            tunnel = proxy.StartTcpTunnel();
         }
         catch { await proxy.DisposeAsync().ConfigureAwait(false); throw; }
+        // A caller passing an already owned proxy must not tear down its existing packet pump.
+        var tunnel = proxy.StartTcpTunnel();
         return await AttachAsync(udid, transport, tunnel, ct => RemoteServiceDiscoveryClient.ConnectAsync(tunnel, ct), token)
             .ConfigureAwait(false);
     }

@@ -645,12 +645,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
         string? error = reply.GetString("Error");
         if (!string.IsNullOrEmpty(error))
         {
-            if (error is "InvalidHostID" or "InvalidPairRecord")
-            {
-                SessionId = null;
-                PairRecord = null;
-                transportFaulted = true;
-            }
+            if (error is "InvalidHostID" or "InvalidPairRecord") InvalidateTrust();
             throw new LockdownException($"lockdownd request '{request.GetString("Request")}' failed: {error}", error);
         }
 

@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using iMobileDevice.Managed.Bonjour;
 using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Plist;
 using Xunit;
 
 public partial class DeviceDiscoveryTests
@@ -66,6 +67,80 @@ public partial class DeviceDiscoveryTests
         Assert.Equal("DeviceMismatch", error.ErrorCode);
         Assert.Equal(0, await peer.GetStream().ReadAsync(new byte[1], ct));
         Assert.False(Directory.Exists(path));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PairedTcpUsesSavedCredentialsOrPromptsOnlyOnce(bool saved)
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var ct = limit.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            if (saved) await File.WriteAllBytesAsync(Path.Combine(root.FullName, "AB-CD.plist"),
+                PlistSerializer.WriteBinary(Credentials.ToPlist()), ct);
+            int prompts = 0;
+            var options = new WirelessPairingOptions(new RemotePairing.WirelessPairingCrypto(),
+                _ => { prompts++; throw new OperationCanceledException("User declined the PIN dialog."); });
+            var open = LockdownClient.ConnectPairedTcpAsync("127.0.0.1", "abcd", options, port,
+                new(Path.Combine(root.FullName, "system"), root.FullName), cancellationToken: ct);
+            using var peer = await listener.AcceptTcpClientAsync(ct);
+            await ExchangeAsync(peer, false, "QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" }, ct);
+            await ExchangeAsync(peer, false, "GetValue", new() { ["Value"] = "AB-CD" }, ct);
+            if (saved)
+            {
+                var login = await ExchangeAsync(peer, false, "StartSession", new() { ["SessionID"] = "known" }, ct);
+                Assert.Equal(Credentials.HostId, login.GetString("HostID"));
+                var client = await open;
+                Assert.Equal("known", client.SessionId);
+                var close = client.DisposeAsync();
+                await ExchangeAsync(peer, false, "StopSession", new(), ct);
+                await close;
+                Assert.Equal(0, prompts);
+            }
+            else
+            {
+                await ExchangeAsync(peer, false, "CUPairingCreate", new() { ["ExtendedResponse"] =
+                    new PlistDictionary { ["Payload"] = new byte[] { 6, 1, 2 } } }, ct);
+                await Assert.ThrowsAnyAsync<OperationCanceledException>(() => open);
+                Assert.Equal(1, prompts);
+                Assert.Empty(root.GetFiles());
+                Assert.False(listener.Pending());
+            }
+        }
+        finally { root.Delete(true); }
+    }
+
+    [Fact]
+    public async Task RevocationDuringReconnectDiscardsTheOldLogin()
+    {
+        await WithDaemonAsync(async (listener, ct) =>
+        {
+            using (var first = await listener.AcceptTcpClientAsync(ct))
+            {
+                await LoginAsync(first, 1, ct);
+                await ExchangeAsync(first, false, "GetValue", new() { ["Error"] = "SessionInactive" }, ct);
+            }
+            await ListAsync(listener, new() { Route(2, "abcd", "USB") }, ct);
+            using var next = await listener.AcceptTcpClientAsync(ct);
+            await ExchangeAsync(next, true, "Connect", Result(0), ct);
+            await ExchangeAsync(next, false, "QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" }, ct);
+            await ExchangeAsync(next, false, "StartSession", new() { ["Error"] = "InvalidHostID" }, ct);
+        }, async (mux, ct) =>
+        {
+            await using var phone = await LockdownClient.ConnectAsync(mux, Original, pairRecord: Credentials, cancellationToken: ct);
+            var ex = await Assert.ThrowsAsync<LockdownException>(() => phone.GetDeviceNameAsync(ct));
+            Assert.Equal("InvalidHostID", ex.ErrorCode);
+            Assert.Null(phone.PairRecord);
+            Assert.Null(phone.SessionId);
+            Assert.True(phone.IsTransportFaulted);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => phone.ReconnectAsync(ct));
+        });
     }
 
     [Fact]

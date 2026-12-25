@@ -138,7 +138,7 @@ public sealed class DeviceLink
                     await UploadAsync(token).ConfigureAwait(false);
                     break;
                 case "DLMessageDownloadFiles":
-                    await DownloadAsync(msg[1].AsArray(), token).ConfigureAwait(false);
+                    await DownloadFilesAsync(msg[1].AsArray(), token).ConfigureAwait(false);
                     break;
                 case "DLMessagePurgeDiskSpace":
                     await StatusAsync(-1, "DLPurgeDiskSpace failed to purge", 0, token).ConfigureAwait(false);
@@ -300,8 +300,10 @@ public sealed class DeviceLink
         await StatusAsync(0, Empty, new PlistDictionary(), token).ConfigureAwait(false);
     }
 
-    private async Task DownloadAsync(PlistArray files, CancellationToken token)
+    /// <summary>Serve a DLMessageDownloadFiles list from the selected staging snapshot, including per-file status.</summary>
+    public async Task DownloadFilesAsync(PlistArray files, CancellationToken token = default)
     {
+        ArgumentNullException.ThrowIfNull(files);
         var errors = new PlistDictionary();
         foreach (var item in files)
         {

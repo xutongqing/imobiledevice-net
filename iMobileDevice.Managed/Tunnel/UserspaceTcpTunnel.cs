@@ -41,6 +41,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
 
         // Leave room for IPv6 (40) + TCP (20) headers
         maxSegmentPayload = Math.Clamp(proxy.Parameters.Mtu - 60, 1200, 14000);
+        proxy.ClaimPacketPump();
         pumpTask = Task.Run(() => ReceiveLoopAsync(pumpCts.Token));
     }
 

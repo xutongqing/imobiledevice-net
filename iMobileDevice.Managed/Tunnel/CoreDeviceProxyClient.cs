@@ -25,6 +25,14 @@ public sealed class CoreDeviceProxyClient : IAsyncDisposable
     private readonly Stream stream;
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private bool disposed;
+    private int pumpClaimed;
+
+    internal void ClaimPacketPump()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (Interlocked.Exchange(ref pumpClaimed, 1) != 0)
+            throw new InvalidOperationException("The proxy is already owned by a userspace tunnel.");
+    }
 
     private CoreDeviceProxyClient(Stream stream, CoreDeviceTunnelParameters parameters)
     {

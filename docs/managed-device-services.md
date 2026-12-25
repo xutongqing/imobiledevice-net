@@ -18,7 +18,7 @@ Console.WriteLine(await phone.GetDeviceClassAsync(token));
 - `FindMobdev2Async` 遍历设备并按规范化 UDID 去重，`FindMobdev2ByUdidAsync` 限定一台，默认只返回已配对设备。迭代者负责逐个释放返回的客户端。命令行也支持 `imobiledevice bonjour mobdev2 --udid UDID`。
 - `ConnectMobdev2Async` 发现并打开已配对的会话。指定目标时先读取并核对 UDID，再发送登录请求。不能确认身份时不会给该地址发起配对。
 - 已知地址可用 `LockdownClient.ConnectPairedTcpAsync(host, udid, cancellationToken: token)`。默认查找系统目录与本地目录中的记录。仅在缺少记录且显式传入 `WirelessPairingOptions` 时请求设备显示 PIN。配对只发起一次。设备拒绝已有记录时保留错误。
-- 对断开的会话检查 `IsTransportFaulted`、`SessionId` 和 `LockdownException.ErrorCode`。原连接失效时不再显示旧会话。自动重连只重放一次只读查询。锁屏错误保留信任记录，明确撤销信任时清除当前连接上的凭据。已打开的服务需要重新建立。
+- 对断开的会话检查 `IsTransportFaulted`、`SessionId` 和 `LockdownException.ErrorCode`。原连接失效时不再显示旧会话。若在重连握手时收到信任撤销错误，同样清除旧凭据。自动重连只重放一次只读查询。锁屏错误保留信任记录，明确撤销信任时清除当前连接上的凭据。已打开的服务需要重新建立。
 - `await using var service = await LockdownService.ConnectAsync(phone, serviceName, cancellationToken: token)` 返回独立的服务流。读到 EOF、I/O 错误或本地关闭时 `Disconnected` 完成，`DisconnectError` 保留异常。通用服务流在读写期间观察断开，不预读协议字节。
 
 ## 第 6 至 8 项 · 文件与备份
@@ -35,7 +35,7 @@ await shell.RunAsync(Console.In, Console.OpenStandardOutput(), Console.Error, to
 
 `AppContainer.OpenAsync` 同样接受 `tunnel.Rsd`。能否打开整个容器取决于 App 和系统权限。Shell 支持带引号的文件路径、目录浏览、上传下载等命令，仅接受可信输入。宿主命令和重定向由 CLI 处理。`WaitTerminatedAsync` 空闲时也能等待 EOF，取消单个等待者不会中断其他 AFC 请求。
 
-日常备份与还原继续使用 [MobileBackupClient](managed-backup.md)。自定义协议调用可用 `DeviceLink.Open(stream, stagingDirectory, snapshot)`，依次调用 `HandshakeAsync`、`ProcessAsync`、`RunAsync` 和 `DisconnectAsync`。`HandshakeAsync` 已含版本协商。底层协议允许设备在指定快照内修改和删除文件，只可传入隔离暂存目录。调用方负责服务流、暂存目录和最终发布。
+日常备份与还原继续使用 [MobileBackupClient](managed-backup.md)。自定义协议调用可用 `DeviceLink.Open(stream, stagingDirectory, snapshot)`，依次调用 `HandshakeAsync`、`ProcessAsync`、`RunAsync` 和 `DisconnectAsync`。`HandshakeAsync` 已含版本协商。自定义消息循环可用 `DownloadFilesAsync` 处理设备请求的下载列表。底层协议允许设备在指定快照内修改和删除文件，只可传入隔离暂存目录。调用方负责服务流、暂存目录和最终发布。
 
 ## 第 9 至 13 项 · RSD 连接与释放
 

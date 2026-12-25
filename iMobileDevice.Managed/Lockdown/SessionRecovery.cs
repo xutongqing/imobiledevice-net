@@ -18,6 +18,24 @@ public sealed partial class LockdownClient
 
     private async Task ReconnectLockedAsync(CancellationToken token)
     {
+        try { await ReplaceSessionLockedAsync(token).ConfigureAwait(false); }
+        catch (LockdownException ex) when (ex.ErrorCode is "InvalidHostID" or "InvalidPairRecord")
+        {
+            // A replacement client may be the first to observe revocation. Do not retry those credentials.
+            InvalidateTrust();
+            throw;
+        }
+    }
+
+    private void InvalidateTrust()
+    {
+        SessionId = null;
+        PairRecord = null;
+        transportFaulted = true;
+    }
+
+    private async Task ReplaceSessionLockedAsync(CancellationToken token)
+    {
         token.ThrowIfCancellationRequested();
         if (PairRecord is not { } record || string.IsNullOrEmpty(sessionId))
             throw new InvalidOperationException("An established paired Lockdown session is required.");

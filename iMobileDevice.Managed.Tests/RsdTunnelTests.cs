@@ -61,8 +61,10 @@ public partial class CoreDeviceCommandTests
         Assert.Equal(1, count);
     }
 
-    [Fact]
-    public async Task PairedTransportRejectsWrongDeviceBeforeStartingPacketPump()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PairedTransportRejectsWrongDeviceAndDuplicateReaders(bool mismatch)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         var ct = deadline.Token;
@@ -83,7 +85,15 @@ public partial class CoreDeviceCommandTests
         await wire.WriteAsync(parameters, ct);
         var proxy = await open;
         Assert.Equal("AB-CD", proxy.RemoteIdentifier);
-        await Assert.ThrowsAsync<LockdownException>(() => RsdTunnel.OpenUserspaceAsync("other", proxy, ct));
+        if (mismatch)
+            await Assert.ThrowsAsync<LockdownException>(() => RsdTunnel.OpenUserspaceAsync("other", proxy, ct));
+        else
+        {
+            await using var tunnel = proxy.StartTcpTunnel();
+            Assert.Equal("AB-CD", tunnel.RemoteIdentifier);
+            Assert.Throws<InvalidOperationException>(() => proxy.StartTcpTunnel());
+            Assert.True(channel.CanRead);
+        }
         Assert.False(channel.CanRead);
     }
 
