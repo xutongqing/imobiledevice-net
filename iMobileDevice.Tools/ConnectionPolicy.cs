@@ -51,7 +51,7 @@ internal static partial class Program
         return (uri.DnsSafeHost, uri.IsDefaultPort ? defaultPort : checked((ushort)uri.Port));
     }
 
-    private static async Task<LockdownClient> MobdevAsync(Arguments args, CancellationToken token)
+    internal static async Task<LockdownClient> MobdevAsync(Arguments args, UsbmuxdClient mux, PairRecordStore store, CancellationToken token)
     {
         string? id = args.Value("--udid");
         if (args.Value("--mobdev2-host") is { } endpoint)
@@ -60,10 +60,20 @@ internal static partial class Program
             if (id == null)
             {
                 await using var probe = await LockdownClient.ConnectTcpAsync(host, port, cancellationToken: token);
-                id = await probe.GetStringValueAsync("UniqueDeviceID", cancellationToken: token);
+                id = probe.Device.SerialNumber;
+                if (id == host) throw new InvalidDataException("The host did not advertise a UDID. Specify --udid.");
                 CheckIdentity(null, id);
             }
-            return await LockdownClient.ConnectPairedTcpAsync(host, id!, port: port, cancellationToken: token);
+            // On macOS the pairing may be accessible only through usbmuxd. Read
+            // the one selected record, but keep the actual session on this host.
+            PairRecord? record;
+            try { record = await store.FindAsync(id, mux, token); }
+            catch (Exception e) when (e is SocketException or UsbmuxdException or IOException)
+            {
+                record = await store.FindAsync(id, null, token);
+            }
+            if (record == null) throw new LockdownException("No saved pairing for the selected phone.", "InvalidHostID");
+            return await LockdownClient.ConnectTcpWithRetryAsync(host, id, record, port, cancellationToken: token);
         }
         var browser = new BonjourClient();
         if (id != null) return await browser.ConnectMobdev2Async(id, cancellationToken: token);
@@ -100,7 +110,7 @@ internal static partial class Program
         string? id = args.Value("--udid");
         if (args.Has("--mobdev2") || args.Has("--mobdev2-host"))
         {
-            await using var phone = await MobdevAsync(args, token);
+            await using var phone = await MobdevAsync(args, mux, PairRecordStore.Default, token);
             CheckIdentity(id, phone.Device.SerialNumber);
             if (DeviceSelection.RequiresUniqueTarget(args)) DeviceSelection.ForDataChange(args, [phone.Device]);
             args.Pin(phone.Device.SerialNumber);

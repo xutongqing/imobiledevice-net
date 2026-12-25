@@ -48,6 +48,45 @@ public partial class DeviceDiscoveryTests
         await server;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DirectMobdev2ReadsOnlyTheSelectedPairingFromMux(bool identifyFirst)
+    {
+        using var phone = new TcpListener(IPAddress.Loopback, 0);
+        phone.Start();
+        var port = ((IPEndPoint)phone.LocalEndpoint).Port;
+        var empty = Directory.CreateTempSubdirectory();
+        try
+        {
+            await WithDaemonAsync(async (listener, ct) =>
+            {
+                async Task<TcpClient> IdentifyAsync()
+                {
+                    var endpoint = await phone.AcceptTcpClientAsync(ct);
+                    await ExchangeAsync(endpoint, false, "QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" }, ct);
+                    await ExchangeAsync(endpoint, false, "GetValue", new() { ["Value"] = "AB-CD" }, ct);
+                    return endpoint;
+                }
+                if (identifyFirst) (await IdentifyAsync()).Dispose();
+                using var socket = await listener.AcceptTcpClientAsync(ct);
+                var request = await ExchangeAsync(socket, true, "ReadPairRecord",
+                    new() { ["PairRecordData"] = PlistSerializer.WriteBinary(Credentials.ToPlist()) }, ct);
+                Assert.Equal("AB-CD", request.GetString("PairRecordID"));
+                using var device = await IdentifyAsync();
+                await ExchangeAsync(device, false, "StartSession", new() { ["SessionID"] = "direct" }, ct);
+                await ExchangeAsync(device, false, "StopSession", new(), ct);
+            }, async (mux, ct) =>
+            {
+                string[] selection = identifyFirst ? [] : ["--udid", "AB-CD"];
+                var args = new Tools.Arguments(["lockdown", "info", "--mobdev2-host", $"127.0.0.1:{port}", .. selection]);
+                await using var phone = await Tools.Program.MobdevAsync(args, mux, new(empty.FullName, empty.FullName), ct);
+                Assert.Equal("direct", phone.SessionId);
+            });
+        }
+        finally { empty.Delete(true); }
+    }
+
     [Fact]
     public async Task OptInPairingNeverPromptsOrRetriesAgainstAnotherDevice()
     {
