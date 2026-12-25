@@ -186,7 +186,7 @@ public static class DisplayMirror
                     else response.StatusCode = 404;
                     response.Close();
                 }
-                catch (Exception e) when (e is HttpListenerException or IOException) { response.Abort(); }
+                catch (Exception e) when (e is HttpListenerException or IOException) { AbortResponse(response); }
             }
         }
         finally
@@ -197,10 +197,19 @@ public static class DisplayMirror
             viewerLifetime?.Dispose();
         }
 
+        void AbortResponse(HttpListenerResponse response)
+        {
+            // Stop() closes the Windows HTTP.sys queue to unblock pending writes. The
+            // viewer can reach its finally block after the queue has already closed.
+            try { response.Abort(); }
+            catch (ObjectDisposedException) when (end.IsCancellationRequested) { }
+            catch (HttpListenerException) when (end.IsCancellationRequested) { }
+        }
+
         async Task SendAudioAsync(HttpListenerResponse response, Guid id, CancellationToken ct)
         {
             try { await MirrorAudio.PlayAsync(device!, id, response.OutputStream, ct); }
-            finally { response.Abort(); }
+            finally { AbortResponse(response); }
         }
 
         async Task SendVideoAsync(HttpListenerResponse response, MirrorInput? controls, Guid id, CancellationTokenSource lifetime)
@@ -226,7 +235,7 @@ public static class DisplayMirror
             catch (Exception e) when (!end.IsCancellationRequested) { log?.Invoke($"Display stream ended: {e.Message}"); }
             catch (Exception e) when (end.IsCancellationRequested &&
                 e is OperationCanceledException or IOException or SocketException or HttpListenerException or ObjectDisposedException) { }
-            finally { lifetime.Cancel(); response.Abort(); }
+            finally { lifetime.Cancel(); AbortResponse(response); }
         }
     }
 
