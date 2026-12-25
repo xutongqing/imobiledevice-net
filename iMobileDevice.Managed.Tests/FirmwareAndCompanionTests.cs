@@ -30,6 +30,19 @@ public sealed class FirmwareAndCompanionTests
     }
 
     [Fact]
+    public async Task NoPairedWatchesIsAnEmptyRegistryOnlyForList()
+    {
+        static Task<ReplyStream> NoWatch() => Replies(new PlistDictionary { ["Error"] = "NoPairedWatches" });
+        var client = new CompanionProxyClient(async _ => await NoWatch());
+        Assert.Empty(await client.ListAsync());
+        await Assert.ThrowsAsync<IOException>(() => client.GetValueAsync("watch", "key"));
+        var denied = new CompanionProxyClient(async _ => await Replies(new PlistDictionary { ["Error"] = "PermissionDenied" }));
+        await Assert.ThrowsAsync<IOException>(() => denied.ListAsync());
+        var invalid = new CompanionProxyClient(async _ => await Replies(new PlistDictionary()));
+        await Assert.ThrowsAsync<InvalidDataException>(() => invalid.ListAsync());
+    }
+
+    [Fact]
     public async Task RegistryNotificationsAndForwardingUseIndependentConnections()
     {
         var list = await Replies(new PlistDictionary { ["PairedDevicesArray"] = new PlistArray { "watch" } });

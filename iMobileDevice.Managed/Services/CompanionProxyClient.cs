@@ -23,11 +23,16 @@ public sealed class CompanionProxyClient
     private async Task<PlistDictionary> ExchangeAsync(PlistDictionary request, CancellationToken token)
     {
         await using var channel = await open(token).ConfigureAwait(false);
-        return Check(await new PlistServiceWire(channel).ExchangeDictionaryAsync(request, token).ConfigureAwait(false));
+        var reply = await new PlistServiceWire(channel).ExchangeDictionaryAsync(request, token).ConfigureAwait(false);
+        // iOS also expresses an empty registry as an error. Other commands still require a paired watch.
+        if (request.GetString("Command") == "GetDeviceRegistry" && reply.GetString("Error") == "NoPairedWatches")
+            return new() { ["PairedDevicesArray"] = new PlistArray() };
+        return Check(reply);
     }
 
     public async Task<PlistArray> ListAsync(CancellationToken token = default) =>
-        (await ExchangeAsync(new() { ["Command"] = "GetDeviceRegistry" }, token).ConfigureAwait(false)).GetArray("PairedDevicesArray") ?? new();
+        (await ExchangeAsync(new() { ["Command"] = "GetDeviceRegistry" }, token).ConfigureAwait(false)).GetArray("PairedDevicesArray")
+            ?? throw new InvalidDataException("Missing companion registry.");
 
     public async IAsyncEnumerable<PlistDictionary> WatchAsync([EnumeratorCancellation] CancellationToken token = default)
     {
