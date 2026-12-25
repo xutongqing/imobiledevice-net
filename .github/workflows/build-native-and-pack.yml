@@ -2,10 +2,10 @@ name: Build Native Libraries & NuGet Package
 
 on:
   push:
-    branches: [ master, main, 'codex/verify-*' ]
+    branches: [ main, 'codex/verify-*' ]
     tags: [ 'v*' ]
   pull_request:
-    branches: [ master, main ]
+    branches: [ main ]
   workflow_dispatch:
 
 jobs:
