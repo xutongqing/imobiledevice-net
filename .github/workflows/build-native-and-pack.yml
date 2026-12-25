@@ -445,8 +445,22 @@ jobs:
           Add-Type -AssemblyName System.IO.Compression.FileSystem
           $pkg = Get-ChildItem nupkg/*.nupkg | Select-Object -First 1
           $zip = [System.IO.Compression.ZipFile]::OpenRead($pkg.FullName)
-          $zip.Entries | Where-Object { $_.FullName -like 'runtimes/*' -or $_.FullName -like 'lib/*' } | Select-Object -ExpandProperty FullName
-          $zip.Dispose()
+          try {
+            foreach ($rid in 'linux-x64', 'osx-arm64', 'win-x64') {
+              $files = Get-ChildItem "native-artifacts/libimobiledevice/$rid" -Recurse -File
+              if (!$files) { throw "No native files staged for $rid" }
+              foreach ($file in $files) {
+                $path = "runtimes/$rid/native/$($file.Name)"
+                $entry = $zip.GetEntry($path)
+                if (!$entry -or $entry.Length -ne $file.Length) {
+                  throw "Missing or incorrectly packaged native file $path"
+                }
+              }
+              Write-Host "Verified $($files.Count) native files for $rid"
+            }
+          } finally {
+            $zip.Dispose()
+          }
 
       - name: Upload NuGet package
         uses: actions/upload-artifact@v4
