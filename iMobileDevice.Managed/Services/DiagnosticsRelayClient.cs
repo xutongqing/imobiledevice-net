@@ -145,9 +145,19 @@ public sealed class DiagnosticsRelayClient : IAsyncDisposable
         };
 
         PlistDictionary reply = await ExchangeAsync(req, cancellationToken).ConfigureAwait(false);
+        // The relay may accept the request while the nested operation reports deprecation or failure.
+        var diagnostics = reply.GetDictionary("Diagnostics");
+        var result = diagnostics?.GetDictionary("MobileGestalt") ?? diagnostics;
+        if (result?.GetString("Status") == "MobileGestaltDeprecated")
+            throw new DiagnosticsException("This device reports MobileGestaltDeprecated. Use Lockdown for basic device properties.",
+                "MobileGestaltDeprecated");
         EnsureSuccess(reply, "MobileGestalt");
-        PlistDictionary diagnostics = reply.GetDictionary("Diagnostics") ?? new PlistDictionary();
-        return diagnostics.GetDictionary("MobileGestalt") ?? diagnostics;
+        if (result == null) throw new DiagnosticsException("DiagnosticsRelay returned no MobileGestalt result.");
+        if (result.ContainsKey("Status")) EnsureSuccess(result, "MobileGestalt");
+        result.Remove("Status");
+        if (!keyArray.OfType<PlistString>().Any(k => result.ContainsKey(k.Value)))
+            throw new DiagnosticsException("DiagnosticsRelay returned none of the requested MobileGestalt properties.");
+        return result;
     }
 
     public async Task SleepAsync(CancellationToken cancellationToken = default)

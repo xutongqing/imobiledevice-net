@@ -6,6 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.IO.Compression;
 using System.Text;
+using System.Text.Json;
 using iMobileDevice.Managed.Dvt;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
@@ -91,6 +92,26 @@ public sealed class DeveloperParityTests
             Assert.Equal(new byte[] { 1, 2, 3 }, (byte[])Fields(0)["Value"]!);
             Assert.Equal("AXAction-2010", ((Map)Fields(1)["AttributeNameValue_v1"]!)["Value"]);
         });
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void NetworkUpdatesPreserveNullableMetricsAndFractionalRtt(bool metrics)
+    {
+        object?[] fields = [1L, 2L, 3L, 4L, null, null, null, null, null, 123L, 456L];
+        if (metrics) fields = [1L, 2L, 3L, 4L, 5L, 6L, 7L, 8.125, 9.875, 123L, 456L];
+        var update = Assert.IsType<NetworkConnectionUpdated>(DvtClient.DecodeNetworkEvent(new object[] { 2L, fields }));
+        Assert.Equal(123, update.SerialNumber);
+        Assert.Equal(456, update.Time);
+        Assert.Equal(metrics ? 5L : null, update.DuplicateRx);
+        Assert.Equal(metrics ? 6L : null, update.OutOfOrderRx);
+        Assert.Equal(metrics ? 7L : null, update.RetransmittedTx);
+        Assert.Equal(metrics ? 8.125 : null, update.MinimumRtt);
+        Assert.Equal(metrics ? 9.875 : null, update.AverageRtt);
+        Assert.Equal(update, JsonSerializer.Deserialize<NetworkConnectionUpdated>(JsonSerializer.Serialize(update)));
+        fields[9] = null;
+        Assert.Throws<InvalidDataException>(() => DvtClient.DecodeNetworkEvent(new object[] { 2L, fields }));
     }
 
     [Fact]

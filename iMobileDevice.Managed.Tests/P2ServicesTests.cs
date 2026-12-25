@@ -18,6 +18,42 @@ public class P2ServicesTests
         this.output = output;
     }
 
+    [Theory]
+    [InlineData("MobileGestaltDeprecated")]
+    [InlineData("Failure")]
+    [InlineData("Success")]
+    public async Task MobileGestaltRejectsStatusOnlyResponses(string status)
+    {
+        var reply = new PlistDictionary
+        {
+            ["Status"] = "Success",
+            ["Diagnostics"] = new PlistDictionary { ["MobileGestalt"] = new PlistDictionary { ["Status"] = status } },
+        };
+        using var stream = new ScriptedStream(FramePlist(reply));
+        await using var client = new DiagnosticsRelayClient(stream);
+        var error = await Assert.ThrowsAsync<DiagnosticsException>(() => client.QueryMobileGestaltAsync(["ProductType"]));
+        if (status != "Success") Assert.Equal(status, error.Status);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MobileGestaltReturnsDataWithoutProtocolStatus(bool nested)
+    {
+        var values = new PlistDictionary { ["ProductType"] = "iPhone11,6" };
+        if (nested) values["Status"] = "Success";
+        var reply = new PlistDictionary
+        {
+            ["Status"] = "Success",
+            ["Diagnostics"] = nested ? new PlistDictionary { ["MobileGestalt"] = values } : values,
+        };
+        using var stream = new ScriptedStream(FramePlist(reply));
+        await using var client = new DiagnosticsRelayClient(stream);
+        var result = await client.QueryMobileGestaltAsync(["ProductType", "Missing"]);
+        Assert.Single(result);
+        Assert.Equal("iPhone11,6", result.GetString("ProductType"));
+    }
+
     [Fact]
     public async Task DiagnosticsRelayParsesBatteryAndMobileGestaltAndRejectsFailureStatus()
     {
@@ -77,6 +113,51 @@ public class P2ServicesTests
         Assert.Equal(["line-1", "line-2", "line-3", "tail-line"], lines);
     }
 
+    [Theory]
+    [InlineData("com.apple.webinspectord.disabled", true)]
+    [InlineData("com.apple.other", false)]
+    [InlineData(null, false)]
+    public async Task InspectorOnlyDiagnosesDisabledWhenNotified(string? notification, bool disabled)
+    {
+        using var stream = new ScriptedStream(notification == null ? [] : FramePlist(new PlistDictionary
+            { ["Command"] = "RelayNotification", ["Name"] = notification }));
+        var failure = new IOException("Broken pipe");
+        var error = await Record.ExceptionAsync(() => WebInspectorPages.RunWithDiagnosticsAsync(
+            _ => Task.FromResult<Stream>(stream), async () =>
+            {
+                using var written = new MemoryStream(stream.WrittenBytes);
+                var request = (await new PlistServiceWire(written).ReceiveAsync(default)).AsDictionary();
+                Assert.Equal("ObserveNotification", request.GetString("Command"));
+                Assert.Equal("com.apple.webinspectord.disabled", request.GetString("Name"));
+                throw failure;
+            }, default));
+        if (disabled) Assert.Same(failure, Assert.IsType<NotSupportedException>(error).InnerException);
+        else Assert.Same(failure, error);
+    }
+
+    [Fact]
+    public async Task InspectorHonorsCallerCancellationOnTransportFailure()
+    {
+        using var stop = new CancellationTokenSource();
+        using var stream = new ScriptedStream(FramePlist(new PlistDictionary
+            { ["Command"] = "RelayNotification", ["Name"] = "com.apple.webinspectord.disabled" }));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => WebInspectorPages.RunWithDiagnosticsAsync(
+            _ => Task.FromResult<Stream>(stream), () =>
+            {
+                stop.Cancel();
+                throw new IOException("Socket closed");
+            }, stop.Token));
+    }
+
+    [Fact]
+    public async Task InspectorDoesNotRequireNotificationProxy()
+    {
+        int calls = 0;
+        await WebInspectorPages.RunWithDiagnosticsAsync(_ => throw new KeyNotFoundException(),
+            () => { calls++; return Task.CompletedTask; }, default);
+        Assert.Equal(1, calls);
+    }
+
     [Fact]
     public async Task NotificationProxySendsObserveAndStopsOnProxyDeath()
     {
@@ -131,9 +212,18 @@ public class P2ServicesTests
             output.WriteLine($"[Diagnostics] Battery: {battery.CurrentCapacity}%, Charging={battery.IsCharging}, Temp={battery.TemperatureCelsius:F1}C, Voltage={battery.VoltageMillivolts}mV, Cycles={battery.CycleCount}");
             Assert.NotNull(battery.CurrentCapacity);
 
-            PlistDictionary gestalt = await diag.QueryMobileGestaltAsync(["UserAssignedDeviceName", "ProductType"]);
-            output.WriteLine($"[Diagnostics] MobileGestalt keys: {string.Join(", ", gestalt.Keys)}");
-            Assert.NotEmpty(gestalt);
+            var productType = await lockdown.GetStringValueAsync("ProductType");
+            Assert.False(string.IsNullOrWhiteSpace(productType));
+            try
+            {
+                var gestalt = await diag.QueryMobileGestaltAsync(["ProductType"]);
+                Assert.Equal(productType, gestalt.GetString("ProductType"));
+                Assert.False(gestalt.ContainsKey("Status"));
+            }
+            catch (DiagnosticsException error) when (error.Status == "MobileGestaltDeprecated")
+            {
+                output.WriteLine("[Diagnostics] MobileGestalt deprecated on this device. ProductType verified via Lockdown.");
+            }
 
             await diag.GoodbyeAsync();
         }
@@ -152,7 +242,7 @@ public class P2ServicesTests
                 }
             }
 
-            output.WriteLine($"[Syslog] Received {lines.Count} live lines; sample: {lines[0][..Math.Min(120, lines[0].Length)]}");
+            output.WriteLine($"[Syslog] Received {lines.Count} live lines.");
             Assert.NotEmpty(lines);
         }
 

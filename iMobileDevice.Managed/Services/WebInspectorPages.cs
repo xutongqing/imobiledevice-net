@@ -1,5 +1,7 @@
 namespace iMobileDevice.Managed.Services;
 
+using System.Net.Sockets;
+using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 
 public sealed record InspectablePage(string Application, string ApplicationId, string BundleId, long Id, string Type, string Title, string Url);
@@ -8,6 +10,51 @@ public sealed record InspectablePage(string Application, string ApplicationId, s
 public static partial class WebInspectorPages
 {
     public const string ServiceName = "com.apple.webinspector";
+
+    // Disabled devices can close the WebKit socket before the first write. Only the
+    // matching notification distinguishes this case from an ordinary disconnect.
+    internal static async Task RunWithDiagnosticsAsync(Func<CancellationToken, Task<Stream>> openNotifications,
+        Func<Task> run, CancellationToken token)
+    {
+        const string disabled = "com.apple.webinspectord.disabled";
+        async Task<NotificationProxyClient?> SubscribeAsync()
+        {
+            // The notification service is optional, especially on remote connections.
+            NotificationProxyClient? client = null;
+            try
+            {
+                client = new NotificationProxyClient(await openNotifications(token).ConfigureAwait(false));
+                await client.ObserveAsync(disabled, token).ConfigureAwait(false);
+                return client;
+            }
+            catch (Exception ex)
+            {
+                if (client != null) await client.DisposeAsync().ConfigureAwait(false);
+                if (ex is IOException or SocketException or TimeoutException or LockdownException
+                    or KeyNotFoundException or NotSupportedException or InvalidDataException) return null;
+                throw;
+            }
+        }
+
+        await using var proxy = await SubscribeAsync().ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        try { await run().ConfigureAwait(false); }
+        catch (Exception ex) when (proxy != null && ex is (IOException or SocketException or TimeoutException))
+        {
+            token.ThrowIfCancellationRequested();
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+            deadline.CancelAfter(TimeSpan.FromMilliseconds(500));
+            try
+            {
+                await foreach (var name in proxy.WatchAsync(deadline.Token).ConfigureAwait(false))
+                    if (name == disabled)
+                        throw new NotSupportedException("Web Inspector is turned off. Enable Web Inspector in Safari > Advanced on the device.", ex);
+            }
+            catch (Exception readError) when (readError is OperationCanceledException or IOException or SocketException or InvalidDataException) { }
+            token.ThrowIfCancellationRequested();
+            throw;
+        }
+    }
 
     public static async Task<IReadOnlyList<InspectablePage>> ReadAsync(Stream service, TimeSpan window, CancellationToken token = default)
     {

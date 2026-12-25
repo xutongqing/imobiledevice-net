@@ -1,6 +1,8 @@
 namespace iMobileDevice.Managed.Services;
 
+using iMobileDevice.Managed.Dvt;
 using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.RemoteXpc;
 using iMobileDevice.Managed.Plist;
 
 public static class DeviceServiceOperations
@@ -44,10 +46,43 @@ public static class DeviceServiceOperations
         await Task.Delay(duration, cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<byte[]> TakeScreenshotAsync(LockdownClient lockdown, CancellationToken cancellationToken = default)
+    private const string ScreenshotService = "com.apple.mobile.screenshotr";
+
+    /// <summary>Use screenshotr when available, or the same device's Instruments hub when the service is absent.</summary>
+    public static Task<byte[]> TakeScreenshotAsync(LockdownClient lockdown, CancellationToken cancellationToken = default) =>
+        CaptureAsync(ct => lockdown.ConnectToServiceAsync(ScreenshotService, cancellationToken: ct),
+            ct => CaptureInstrumentsAsync(DvtClient.ConnectAsync(lockdown, ct), ct), cancellationToken);
+
+    public static async Task<byte[]> TakeScreenshotAsync(RemoteServiceDiscoveryClient rsd, CancellationToken cancellationToken = default)
     {
-        await using var stream = await lockdown.ConnectToServiceAsync("com.apple.mobile.screenshotr", cancellationToken: cancellationToken).ConfigureAwait(false);
+        const string shim = ScreenshotService + ".shim.remote";
+        if (!rsd.Services.ContainsKey(ScreenshotService) && !rsd.Services.ContainsKey(shim))
+            return await CaptureInstrumentsAsync(DvtClient.ConnectAsync(rsd, cancellationToken), cancellationToken).ConfigureAwait(false);
+
+        await using var stream = rsd.Services.ContainsKey(shim)
+            ? await rsd.OpenCheckedServiceAsync(shim, cancellationToken).ConfigureAwait(false)
+            : await rsd.ConnectToServiceAsync(ScreenshotService, cancellationToken).ConfigureAwait(false);
         return await ReadScreenshotAsync(stream, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal static async Task<byte[]> CaptureAsync(Func<CancellationToken, Task<Stream>> open,
+        Func<CancellationToken, Task<byte[]>> instruments, CancellationToken token)
+    {
+        Stream stream;
+        try { stream = await open(token).ConfigureAwait(false); }
+        catch (LockdownException ex) when (ex.ErrorCode == "InvalidService")
+        {
+            token.ThrowIfCancellationRequested();
+            return await instruments(token).ConfigureAwait(false);
+        }
+        await using var service = stream;
+        return await ReadScreenshotAsync(service, token).ConfigureAwait(false);
+    }
+
+    private static async Task<byte[]> CaptureInstrumentsAsync(Task<DvtClient> connect, CancellationToken token)
+    {
+        await using var dvt = await connect.ConfigureAwait(false);
+        return await dvt.TakeScreenshotAsync(token).ConfigureAwait(false);
     }
 
     internal static async Task<byte[]> ReadScreenshotAsync(Stream stream, CancellationToken token)

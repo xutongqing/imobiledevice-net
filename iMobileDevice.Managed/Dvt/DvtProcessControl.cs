@@ -63,7 +63,19 @@ public sealed partial class DvtClient
         return QueryAsync<string>(DeviceInfoService, "execnameForPid:", token, pid);
     }
 
-    public Task<object> GetSystemInformationAsync(CancellationToken token = default) => QueryAsync<object>(DeviceInfoService, "systemInformation", token);
+    private static bool IsUnsupportedSelector(InvalidOperationException ex) =>
+        ex.Message.Contains("unrecognized selector", StringComparison.OrdinalIgnoreCase) ||
+        ex.Message.Contains("does not respond to the selector", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>Request the optional Instruments systemInformation selector.</summary>
+    public async Task<object> GetSystemInformationAsync(CancellationToken token = default)
+    {
+        try { return await QueryAsync<object>(DeviceInfoService, "systemInformation", token).ConfigureAwait(false); }
+        catch (InvalidOperationException ex) when (IsUnsupportedSelector(ex))
+        {
+            throw new NotSupportedException("This device does not expose Instruments systemInformation. Use GetDeviceInformationAsync for the available fields.", ex);
+        }
+    }
     public Task<object> GetHardwareInformationAsync(CancellationToken token = default) => QueryAsync<object>(DeviceInfoService, "hardwareInformation", token);
     public Task<object> GetNetworkInformationAsync(CancellationToken token = default) => QueryAsync<object>(DeviceInfoService, "networkInformation", token);
     public Task<string> GetKernelNameAsync(CancellationToken token = default) => QueryAsync<string>(DeviceInfoService, "machKernelName", token);

@@ -92,6 +92,27 @@ public class DvtProcessMonitorE2ETests(ITestOutputHelper output)
     }
 
     [UsbDeviceFact]
+    public async Task NetworkUpdatesMatchDetectedConnectionsAndLeaveSessionUsable()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var device = await SelectDeviceAsync(new UsbmuxdClient(), timeout.Token);
+        await using var client = await DvtClient.ConnectUsbAsync(device.SerialNumber, timeout.Token);
+        var connections = new HashSet<long>();
+        bool matched = false;
+        await foreach (var item in client.WatchNetworkEventsAsync(timeout.Token))
+        {
+            if (item is NetworkConnectionDetected connection) connections.Add(connection.SerialNumber);
+            if (item is NetworkConnectionUpdated update && connections.Contains(update.SerialNumber))
+            {
+                matched = true;
+                break;
+            }
+        }
+        Assert.True(matched);
+        Assert.NotEmpty(await client.ListProcessesAsync(timeout.Token));
+    }
+
+    [UsbDeviceFact]
     public async Task LosingTheUsbTransportEndsSampling()
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

@@ -41,7 +41,7 @@ public sealed partial class DvtClient
             var info = new Map { ["hardware"] = await Get("hardwareInformation"), ["network"] = await Get("networkInformation"),
                 ["kernel-name"] = await Get("machKernelName"), ["kpep-database"] = await Get("kpepDatabase") is byte[] bytes ? NsKeyedArchiver.Unarchive(bytes) : null };
             try { info["system"] = await Get("systemInformation"); }
-            catch (InvalidOperationException ex) when (ex.Message.Contains("unrecognized selector", StringComparison.OrdinalIgnoreCase) || ex.Message.Contains("does not respond to the selector", StringComparison.OrdinalIgnoreCase)) { }
+            catch (InvalidOperationException ex) when (IsUnsupportedSelector(ex)) { }
             return info;
         }
         finally { await CloseChannelAsync(channel).ConfigureAwait(false); }

@@ -12,8 +12,19 @@ public abstract record DeviceNetworkEvent;
 public sealed record NetworkInterfaceDetected(long Index, string Name) : DeviceNetworkEvent;
 public sealed record NetworkConnectionDetected(DeviceNetworkConnection Connection, long ReceiveBufferSize, long ReceiveBufferUsed,
     long SerialNumber, long Kind) : DeviceNetworkEvent;
+[method: System.Text.Json.Serialization.JsonConstructor]
 public sealed record NetworkConnectionUpdated(long RxPackets, long RxBytes, long TxPackets, long TxBytes,
-    long DuplicateRx, long RetransmittedTx, long MinimumRtt, long AverageRtt, long SerialNumber, long Time) : DeviceNetworkEvent;
+    long? DuplicateRx, long? RetransmittedTx, double? MinimumRtt, double? AverageRtt, long SerialNumber, long Time) : DeviceNetworkEvent
+{
+    /// <summary>Out-of-order receive count, when present in the transport statistics.</summary>
+    public long? OutOfOrderRx { get; init; }
+
+    // Preserve the original constructor for consumers using the shorter event layout.
+    public NetworkConnectionUpdated(long RxPackets, long RxBytes, long TxPackets, long TxBytes, long DuplicateRx,
+        long RetransmittedTx, long MinimumRtt, long AverageRtt, long SerialNumber, long Time)
+        : this(RxPackets, RxBytes, TxPackets, TxBytes, (long?)DuplicateRx, RetransmittedTx, MinimumRtt,
+            AverageRtt, SerialNumber, Time) { }
+}
 
 public sealed partial class DvtClient
 {
@@ -114,13 +125,24 @@ public sealed partial class DvtClient
             long n => n, int n => n, ulong n when n <= long.MaxValue => (long)n, uint n => n,
             _ => throw new InvalidDataException("Invalid Instruments network counter.")
         };
+        long? Optional(int i) => fields[i] == null ? null : Number(i);
+        double? Rtt(int i) => fields[i] switch
+        {
+            null => null,
+            double value when double.IsFinite(value) => value,
+            float value when float.IsFinite(value) => value,
+            _ => Number(i),
+        };
         return frame[0] switch
         {
             0 or 0L or 0UL when fields.Count >= 2 && fields[1] is string name => new NetworkInterfaceDetected(Number(0), name),
             1 or 1L or 1UL when fields.Count >= 8 && fields[0] is byte[] local && fields[1] is byte[] remote =>
                 new NetworkConnectionDetected(new(Address(local), Address(remote), Number(3), Number(2)), Number(4), Number(5), Number(6), Number(7)),
-            2 or 2L or 2UL when fields.Count >= 10 => new NetworkConnectionUpdated(Number(0), Number(1), Number(2), Number(3),
-                Number(4), Number(5), Number(6), Number(7), Number(8), Number(9)),
+            // iOS 18 sends eleven fields. Flows without TCP metrics carry nulls at positions 4..8.
+            2 or 2L or 2UL when fields.Count >= 11 => new NetworkConnectionUpdated(Number(0), Number(1), Number(2), Number(3),
+                Optional(4), Optional(6), Rtt(7), Rtt(8), Number(9), Number(10)) { OutOfOrderRx = Optional(5) },
+            2 or 2L or 2UL when fields.Count == 10 => new NetworkConnectionUpdated(Number(0), Number(1), Number(2), Number(3),
+                Optional(4), Optional(5), Rtt(6), Rtt(7), Number(8), Number(9)),
             _ => null,
         };
     }

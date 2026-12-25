@@ -6,6 +6,8 @@
 
 ## 设备和文件
 
+部分设备会返回 `MobileGestaltDeprecated`。`diagnostics mg` 遇到此状态会返回失败，SDK 的 `DiagnosticsException.Status` 会保留原始状态。读取机型和系统版本可用 `lockdown get --key ProductType` 和 `lockdown get --key ProductVersion`。
+
 ```sh
 imobiledevice version
 imobiledevice usbmux list --usb
@@ -36,6 +38,9 @@ imobiledevice profile list
 
 ## 调试、Safari 和恢复
 
+- `developer screenshot FILE` 优先使用 screenshotr。直连时只有设备明确返回 `InvalidService` 才回退到同一设备的 Instruments 截图。指定 `--rsd HOST PORT` 时按该连接公布的服务选择，取消、拒绝访问和损坏的回复均不会触发重试。
+- `developer dvt netstat --format json` 输出新连接。需要流量变化时调用 SDK 的 `WatchNetworkEventsAsync`，按 `SerialNumber` 关联连接。新版 `NetworkConnectionUpdated` 的重复接收、乱序接收和重传计数为 `long?`，最小和平均 RTT 为 `double?`。空值表示没有该指标。升级 SDK 时请重新编译并检查空值。部分设备不提供 `systemInformation`，可用 `developer dvt device-information` 查询可用信息。
+- `webinspector opened-tabs` 等命令收到设备的 `com.apple.webinspectord.disabled` 通知且连接失败时，会提示检查 Safari 高级设置中的网页检查器。普通断连保留原始错误。
 - `amfi trust-app-signer PROFILE_UUID` 由设备 AMFI 验证已安装描述文件。用 `provision list` 核对 UUID，设备拒绝时会报错。
 - `developer debugserver start-server --local-port 0` 为 LLDB 分配本机端口。传入 `--rsd HOST PORT` 且不指定本地端口时显示设备地址，要求外部隧道可路由。`developer debugserver lldb com.example.demo -b main --launch` 使用 iOS 17+ 开发者服务和本机 LLDB。省略 `--launch` 时只附着已经运行的进程。也可以传入受信任的本地 .app、.ipa 或 .xcodeproj，后者会调用 xcodebuild。自动安装需要同一 UDID 的配对连接。
 - `webinspector cdp` 支持主世界启动脚本的增删，使用 [WebKit Page.setBootstrapScript](https://github.com/WebKit/WebKit/blob/main/Source/JavaScriptCore/inspector/protocol/Page.json)。自动附着时会转交暂停请求，按设备返回的暂停状态报告 `waitingForDebugger`。不支持隔离世界和立即注入。

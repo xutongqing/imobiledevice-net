@@ -445,7 +445,7 @@ public class P2RemainingServicesTests
         await using (var ostrace = await OsTraceClient.ConnectAsync(lockdown))
         {
             IReadOnlyList<OsTraceProcessInfo> pids = await ostrace.GetPidListAsync();
-            output.WriteLine($"[OsTrace] PidList count={pids.Count}, sample={pids[0].Pid}:{pids[0].ProcessName}");
+            output.WriteLine($"[OsTrace] PidList count={pids.Count}.");
             Assert.NotEmpty(pids);
         }
 
@@ -462,7 +462,7 @@ public class P2RemainingServicesTests
                 }
             }
 
-            output.WriteLine($"[OsTrace] Received {logs.Count} structured logs; first={logs[0].ProcessName}[{logs[0].Pid}] <{logs[0].Level}> {logs[0].Message}");
+            output.WriteLine($"[OsTrace] Received {logs.Count} structured logs.");
             Assert.NotEmpty(logs);
         }
 
@@ -659,6 +659,23 @@ public class P2RemainingServicesTests
             Assert.Equal(signature, last.GetData("ImageSignature"));
         }
         finally { temp.Delete(true); }
+    }
+
+    [Fact]
+    public async Task ScreenshotFallbackOnlyRunsWhenScreenshotrIsMissing()
+    {
+        int calls = 0;
+        Task<byte[]> Instruments(CancellationToken _) { calls++; return Task.FromResult(new byte[] { 137, 80 }); }
+        Task<Stream> Missing(CancellationToken _) => throw new LockdownException("missing", "InvalidService");
+        Assert.Equal(new byte[] { 137, 80 }, await DeviceServiceOperations.CaptureAsync(Missing, Instruments, default));
+        var denied = new LockdownException("locked", "PasswordProtected");
+        Assert.Same(denied, await Assert.ThrowsAsync<LockdownException>(() =>
+            DeviceServiceOperations.CaptureAsync(_ => throw denied, Instruments, default)));
+        await Assert.ThrowsAsync<EndOfStreamException>(() => DeviceServiceOperations.CaptureAsync(
+            _ => Task.FromResult<Stream>(new ScriptedStream([])), Instruments, default));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            DeviceServiceOperations.CaptureAsync(Missing, Instruments, new CancellationToken(true)));
+        Assert.Equal(1, calls);
     }
 
     [Fact]

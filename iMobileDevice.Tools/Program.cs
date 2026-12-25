@@ -347,12 +347,9 @@ internal static class Program
                         command == "btlogger" && args.Value("--format") == "pcapng"
                         ? DeviceOffset(await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token)) : 0, token);
                 break;
-            case "webinspector cdp":
-                await SafariCdpDiscovery.RunAsync(ct => lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: ct), args.Value("--host") ?? "127.0.0.1", args.Number("--port", 9222), token, Console.Error.WriteLine);
-                break;
-            case "webinspector launch": case "webinspector opened-tabs": case "webinspector shell": case "webinspector js-shell":
-                await using (var stream = await lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: token))
-                    await WebInspectorAsync(args, stream, ct => lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: ct), token);
+            case "webinspector cdp": case "webinspector launch": case "webinspector opened-tabs":
+            case "webinspector shell": case "webinspector js-shell":
+                await RunWebInspectorAsync(args, (name, ct) => lockdown.ConnectToServiceAsync(name, cancellationToken: ct), token);
                 break;
             case var _ when command.StartsWith("developer fetch-symbols "):
                 var symbolOs = await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: token);
@@ -468,13 +465,8 @@ internal static class Program
                 Convert.ToInt64(rsd.PeerProperties.GetValueOrDefault("TimeZoneOffsetFromUTC"), CultureInfo.InvariantCulture), token);
         }
         else if (args.Command == "remote auxiliary-metadata") DeviceCommands.Print(rsd.AuxiliaryMetadata);
-        else if (args.Command == "webinspector cdp")
-            await SafariCdpDiscovery.RunAsync(ct => rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", ct), args.Value("--host") ?? "127.0.0.1", args.Number("--port", 9222), token, Console.Error.WriteLine);
-        else if (args.Command is "webinspector opened-tabs" or "webinspector launch" or "webinspector shell" or "webinspector js-shell")
-        {
-            await using var stream = await rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", token);
-            await WebInspectorAsync(args, stream, ct => rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", ct), token);
-        }
+        else if (args.Command is "webinspector cdp" or "webinspector opened-tabs" or "webinspector launch" or "webinspector shell" or "webinspector js-shell")
+            await RunWebInspectorAsync(args, (name, ct) => rsd.OpenCheckedServiceAsync(name + ".shim.remote", ct), token);
         else if (args.Command is "developer debugserver start-server" or "developer debugserver lldb")
             await DebugCommands.RemoteAsync(args, rsd, null, token);
         else if (args.Command == "developer debugserver applist")
@@ -502,10 +494,7 @@ internal static class Program
             await AccessibilityCommands.RunAsync(args, audit, token);
         }
         else if (args.Command == "developer screenshot")
-        {
-            await using var stream = await rsd.ConnectToServiceAsync("com.apple.mobile.screenshotr", token);
-            await File.WriteAllBytesAsync(args[0], await DeviceServiceOperations.ReadScreenshotAsync(stream, token), token);
-        }
+            await File.WriteAllBytesAsync(args[0], await DeviceServiceOperations.TakeScreenshotAsync(rsd, token), token);
         else if (args.Command == "apps install-record")
         {
             var record = await RemoteDeviceServices.GetInstallRecordAsync(rsd, args[0], token);
@@ -540,6 +529,21 @@ internal static class Program
         var updaters = args.Values("--updater");
         using var firmware = await FirmwareSource.OpenAsync(args, rsd.ProductType, token);
         DeviceCommands.Print(await FirmwarePreflight.CollectAsync(rsd, hardware, firmware.Path, updaters.Length == 0 ? null : updaters, token));
+    }
+
+    private static Task RunWebInspectorAsync(Arguments args, Func<string, CancellationToken, Task<Stream>> open, CancellationToken token)
+    {
+        Task<Stream> Connect(CancellationToken ct) => open(WebInspectorPages.ServiceName, ct);
+        return WebInspectorPages.RunWithDiagnosticsAsync(ct => open(NotificationProxyClient.ServiceName, ct), async () =>
+        {
+            if (args.Command == "webinspector cdp")
+            {
+                await SafariCdpDiscovery.RunAsync(Connect, args.Value("--host") ?? "127.0.0.1", args.Number("--port", 9222), token, Console.Error.WriteLine);
+                return;
+            }
+            await using var stream = await Connect(token);
+            await WebInspectorAsync(args, stream, Connect, token);
+        }, token);
     }
 
     private static async Task WebInspectorAsync(Arguments args, Stream stream, Func<CancellationToken,Task<Stream>> connect, CancellationToken token)

@@ -646,7 +646,10 @@ public sealed partial class LockdownClient : IAsyncDisposable
         if (!string.IsNullOrEmpty(error))
         {
             if (error is "InvalidHostID" or "InvalidPairRecord") InvalidateTrust();
-            throw new LockdownException($"lockdownd request '{request.GetString("Request")}' failed: {error}", error);
+            string? operation = request.GetString("Request");
+            if (operation == "StartService" && request.GetString("Service") is { } service)
+                operation = $"StartService({service})";
+            throw new LockdownException($"lockdownd request '{operation}' failed: {error}", error);
         }
 
         return reply;
