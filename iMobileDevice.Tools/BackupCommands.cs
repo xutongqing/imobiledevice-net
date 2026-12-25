@@ -6,6 +6,23 @@ namespace iMobileDevice.Tools;
 
 internal static class BackupCommands
 {
+    // DeviceLink reports transfer percentages before publication. A late device error can still abort the backup.
+    internal sealed class BackupProgress(TextWriter output) : IProgress<double>
+    {
+        private int last = -1;
+
+        public void Start() => output.WriteLine("Preparing backup. Keep the device connected and confirm on the device if prompted.");
+
+        public void Report(double value)
+        {
+            if (value is not (>= 0 and <= 100) || (int)value <= last) return;
+            last = (int)value;
+            output.WriteLine($"Device transfer: {last}%");
+        }
+
+        public void Published() => output.WriteLine("Backup snapshot saved.");
+    }
+
     private static async Task<string?> PasswordAsync(Arguments args, CancellationToken token)
     {
         if (!args.Has("--password-stdin")) return args.Value("--password");
@@ -111,8 +128,11 @@ internal static class BackupCommands
         if (unpack && !selection.IsEmpty && !patch) throw new ArgumentException("Filtered --unback requires --patch-manifest.");
         if (patch && string.IsNullOrEmpty(password) && await client.GetWillEncryptAsync(token))
             throw new ArgumentException("The encrypted manifest requires --password.");
+        var progress = args.Has("--progress") || !Console.IsErrorRedirected ? new BackupProgress(Console.Error) : null;
+        progress?.Start();
         var snapshot = await client.BackupSelectedAsync(args[0], selection, args.Has("--full"),
-            patch ? (folder, ct) => PruneAsync(folder, selection, password, ct) : null, cancellationToken: token);
+            patch ? (folder, ct) => PruneAsync(folder, selection, password, ct) : null, progress, token);
+        progress?.Published();
         if (unpack) Console.WriteLine(await BackupUnpack.RunAsync(snapshot, password, token));
     }
 

@@ -212,7 +212,7 @@ internal sealed class Arguments
         ["developer core-device display get-media-support-info"] = "--rsd=HOST,PORT",
         ["developer core-device display get-media-stream-server-status"] = "--rsd=HOST,PORT",
         ["afc shell"] = "--tool=NAME", ["apps afc"] = "BUNDLE --documents --tool=NAME", ["crash shell"] = "--tool=NAME",
-        ["backup2 backup"] = "DIRECTORY --check-space --full --only=PRESET --only-regex=REGEX --patch-manifest --password=PASSWORD --password-stdin --unback",
+        ["backup2 backup"] = "DIRECTORY --check-space --progress --full --only=PRESET --only-regex=REGEX --patch-manifest --password=PASSWORD --password-stdin --unback",
         ["backup2 restore"] = "DIRECTORY --source=UDID --password=PASSWORD --password-stdin --copy --system --no-reboot --no-settings --remove --skip-apps",
         ["backup2 list"] = "DIRECTORY --source=UDID --password=PASSWORD --password-stdin --offline",
         ["bonjour mobdev2"] = "--timeout=SECONDS --pair-records=PATH", ["bonjour remotepairing"] = "--timeout=SECONDS",

@@ -4,6 +4,8 @@
 
 ## 创建备份
 
+终端运行 `imobiledevice backup2 backup ./backups --full` 时会提示保持连接和在手机上确认。进度写入标准错误流，重定向后可用 `--progress` 显式开启。设备可能在准备时长时间不报告百分比。传输到达 100% 后仍需等待设备返回成功并完成本地快照发布。只有看到 `Backup snapshot saved.` 才表示新快照已保存。`--check-space` 仅查询空间，输出仍为 JSON。
+
 ```csharp
 using iMobileDevice.Managed.Backup;
 using iMobileDevice.Managed.Lockdown;

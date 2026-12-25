@@ -7,8 +7,25 @@ using Xunit;
 
 public partial class DeviceDiscoveryTests
 {
+    [Fact]
+    public void BackupTransferProgressDoesNotReportPublicationPrematurely()
+    {
+        var log = new StringWriter();
+        var progress = new BackupCommands.BackupProgress(log);
+        progress.Start();
+        foreach (var value in new[] { double.NaN, -1, 0, 0.5, 31.5, 31.9, 28, 100, 101 })
+            progress.Report(value);
+        var lines = log.ToString().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
+        Assert.Contains("confirm on the device", lines[0]);
+        Assert.Equal(new[] { "Device transfer: 0%", "Device transfer: 31%", "Device transfer: 100%" }, lines[1..]);
+        Assert.DoesNotContain("snapshot saved", log.ToString());
+        progress.Published();
+        Assert.Contains("Backup snapshot saved.", log.ToString());
+    }
+
     [Theory]
     [InlineData("backup2 backup directory")]
+    [InlineData("backup2 backup directory --progress --full")]
     [InlineData("backup2 backup directory --check-space")]
     [InlineData("backup2 cloud off")]
     [InlineData("backup2 encryption")]
