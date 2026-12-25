@@ -18,6 +18,29 @@ public class P2ServicesTests
         this.output = output;
     }
 
+    [Fact]
+    public async Task GoodbyeAllowsAnAbsentPayloadButRejectsPartialFrames()
+    {
+        using var stream = new ScriptedStream([]);
+        await using var relay = new DiagnosticsRelayClient(stream);
+        await relay.GoodbyeAsync();
+        using var request = new MemoryStream(stream.WrittenBytes);
+        Assert.Equal("Goodbye", (await new PlistServiceWire(request).ReceiveAsync(default)).AsDictionary().GetString("Request"));
+        await Assert.ThrowsAsync<EndOfStreamException>(() => new PlistServiceWire(Stream.Null).ReceiveAsync(default));
+        byte[] header = [0, 0, 0, 233];
+        await using var headerOnly = new DiagnosticsRelayClient(new ScriptedStream(header));
+        await headerOnly.GoodbyeAsync();
+        using var strict = new ScriptedStream(header);
+        await Assert.ThrowsAsync<EndOfStreamException>(() => new PlistServiceWire(strict).ReceiveAsync(default));
+        foreach (byte[] partial in new byte[][] { [0, 0], [0, 0, 0, 4, 1] })
+        {
+            await using var truncated = new DiagnosticsRelayClient(new ScriptedStream(partial));
+            await Assert.ThrowsAsync<EndOfStreamException>(() => truncated.GoodbyeAsync());
+        }
+        await using var denied = new DiagnosticsRelayClient(new ScriptedStream(FramePlist(new PlistDictionary { ["Status"] = "Failure" })));
+        await Assert.ThrowsAsync<DiagnosticsException>(() => denied.GoodbyeAsync());
+    }
+
     [Theory]
     [InlineData("MobileGestaltDeprecated")]
     [InlineData("Failure")]

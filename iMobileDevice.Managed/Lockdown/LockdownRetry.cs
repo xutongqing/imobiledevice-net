@@ -3,6 +3,10 @@ namespace iMobileDevice.Managed.Lockdown;
 using System.Net.Sockets;
 using iMobileDevice.Managed.Usbmuxd;
 
+// SslStream reports an abrupt EOF during a handshake as a plain IOException on macOS.
+// Scope retries to the TLS transport so local pairing file errors still fail immediately.
+internal sealed class LockdownHandshakeIOException(IOException cause) : IOException(cause.Message, cause);
+
 /// <summary>Bounds connection attempts. An attempt includes discovery and the Lockdown handshake.</summary>
 public sealed record LockdownRetryOptions
 {
@@ -21,7 +25,7 @@ public sealed record LockdownRetryOptions
             or SocketError.ConnectionRefused or SocketError.TimedOut or SocketError.NetworkDown or SocketError.NetworkReset
             or SocketError.NetworkUnreachable or SocketError.HostUnreachable or SocketError.NotConnected or SocketError.Shutdown
             or SocketError.AddressNotAvailable,
-        EndOfStreamException or TimeoutException => true,
+        EndOfStreamException or TimeoutException or LockdownHandshakeIOException => true,
         IOException { InnerException: SocketException } => true,
         _ => false
     };

@@ -3,6 +3,7 @@ namespace iMobileDevice.Managed.RemoteXpc;
 using System.Runtime.CompilerServices;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Afc;
+using iMobileDevice.Managed.Dvt;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
 public sealed record ApplicationListOptions(bool IncludeAppClips = true, bool IncludeRemovableApps = true,
@@ -21,6 +22,10 @@ public sealed record ApplicationListOptions(bool IncludeAppClips = true, bool In
 /// <summary>CoreDevice operations over the device's advertised RemoteXPC services.</summary>
 public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
 {
+    internal bool UsesUsbWebDisplay => OperatingSystem.IsMacOS() &&
+        Version.TryParse(rsd.OsVersion, out var os) && os.Major < 27;
+    internal string? DeviceUdid => rsd.UniqueDeviceId;
+
     private const string Prefix = "com.apple.coredevice.";
     private static string Service(string service) => Prefix + service;
     private static string Feature(string feature) => Prefix + "feature." + feature;
@@ -58,11 +63,11 @@ public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
         return await session.ReadServiceMessageAsync(token).ConfigureAwait(false);
     }
 
-    private static IOException ResponseError(Map response)
+    internal static IOException ResponseError(Map response)
     {
         var error = response.GetValueOrDefault("CoreDevice.error") as Map;
         var info = error?.GetValueOrDefault("userInfo") as Map;
-        return new IOException($"CoreDevice request failed ({error?.GetValueOrDefault("code")}): {info?.GetValueOrDefault("NSLocalizedDescription") ?? "missing output"}");
+        return new IOException($"CoreDevice request failed ({error?.GetValueOrDefault("code")}): {info?.GetValueOrDefault("NSLocalizedDescription") ?? info?.GetValueOrDefault("NSDebugDescription") ?? "missing output"}");
     }
 
     private async IAsyncEnumerable<object?> StreamAsync(string service, string feature, Map? input, [EnumeratorCancellation] CancellationToken token, string? action = null)
@@ -223,8 +228,18 @@ public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
         return selected?.GetValueOrDefault("primary") is true ? null : selected?.GetValueOrDefault("uniqueId") as string;
     }
 
+    internal static bool UseInstrumentsScreenshot(string? osVersion, string? displayId, bool hasInstruments) =>
+        hasInstruments && displayId == null && Version.TryParse(osVersion, out var version) && version.Major == 18;
+
     public async Task<byte[]> CaptureScreenshotAsync(string? displayId = null, CancellationToken token = default)
     {
+        // iOS 18 advertises capturescreenshot but can drop the transport on invocation.
+        // Instruments can capture the built-in screen over this same, already selected RSD.
+        if (UseInstrumentsScreenshot(rsd.OsVersion, displayId, rsd.Services.ContainsKey(DvtClient.DtServiceHubName)))
+        {
+            await using var instruments = await DvtClient.ConnectAsync(rsd, token).ConfigureAwait(false);
+            return await instruments.TakeScreenshotAsync(token).ConfigureAwait(false);
+        }
         displayId ??= ActiveDisplayId(await GetDisplayInfoAsync(token).ConfigureAwait(false));
         var result = await InvokeAsync("screencaptureservice", "capturescreenshot", new() { ["displayUniqueID"] = displayId,
             ["requestedFormat"] = "png" }, token, "capturescreenshot").ConfigureAwait(false);

@@ -39,7 +39,7 @@ if (link != null) Console.WriteLine(await link.TextAsync(Token));
 - 旧版 USB RSD 可使用 `remote start-tunnel --connection-type usb --protocol quic`，也可以用 `--rsd HOST PORT` 明确指定已发现的 RSD 服务。需要设备提供 RemotePairing 的 XPC 隧道服务且本机保存该设备的配对密钥。此命令不会自动配对。普通 USB 默认走 Lockdown 的 TCP 代理。
 - Wi-Fi 默认使用 TCP。已配对且支持 [RemotePairing QUIC](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/remote/tunnel_service.py) 的设备可指定 `--connection-type wifi --protocol quic`，需要可加载的 [libquiche](https://github.com/cloudflare/quiche) C 接口。本地验证使用 0.30.1。QUIC 控制通道验证已配对的设备，数据通道使用自签名证书。`--quic-peer-sha256` 可指定预先核实的 64 位十六进制证书摘要，省略时只提示摘要。请在可信网络上使用。
 - `remote tunneld --websocket` 仅限本机。`/connect?udid=DEVICE_ID` 使用已发布的 RSD 端口，可用 `port` 指定该设备的服务端口。Unix 上 `--daemonize` 在成功绑定后输出子进程号。常驻 Wi-Fi 模式还需 `--udid`。
-- `serve-web` 和 `serve-vnc` 需要兼容 CoreDevice 视频的设备和 FFmpeg，支持 `--low-latency`。macOS 浏览器可点按启用声音，`--no-audio` 关闭此入口。VNC 的 `--audio` 依赖 ffplay，在主机播放。`--control --share-clipboard` 仅允许本机连接，双向同步文字，支持 [RFB Extended Clipboard](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst) 的客户端可传输中文。默认不传剪贴板。
+- macOS 连接低于 iOS 27 的 USB 手机时，`serve-web` 可以[本机静音查看屏幕](managed-cli.md)。CoreDevice 视频模式的 `serve-web` 和 `serve-vnc` 需要兼容设备和 FFmpeg，支持 `--low-latency`。macOS 浏览器可点按启用声音，`--no-audio` 关闭此入口。VNC 的 `--audio` 依赖 ffplay，在主机播放。`--control --share-clipboard` 仅允许本机连接，双向同步文字，支持 [RFB Extended Clipboard](https://github.com/rfbproto/rfbproto/blob/master/rfbproto.rst) 的客户端可传输中文。默认不传剪贴板。
 
 ## 恢复与签名
 

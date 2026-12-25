@@ -5,10 +5,33 @@ using System.Net.Sockets;
 using System.Text;
 using System.Threading.Channels;
 using iMobileDevice.Managed.Bonjour;
+using iMobileDevice.Managed.Usbmuxd;
 using Xunit;
 
 public class BonjourDiscoveryTests
 {
+    [Fact]
+    public void WirelessRouteRequiresTheRightIdAddressAndLinkScope()
+    {
+        byte[] address = new byte[128];
+        address[0] = 28;
+        address[1] = 30;
+        IPAddress.Parse("fe80::2").GetAddressBytes().CopyTo(address, 8);
+        BitConverter.GetBytes(4).CopyTo(address, 24);
+        var route = new UsbmuxdDeviceInfo(9, "ab-cd", 0, UsbmuxdConnectionType.Network, NetworkAddress: address);
+        var ep = new BonjourEndpoint(IPAddress.Parse("fe80::2"), 32498, 4);
+        Assert.True(BonjourClient.MatchesNetworkRoute(route, ep, "ABCD"));
+        Assert.False(BonjourClient.MatchesNetworkRoute(route, ep, "other"));
+        Assert.False(BonjourClient.MatchesNetworkRoute(route, ep with { InterfaceIndex = 5 }, null));
+        Assert.False(BonjourClient.MatchesNetworkRoute(route with { ConnectionType = UsbmuxdConnectionType.Usb }, ep, null));
+        Assert.False(BonjourClient.MatchesNetworkRoute(route with { NetworkAddress = address[..10] }, ep, null));
+        address[0] = 16;
+        address[1] = 2;
+        IPAddress.Loopback.GetAddressBytes().CopyTo(address, 4);
+        Assert.True(BonjourClient.MatchesNetworkRoute(route, new(IPAddress.Loopback, 32498), "ab-cd"));
+        Assert.False(BonjourClient.MatchesNetworkRoute(route, ep, null));
+    }
+
     [Fact]
     public void ServiceTypeConstantsMatchPymobiledevice3Baseline()
     {

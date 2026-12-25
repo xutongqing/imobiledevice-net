@@ -5,7 +5,7 @@ using iMobileDevice.Managed.RemoteXpc;
 
 internal static class DisplayCommands
 {
-    internal static async Task RunAsync(Arguments args, CoreDeviceClient device, CancellationToken token)
+    internal static async Task RunAsync(Arguments args, CoreDeviceClient? device, CancellationToken token, string? usbUdid = null)
     {
         string host = args.Value("--bind") ?? "127.0.0.1";
         var address = host == "localhost" ? IPAddress.Loopback : IPAddress.Parse(host);
@@ -20,8 +20,16 @@ internal static class DisplayCommands
         bool lowLatency = args.Has("--low-latency"), clipboard = args.Has("--share-clipboard");
         if (clipboard && !control) throw new ArgumentException("--share-clipboard requires --control on loopback.");
         if (args.Has("--audio") && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("VNC audio requires macOS and ffplay.");
+        if (web && usbUdid != null)
+        {
+            if (control || display.HasValue) throw new NotSupportedException("USB mirroring is view only and uses the built-in display.");
+            await DisplayMirror.ServeUsbWebAsync(address, port, password, usbUdid, token, Console.Error.WriteLine);
+            return;
+        }
+        ArgumentNullException.ThrowIfNull(device);
+        bool local = web && device.UsesUsbWebDisplay;
         if (web) await DisplayMirror.ServeWebAsync(address, port, password, device, display, control, token,
-            OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency, Console.Error.WriteLine);
+            !local && OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency, Console.Error.WriteLine);
         else await DisplayMirror.ServeVncAsync(address, port, password, device, display, control, token,
             args.Has("--audio"), clipboard, lowLatency, Console.Error.WriteLine);
     }

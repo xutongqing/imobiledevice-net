@@ -20,10 +20,15 @@ public sealed class PlistServiceWire(Stream stream, PlistFormat sendFormat = Pli
         await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<PlistNode> ReceiveAsync(CancellationToken cancellationToken)
+    public async Task<PlistNode> ReceiveAsync(CancellationToken cancellationToken) =>
+        await ReceiveOrEofAsync(cancellationToken).ConfigureAwait(false) ?? throw new EndOfStreamException();
+
+    internal async Task<PlistNode?> ReceiveOrEofAsync(CancellationToken cancellationToken)
     {
         byte[] header = new byte[4];
-        await stream.ReadExactlyAsync(header, cancellationToken).ConfigureAwait(false);
+        int read = await stream.ReadAtLeastAsync(header, header.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
+        if (read == 0) return null;
+        if (read != header.Length) throw new EndOfStreamException("Truncated plist frame header.");
         uint length = BinaryPrimitives.ReadUInt32BigEndian(header);
         if (length == 0 || length > MaxPayloadLength)
         {
@@ -31,7 +36,9 @@ public sealed class PlistServiceWire(Stream stream, PlistFormat sendFormat = Pli
         }
 
         byte[] body = new byte[length];
-        await stream.ReadExactlyAsync(body, cancellationToken).ConfigureAwait(false);
+        int received = await stream.ReadAtLeastAsync(body, body.Length, throwOnEndOfStream: false, cancellationToken).ConfigureAwait(false);
+        if (received == 0) return null;
+        if (received != body.Length) throw new EndOfStreamException("Truncated plist frame body.");
         return PlistSerializer.Parse(body);
     }
 

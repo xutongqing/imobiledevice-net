@@ -223,6 +223,7 @@ public sealed class InstallationProxyClient : IAsyncDisposable
             throw new FileNotFoundException($"Application package '{localPackagePath}' was not found.", localPackagePath);
         }
 
+        if (!isDirectory) IpaPreflight.CheckFile(localPackagePath);
         string fileName = Path.GetFileName(localPackagePath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
         if (string.IsNullOrWhiteSpace(fileName))
         {
@@ -572,7 +573,9 @@ public sealed class InstallationProxyClient : IAsyncDisposable
 
         if (reply.GetString("Error") is { } error)
         {
-            throw new AppsException($"Installation Proxy {command} failed: {error}.", error, reply.GetString("ErrorDescription"));
+            var hint = error == "ApplicationVerificationFailed"
+                ? " Check the app signature and provisioning profile for this device." : "";
+            throw new AppsException($"Installation Proxy {command} failed: {error}.{hint}", error, reply.GetString("ErrorDescription"));
         }
 
         return reply;

@@ -2,6 +2,7 @@ namespace iMobileDevice.Managed.Tests;
 
 using System.Buffers.Binary;
 using System.Text;
+using System.IO.Compression;
 using iMobileDevice.Managed.Afc;
 using iMobileDevice.Managed.Apps;
 using iMobileDevice.Managed.Plist;
@@ -11,6 +12,39 @@ public class AppsProtocolTests
 {
     private const string BundleA = "com.example.alpha";
     private const string BundleB = "com.example.beta";
+
+    [Theory]
+    [InlineData(0x19, true)]
+    [InlineData(0x1d, false)]
+    public async Task IpaChecksTheDeclaredExecutableBeforeSendingInstallationData(int command, bool unsigned)
+    {
+        var dir = Directory.CreateTempSubdirectory();
+        try
+        {
+            string file = Path.Combine(dir.FullName, "Demo.ipa");
+            var image = new byte[48];
+            BinaryPrimitives.WriteUInt32LittleEndian(image, 0xfeedfacf);
+            BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(12), 2);
+            BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(16), 1);
+            BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(20), 16);
+            BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(32), command);
+            BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(36), 16);
+            using (var archive = ZipFile.Open(file, ZipArchiveMode.Create))
+            {
+                using (var info = archive.CreateEntry("Payload/Demo.app/Info.plist").Open())
+                    info.Write(PlistSerializer.WriteBinary(new PlistDictionary { ["CFBundleExecutable"] = "Main" }));
+                using var binary = archive.CreateEntry("Payload/Demo.app/Main").Open();
+                binary.Write(image);
+            }
+            if (!unsigned) { IpaPreflight.CheckFile(file); return; }
+            Assert.Equal("UnsignedPackage", Assert.Throws<AppsException>(() => IpaPreflight.CheckFile(file)).DeviceError);
+            using var output = new MemoryStream();
+            await using var streaming = new StreamingZipConduitClient(output);
+            await Assert.ThrowsAsync<AppsException>(() => streaming.InstallAsync(file));
+            Assert.Equal(0, output.Length);
+        }
+        finally { dir.Delete(true); }
+    }
 
     [Fact]
     public async Task ListLooksUpApplicationsWithTypeAndPlaceholderOptions()

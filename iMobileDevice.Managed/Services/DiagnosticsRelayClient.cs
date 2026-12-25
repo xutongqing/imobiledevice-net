@@ -202,8 +202,16 @@ public sealed class DiagnosticsRelayClient : IAsyncDisposable
 
     public async Task GoodbyeAsync(CancellationToken cancellationToken = default)
     {
-        PlistDictionary reply = await ExchangeAsync(new PlistDictionary { ["Request"] = "Goodbye" }, cancellationToken).ConfigureAwait(false);
-        EnsureSuccess(reply, "Goodbye");
+        ObjectDisposedException.ThrowIf(disposed, this);
+        await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await wire.SendAsync(new PlistDictionary { ["Request"] = "Goodbye" }, cancellationToken).ConfigureAwait(false);
+            // On Wi-Fi, the relay can close after the length prefix without sending any acknowledgment bytes.
+            var reply = await wire.ReceiveOrEofAsync(cancellationToken).ConfigureAwait(false);
+            if (reply != null) EnsureSuccess(reply.AsDictionary(), "Goodbye");
+        }
+        finally { ioLock.Release(); }
     }
 
     private async Task<PlistDictionary> ExchangeAsync(PlistDictionary request, CancellationToken cancellationToken)

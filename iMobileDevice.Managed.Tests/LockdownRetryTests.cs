@@ -66,6 +66,22 @@ public partial class DeviceDiscoveryTests
     }
 
     [Fact]
+    public async Task AbruptTlsDisconnectIsRetriedButLocalIoAndTrustErrorsAreNot()
+    {
+        int attempts = 0;
+        var eof = new IOException("Unexpected TLS EOF");
+        var error = await Assert.ThrowsAsync<LockdownHandshakeIOException>(() => FastRetry.RunAsync(_ =>
+        {
+            attempts++;
+            throw new LockdownHandshakeIOException(eof);
+        }, default));
+        Assert.Same(eof, error.InnerException);
+        Assert.Equal(FastRetry.MaxAttempts, attempts);
+        Assert.False(LockdownRetryOptions.IsTransient(new IOException("Pairing file unavailable")));
+        Assert.False(LockdownRetryOptions.IsTransient(new System.Security.Authentication.AuthenticationException()));
+    }
+
+    [Fact]
     public async Task DeadlineIsNotCallerCancellation()
     {
         int attempts = 0;

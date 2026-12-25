@@ -29,6 +29,7 @@ public sealed class StreamingZipConduitClient(Stream stream) : IAsyncDisposable
         if (app && !Path.TrimEndingDirectorySeparator(package).EndsWith(".app", StringComparison.OrdinalIgnoreCase))
             throw new ArgumentException("Expected an .app directory.", nameof(package));
         using var zip = app ? null : ZipFile.OpenRead(package);
+        if (zip != null) IpaPreflight.CheckArchive(zip);
         var entries = zip != null ? ArchiveRecords(zip) : await DirectoryRecordsAsync(new(package), token).ConfigureAwait(false);
         var unique = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in entries)

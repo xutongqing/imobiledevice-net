@@ -114,15 +114,47 @@ public sealed partial class BonjourClient
     private async IAsyncEnumerable<(string Hostname, LockdownClient Client)> DiscoverMobdev2Async(string? udid, string? pairRecords,
         bool onlyPaired, TimeSpan? timeout, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
-        var records = await LoadRecordsAsync(pairRecords, cancellationToken).ConfigureAwait(false);
         var services = await BrowseMobdev2Async(timeout, cancellationToken).ConfigureAwait(false);
-        await foreach (var match in OpenMobdev2Async(services, records, udid, onlyPaired, timeout, cancellationToken).ConfigureAwait(false))
+        if (services.Count == 0) yield break;
+        var (records, routes) = await LoadRecordsAsync(pairRecords, cancellationToken).ConfigureAwait(false);
+        await foreach (var match in OpenMobdev2Async(services, records, udid, onlyPaired, timeout, cancellationToken, routes).ConfigureAwait(false))
             yield return match;
+    }
+
+    // Some devices prohibit reading UniqueDeviceID before TLS over Wi-Fi. Prefer a network
+    // route already identified by usbmuxd. Never substitute its USB entry or another address.
+    internal static bool MatchesNetworkRoute(UsbmuxdDeviceInfo route, BonjourEndpoint endpoint, string? udid)
+    {
+        if (route.ConnectionType != UsbmuxdConnectionType.Network || route.NetworkAddress is not { Length: >= 2 } data ||
+            (udid != null && !string.Equals(UsbmuxdClient.NormalizeUdid(route.SerialNumber), UsbmuxdClient.NormalizeUdid(udid),
+                StringComparison.OrdinalIgnoreCase))) return false;
+        var ip = endpoint.ToIPEndPoint().Address;
+        // Darwin sockaddr_in and sockaddr_in6. The scope is a host-order interface index.
+        if (data[0] == 16 && data[1] == 2 && data.Length >= 16)
+            return new IPAddress(data.AsSpan(4, 4)).Equals(ip);
+        if (data[0] != 28 || data[1] != 30 || data.Length < 28) return false;
+        var address = new IPAddress(data.AsSpan(8, 16), BitConverter.ToUInt32(data, 24));
+        return address.Equals(ip);
+    }
+
+    private static async Task<LockdownClient?> OpenNetworkRouteAsync(UsbmuxdDeviceInfo route, CancellationToken token)
+    {
+        var client = await LockdownClient.ConnectAsync(new UsbmuxdClient(), route, cancellationToken: token).ConfigureAwait(false);
+        try
+        {
+            if (client.IsSslEnabled && string.Equals(UsbmuxdClient.NormalizeUdid(route.SerialNumber),
+                UsbmuxdClient.NormalizeUdid(await client.GetStringValueAsync("UniqueDeviceID", cancellationToken: token).ConfigureAwait(false)),
+                StringComparison.OrdinalIgnoreCase)) return client;
+        }
+        catch { await client.DisposeAsync().ConfigureAwait(false); throw; }
+        await client.DisposeAsync().ConfigureAwait(false);
+        return null;
     }
 
     internal static async IAsyncEnumerable<(string Hostname, LockdownClient Client)> OpenMobdev2Async(
         IEnumerable<BonjourServiceRecord> services, IReadOnlyList<PairRecord> records, string? udid, bool onlyPaired,
-        TimeSpan? timeout, [EnumeratorCancellation] CancellationToken cancellationToken)
+        TimeSpan? timeout, [EnumeratorCancellation] CancellationToken cancellationToken,
+        IReadOnlyList<UsbmuxdDeviceInfo>? routes = null)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var endpoints = new HashSet<IPEndPoint>();
@@ -135,17 +167,31 @@ public sealed partial class BonjourClient
             var candidates = (exact.Length == 0 ? records : exact).Where(r => MatchesTags(r.HostId, service.TxtRecords))
                 .Cast<PairRecord?>().ToList();
             if (!onlyPaired) candidates.Add(null);
-            foreach (var ep in MappedEndpoints(service))
+            var mapped = MappedEndpoints(service).ToArray();
+            var routed = mapped.Select(ep => (Endpoint: ep, Route: routes?.FirstOrDefault(r => MatchesNetworkRoute(r, ep, udid))))
+                .OrderByDescending(pair => pair.Route != null);
+            foreach (var (ep, route) in routed)
             {
                 if (endpoints.Contains(ep.ToIPEndPoint())) continue;
                 LockdownClient? client = null;
+                if (route != null)
+                {
+                    using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    limit.CancelAfter(timeout ?? TimeSpan.FromSeconds(5));
+                    try { client = await OpenNetworkRouteAsync(route, limit.Token).ConfigureAwait(false); }
+                    catch (Exception ex) when (ex is IOException or SocketException or LockdownException or UsbmuxdException
+                        or AuthenticationException or OperationCanceledException) { cancellationToken.ThrowIfCancellationRequested(); }
+                }
                 foreach (var record in candidates)
                 {
+                    if (client != null) break;
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(5));
                     try
                     {
-                        client = await LockdownClient.ConnectTcpCoreAsync(ep.FormattedAddress, ep.Port, record, udid, true, deadline.Token).ConfigureAwait(false);
+                        // mobdev2 can advertise the sync port while Lockdown listens on 62078.
+                        ushort port = ep.Port == 32498 ? LockdownClient.LockdownPort : ep.Port;
+                        client = await LockdownClient.ConnectTcpCoreAsync(ep.FormattedAddress, port, record, udid, true, deadline.Token).ConfigureAwait(false);
                         break;
                     }
                     catch (LockdownException ex) when (ex.ErrorCode == "DeviceMismatch") { break; }
@@ -188,7 +234,8 @@ public sealed partial class BonjourClient
         return !found;
     }
 
-    private static async Task<List<PairRecord>> LoadRecordsAsync(string? path, CancellationToken token)
+    private static async Task<(List<PairRecord> Records, IReadOnlyList<UsbmuxdDeviceInfo> Routes)> LoadRecordsAsync(
+        string? path, CancellationToken token)
     {
         var result = new List<PairRecord>();
         var store = PairRecordStore.Default;
@@ -207,15 +254,17 @@ public sealed partial class BonjourClient
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or InvalidDataException or System.Xml.XmlException or LockdownException) { }
             }
         }
-        if (path != null) return result;
+        if (path != null) return (result, []);
+        IReadOnlyList<UsbmuxdDeviceInfo> routes = [];
         var mux = new UsbmuxdClient();
         try
         {
-            foreach (var device in await mux.ListDevicesAsync(token).ConfigureAwait(false))
+            routes = await mux.ListDevicesAsync(token).ConfigureAwait(false);
+            foreach (var device in routes)
                 if (await mux.ReadPairRecordAsync(device.SerialNumber, token).ConfigureAwait(false) is { } record)
                     result.Add(record);
         }
         catch (Exception ex) when (ex is UsbmuxdException or SocketException or IOException) { }
-        return result;
+        return (result, routes);
     }
 }

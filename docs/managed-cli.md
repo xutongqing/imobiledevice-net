@@ -36,6 +36,20 @@ imobiledevice profile list
 - `notification observe-all` 订阅 SDK 的已知通知名。可用 `--names FILE` 追加固件相关的通知列表，每行一个。`syslog live` 支持文本和逐行 JSON，按 Ctrl+C 停止。
 - 连接设备的操作可能弹出配对请求。设备控制、安装、修改配置和删除数据的命令请仅用于已授权的目标。自动化回归使用本地模拟数据。
 
+## 无线发现、开发者镜像和 USB 投屏
+
+```sh
+imobiledevice bonjour mobdev2 --udid UDID --timeout 4
+imobiledevice mounter list --udid UDID
+imobiledevice developer core-device display serve-web --http-port 8080 --no-audio --udid UDID
+```
+
+- 无线验证需要已配对、启用 Wi-Fi 同步且可以互访的设备。发现命令不会修改同步设置。系统已识别 Bonjour 地址时，工具优先通过匹配的 usbmuxd Network 连接建立 TLS 并复核设备标识。可拔掉 USB 再检查是否仍能发现指定设备。
+- 在 macOS 上直连低于 iOS 27 的手机时，网页投屏使用 AVFoundation。仅连接目标手机，保持解锁，打开 http://127.0.0.1:8080/ 查看，按 Ctrl+C 停止。此模式只显示内置屏幕，限本机单个观看者，无声音和控制功能，可用 `--password` 启用 HTTP Basic 认证。参数可能出现在命令行历史中。需要 Xcode Command Line Tools 编译临时采集程序，无需开发者镜像或 FFmpeg。在 iOS 18 上完成真机验证。停止后若立刻重启，macOS 重新识别屏幕可能需要约 20 秒。建议保留服务，直接在浏览器中重新连接。
+- 需要个性化开发者镜像的服务可在开启开发者模式后运行 `mounter auto-mount --image personalized-dmg --udid UDID`。会按需下载镜像，可能向 Apple 提交设备 ECID 等参数申请签名。先检查挂载列表，测试后仅对本次新增的挂载执行 `mounter umount-personalized --udid UDID`。
+- 在 iOS 18 上使用 CoreDevice 截取默认屏幕时，如果同一 RSD 连接公布 Instruments 服务，工具会通过该服务截图。显式指定显示器时仍使用 CoreDevice。
+- 安装与升级需要手机认可的签名和描述文件。普通与流式安装都会在传输前检查本地 IPA 中可识别的未签名 64 位主程序。这项检查不能保证证书、描述文件和签名有效，最终由设备验证。
+
 ## 调试、Safari 和恢复
 
 - `developer screenshot FILE` 优先使用 screenshotr。直连时只有设备明确返回 `InvalidService` 才回退到同一设备的 Instruments 截图。指定 `--rsd HOST PORT` 时按该连接公布的服务选择，取消、拒绝访问和损坏的回复均不会触发重试。

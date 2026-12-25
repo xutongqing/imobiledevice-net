@@ -179,6 +179,11 @@ internal static class Program
             return 0;
         }
         if (command == "usbmux forward") { await ForwardCommand.RunAsync(args, mux, token); return 0; }
+        if (command == "developer core-device display serve-web" && OperatingSystem.IsMacOS())
+        {
+            await ServeMacDisplayAsync(args, mux, token);
+            return 0;
+        }
         var device = DeviceSelection.RequiresUniqueTarget(args)
             ? DeviceSelection.ForDataChange(args, await mux.ListDevicesAsync(token))
             : await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
@@ -397,8 +402,7 @@ internal static class Program
             case "lockdown start-tunnel":
                 await ExternalTunnel.RunAsync(lockdown, args.Has("--script-mode"), token); break;
             case var _ when command.StartsWith("remote ") || command.StartsWith("developer core-device ") || command.StartsWith("notification ") || command.StartsWith("cryptex ") || command == "apps install-record":
-                await using (var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token)))
-                await using (var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token)) await RemoteAsync(args, rsd, token);
+                await RunViaProxyAsync(args, lockdown, token);
                 break;
             case "developer shell":
                 await using (var instruments = await DvtClient.ConnectInstrumentsAsync(lockdown, args[0], token))
@@ -414,6 +418,35 @@ internal static class Program
             default: throw new ArgumentException("Unknown command.");
         }
         return 0;
+    }
+
+    private static async Task ServeMacDisplayAsync(Arguments args, UsbmuxdClient mux, CancellationToken token)
+    {
+        // The previous screen capture may still be releasing its USB interface.
+        // Pin the requested identity across discovery and handshake retries.
+        var udid = UsbmuxdClient.NormalizeUdid(args.Value("--udid"))
+            ?? (await mux.SelectDeviceAsync(cancellationToken: token))?.SerialNumber
+            ?? throw new IOException("No matching device.");
+        await using (var client = await LockdownClient.ConnectWithRetryAsync(udid, mux, connectionType: null,
+            options: new LockdownRetryOptions { MaxAttempts = 6 }, cancellationToken: token))
+        {
+            if (client.Device.ConnectionType != UsbmuxdConnectionType.Usb ||
+                !Version.TryParse(await client.GetStringValueAsync("ProductVersion", cancellationToken: token), out var os) ||
+                os.Major >= 27)
+            {
+                await RunViaProxyAsync(args, client, token);
+                return;
+            }
+        }
+        // AVFoundation does not need a long-lived Lockdown connection or a proxy.
+        await DisplayCommands.RunAsync(args, null, token, udid);
+    }
+
+    private static async Task RunViaProxyAsync(Arguments args, LockdownClient lockdown, CancellationToken token)
+    {
+        await using var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token));
+        await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token);
+        await RemoteAsync(args, rsd, token);
     }
 
     private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)

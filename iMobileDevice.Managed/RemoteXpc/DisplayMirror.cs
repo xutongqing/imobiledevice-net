@@ -48,7 +48,32 @@ public static class DisplayMirror
         bool audio = false, bool lowLatency = false, Action<string>? log = null)
     {
         Validate(address, port, control, audio);
+        if (device.UsesUsbWebDisplay)
+        {
+            if (control || display.HasValue || audio)
+                throw new NotSupportedException("USB mirroring is view only and uses the built-in display without audio.");
+            await ServeUsbWebAsync(address, port, password, device.DeviceUdid, token, log);
+            return;
+        }
         device.RequireVideoStream();
+        await ServeWebCoreAsync(address, port, password, device, display, control, token, audio, lowLatency, log, null);
+    }
+
+    /// <summary>View the selected USB phone over loopback using macOS screen capture, without a developer image.</summary>
+    public static async Task ServeUsbWebAsync(IPAddress address, int port, string? password, string? udid,
+        CancellationToken token, Action<string>? log = null)
+    {
+        Validate(address, port, false, false);
+        if (!IPAddress.IsLoopback(address)) throw new ArgumentException("USB display requires a loopback address.", nameof(address));
+        ArgumentException.ThrowIfNullOrWhiteSpace(udid);
+        using var usb = await MacUsbDisplay.PrepareAsync(udid, token);
+        log?.Invoke("Using USB screen mirroring on macOS (view only, no audio).");
+        await ServeWebCoreAsync(address, port, password, null, null, false, token, false, false, log, usb);
+    }
+
+    private static async Task ServeWebCoreAsync(IPAddress address, int port, string? password, CoreDeviceClient? device,
+        long? display, bool control, CancellationToken token, bool audio, bool lowLatency, Action<string>? log, MacUsbDisplay? usb)
+    {
         using var server = new HttpListener();
         bool wildcard = address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
         var url = new UriBuilder("http", address.ToString(), port).Uri;
@@ -76,7 +101,7 @@ public static class DisplayMirror
                     response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
                     response.Headers["Referrer-Policy"] = "no-referrer";
                     var request = context.Request;
-                    if (control && request.Headers["Host"] != url.Authority) response.StatusCode = 403;
+                    if ((usb != null || control) && request.Headers["Host"] != url.Authority) response.StatusCode = 403;
                     else if (password != null && !PasswordMatches(context.Request.Headers["Authorization"], password))
                     {
                         response.StatusCode = 401;
@@ -131,7 +156,7 @@ public static class DisplayMirror
                         {
                             active = (control || audio) && pending == request.QueryString["viewer"] ? pending : null;
                             pending = null;
-                            input = control && active is { Length: 32 } ? MirrorInput.Create(device, display) : null;
+                            input = control && active is { Length: 32 } ? MirrorInput.Create(device!, display) : null;
                             viewerLifetime?.Dispose();
                             viewerLifetime = CancellationTokenSource.CreateLinkedTokenSource(end.Token);
                             session = Guid.NewGuid();
@@ -155,7 +180,7 @@ public static class DisplayMirror
 
         async Task SendAudioAsync(HttpListenerResponse response, Guid id, CancellationToken ct)
         {
-            try { await MirrorAudio.PlayAsync(device, id, response.OutputStream, ct); }
+            try { await MirrorAudio.PlayAsync(device!, id, response.OutputStream, ct); }
             finally { response.Abort(); }
         }
 
@@ -165,14 +190,23 @@ public static class DisplayMirror
             {
                 response.ContentType = "multipart/x-mixed-replace; boundary=frame";
                 response.SendChunked = true;
-                await WithDecoderAsync(device, display, true, async (frames, ct) =>
+                if (usb != null)
+                {
+                    await usb.StreamAsync(response.OutputStream, lifetime.Token);
+                    return;
+                }
+                await WithDecoderAsync(device!, display, true, async (frames, ct) =>
                 {
                     await using var inputSession = controls;
                     await frames.CopyToAsync(response.OutputStream, ct);
                 }, lifetime.Token, id, lowLatency);
             }
+            catch (IOException e) when (e.InnerException is SocketException
+                { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown })
+            { log?.Invoke("Display viewer disconnected."); }
             catch (Exception e) when (!end.IsCancellationRequested) { log?.Invoke($"Display stream ended: {e.Message}"); }
-            catch (OperationCanceledException) when (end.IsCancellationRequested) { }
+            catch (Exception e) when (end.IsCancellationRequested &&
+                e is OperationCanceledException or IOException or SocketException or HttpListenerException or ObjectDisposedException) { }
             finally { lifetime.Cancel(); response.Abort(); }
         }
     }

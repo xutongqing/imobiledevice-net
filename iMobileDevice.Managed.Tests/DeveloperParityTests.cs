@@ -11,6 +11,7 @@ using iMobileDevice.Managed.Dvt;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 using iMobileDevice.Managed.Services;
+using iMobileDevice.Managed.Usbmuxd;
 using Xunit;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
@@ -174,9 +175,53 @@ public sealed class DeveloperParityTests
         Assert.Equal(0.65, ((Map)frames.Last()["pointTwo"]!)["x"]);
     }
 
+    [Theory]
+    [InlineData("18.7.12", null, true, true)]
+    [InlineData("18.7.12", "secondary", true, false)]
+    [InlineData("18.7.12", null, false, false)]
+    [InlineData("27.0", null, true, false)]
+    [InlineData(null, null, true, false)]
+    public void ScreenshotRoutePreservesExplicitDisplaySelection(string? os, string? display, bool instruments, bool expected) =>
+        Assert.Equal(expected, CoreDeviceClient.UseInstrumentsScreenshot(os, display, instruments));
+
+    [Fact]
+    public async Task MacUsbDisplayHelperBuildsWithoutOpeningADevice()
+    {
+        if (!OperatingSystem.IsMacOS() || !File.Exists("/usr/bin/xcrun")) return;
+        using var limit = new CancellationTokenSource(TimeSpan.FromMinutes(1));
+        using var helper = await MacUsbDisplay.PrepareAsync("test-device", limit.Token);
+    }
+
+    [Fact]
+    public void LocalDisplayRejectsMissingAmbiguousOrMismatchedUsbTargets()
+    {
+        var device = new UsbmuxdDeviceInfo(1, "aa-bb", 1, UsbmuxdConnectionType.Usb);
+        var other = new UsbmuxdDeviceInfo(2, "ccdd", 1, UsbmuxdConnectionType.Usb);
+        var wireless = device with { ConnectionType = UsbmuxdConnectionType.Network };
+        Assert.Same(device, MacUsbDisplay.SelectUsb([device, wireless], "AABB"));
+        Assert.Throws<IOException>(() => MacUsbDisplay.SelectUsb([wireless], "aabb"));
+        Assert.Throws<IOException>(() => MacUsbDisplay.SelectUsb([device, other], "aabb"));
+        Assert.Throws<IOException>(() => MacUsbDisplay.SelectUsb([other], "aabb"));
+        using var source = typeof(DisplayMirror).Assembly.GetManifestResourceStream("UsbDisplay.m");
+        Assert.NotNull(source);
+    }
+
+    [Fact]
+    public void CoreDeviceExposesActionErrorsWithoutDumpingUserInfo()
+    {
+        var info = new Map { ["NSDebugDescription"] = "Action is not implemented.", ["private"] = "value" };
+        var response = new Map { ["CoreDevice.error"] = new Map { ["userInfo"] = info, ["code"] = 2L } };
+        var error = CoreDeviceClient.ResponseError(response);
+        Assert.Contains("not implemented", error.Message);
+        Assert.DoesNotContain("private", error.Message);
+        info["NSLocalizedDescription"] = "Unavailable";
+        Assert.Contains("Unavailable", CoreDeviceClient.ResponseError(response).Message);
+    }
+
     [Fact]
     public async Task PublicMirroringServersRejectRemoteInputAndOfferVideoOptions()
     {
+        await Assert.ThrowsAsync<ArgumentException>(() => DisplayMirror.ServeUsbWebAsync(IPAddress.Any, 8080, null, "device", default));
         await Assert.ThrowsAsync<ArgumentException>(() => DisplayMirror.ServeWebAsync(IPAddress.Any, 8080, null, null!, null, true, default));
         await Assert.ThrowsAsync<ArgumentException>(() => DisplayMirror.ServeVncAsync(IPAddress.Any, 5901, null, null!, null, true, default));
         await Assert.ThrowsAsync<ArgumentException>(() => DisplayMirror.ServeVncAsync(IPAddress.Loopback, 5901, null, null!, null, false, default, clipboard: true));

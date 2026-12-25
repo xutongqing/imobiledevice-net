@@ -545,7 +545,11 @@ public sealed partial class LockdownClient : IAsyncDisposable
                 CertificateRevocationCheckMode = X509RevocationMode.NoCheck,
             };
 
-            await ssl.AuthenticateAsClientAsync(options, cancellationToken).ConfigureAwait(false);
+            try { await ssl.AuthenticateAsClientAsync(options, cancellationToken).ConfigureAwait(false); }
+            catch (IOException ex) when (ex.GetType() == typeof(IOException) && ex.InnerException == null)
+            {
+                throw new LockdownHandshakeIOException(ex);
+            }
             transport = ssl;
         }
         catch
