@@ -181,7 +181,9 @@ internal static class Program
             await PairRecord.WriteFileAsync(args[0], bytes, token);
             return 0;
         }
-        await using var lockdown = await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown pair" or "lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
+        await using var lockdown = command.StartsWith("backup2 ", StringComparison.Ordinal)
+            ? await DeviceSelection.ConnectBackupTargetAsync(mux, device, token)
+            : await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown pair" or "lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
         switch (command)
         {
             case "lockdown pair":
