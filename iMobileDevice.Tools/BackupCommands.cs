@@ -66,6 +66,11 @@ internal static class BackupCommands
 
     internal static async Task RunAsync(Arguments args, MobileBackupClient client, CancellationToken token)
     {
+        if (args.Command == "backup2 backup" && args.Has("--check-space"))
+        {
+            Program.Json(await client.GetBackupSpaceAsync(args[0], token));
+            return;
+        }
         string? password = await PasswordAsync(args, token), source = args.Value("--source");
         switch (args.Command)
         {

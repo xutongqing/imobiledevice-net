@@ -8,6 +8,31 @@ public sealed class MobileBackupException(long errorCode, string? description)
     : IOException($"MobileBackup2 error {errorCode}: {description ?? "No description"}")
 {
     public long ErrorCode { get; } = errorCode;
+    /// <summary>Last free space reported to the device for this operation, if available on error 105.</summary>
+    public long? DestinationFreeBytes { get; }
+    /// <summary>Space the device asked the host to purge. This is not the total size of the backup.</summary>
+    public long? RequestedPurgeBytes { get; }
+
+    private static string FormatSize(long bytes) =>
+        FormattableString.Invariant($"{bytes / 1073741824d:F2} GiB ({bytes} bytes)");
+
+    internal MobileBackupException(string? description, long? free, long? purge)
+        : this(105, (description ?? "Insufficient disk space") +
+            (free is long f ? $" Destination has {FormatSize(f)} free." : "") +
+            (purge is long p ? $" Device requested freeing another {FormatSize(p)}." : "") +
+            " Choose a destination with more free space.")
+    {
+        DestinationFreeBytes = free;
+        RequestedPurgeBytes = purge;
+    }
+}
+
+/// <summary>Read-only storage comparison. Device data usage is not a prediction of the backup size.</summary>
+public sealed record BackupSpaceInfo(long DestinationFreeBytes, long? DeviceDataCapacityBytes, long? DeviceDataFreeBytes)
+{
+    public long? DeviceDataUsedBytes => DeviceDataCapacityBytes is > 0 && DeviceDataFreeBytes is >= 0 &&
+        DeviceDataFreeBytes <= DeviceDataCapacityBytes ? DeviceDataCapacityBytes - DeviceDataFreeBytes : null;
+    public bool? DestinationSmallerThanDeviceUsage => DeviceDataUsedBytes is long used ? DestinationFreeBytes < used : null;
 }
 
 public sealed class BackupRestoreOptions
@@ -86,6 +111,16 @@ public sealed class MobileBackupClient
     public async Task<bool> GetWillEncryptAsync(CancellationToken cancellationToken = default) =>
         (await lockdown.GetValueAsync("com.apple.mobile.backup", "WillEncrypt", cancellationToken).ConfigureAwait(false))?.AsBoolean()
         ?? throw new InvalidDataException("The device did not report its backup encryption setting.");
+
+    /// <summary>Checks the destination volume and device usage without starting a backup or modifying files.</summary>
+    public async Task<BackupSpaceInfo> GetBackupSpaceAsync(string directory, CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        long free = BackupStorage.AvailableBytes(directory);
+        var usage = await lockdown.GetAllValuesAsync("com.apple.disk_usage", cancellationToken).ConfigureAwait(false);
+        // TotalDataAvailable can include occupied storage. Only AmountDataAvailable reports free data space.
+        return new(free, usage.GetInt64("TotalDataCapacity"), usage.GetInt64("AmountDataAvailable"));
+    }
 
     /// <summary>Creates a full or incremental backup and returns the published device directory.
     /// An incremental request with no existing snapshot starts a full backup.</summary>

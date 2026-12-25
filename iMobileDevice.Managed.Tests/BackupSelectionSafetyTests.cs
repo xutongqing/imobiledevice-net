@@ -9,6 +9,7 @@ public partial class DeviceDiscoveryTests
 {
     [Theory]
     [InlineData("backup2 backup directory")]
+    [InlineData("backup2 backup directory --check-space")]
     [InlineData("backup2 cloud off")]
     [InlineData("backup2 encryption")]
     [InlineData("backup2 restore directory --source another")]

@@ -54,6 +54,26 @@ internal sealed class BackupStorage : IDisposable
         else Directory.CreateDirectory(path, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
     }
 
+    internal static long AvailableBytes(string directory)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(directory);
+        var folder = new DirectoryInfo(directory);
+        // A preflight must not create the destination or acquire a backup lease.
+        while (true)
+        {
+            FileAttributes attributes;
+            try { attributes = File.GetAttributes(folder.FullName); }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                folder = folder.Parent ?? throw new DirectoryNotFoundException("Backup volume is unavailable.");
+                continue;
+            }
+            if (!attributes.HasFlag(FileAttributes.Directory)) throw new IOException("Backup destination is not a directory.");
+            // On Unix, query the path itself to account for nested mounts and volume aliases.
+            return new DriveInfo(folder.FullName).AvailableFreeSpace;
+        }
+    }
+
     public static void ValidateIdentifier(string id)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(id);

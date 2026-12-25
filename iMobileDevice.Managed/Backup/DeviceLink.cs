@@ -95,11 +95,12 @@ public sealed class DeviceLink
         _ => double.NaN,
     };
 
-    private static PlistDictionary Result(PlistArray message)
+    private static PlistDictionary Result(PlistArray message, long? free = null, long? purge = null)
     {
         if (message.Count < 2 || message[0].AsString() != "DLMessageProcessMessage" || message[1] is not PlistDictionary reply ||
             reply.GetInt64("ErrorCode") is not long code)
             throw new InvalidDataException("Missing MobileBackup2 operation result.");
+        if (code == 105) throw new MobileBackupException(reply.GetString("ErrorDescription"), free, purge);
         if (code != 0) throw new MobileBackupException(code, reply.GetString("ErrorDescription"));
         return reply;
     }
@@ -115,6 +116,7 @@ public sealed class DeviceLink
 
     public async Task<PlistNode?> RunAsync(IProgress<double>? progress = null, CancellationToken token = default)
     {
+        long? free = null, purge = null;
         while (true)
         {
             var msg = await ReceiveAsync(token).ConfigureAwait(false);
@@ -131,7 +133,7 @@ public sealed class DeviceLink
             switch (command)
             {
                 case "DLMessageProcessMessage":
-                    return Result(msg).TryGetValue("Content", out var content) ? content : null;
+                    return Result(msg, free, purge).TryGetValue("Content", out var content) ? content : null;
                 case "DLMessageDisconnect":
                     throw new EndOfStreamException("Device disconnected before reporting a backup result.");
                 case "DLMessageUploadFiles":
@@ -141,16 +143,18 @@ public sealed class DeviceLink
                     await DownloadFilesAsync(msg[1].AsArray(), token).ConfigureAwait(false);
                     break;
                 case "DLMessagePurgeDiskSpace":
+                    purge = msg.Count > 1 && msg[1] is PlistInteger { Int64Value: >= 0 } size ? size.Int64Value : null;
                     await StatusAsync(-1, "DLPurgeDiskSpace failed to purge", 0, token).ConfigureAwait(false);
                     break;
                 default:
-                    await FileCommandAsync(command, msg, token).ConfigureAwait(false);
+                    var response = await FileCommandAsync(command, msg, token).ConfigureAwait(false);
+                    if (command == "DLMessageGetFreeDiskSpace") free = (response as PlistInteger)?.Int64Value;
                     break;
             }
         }
     }
 
-    private async Task FileCommandAsync(string command, PlistArray msg, CancellationToken token)
+    private async Task<PlistNode?> FileCommandAsync(string command, PlistArray msg, CancellationToken token)
     {
         PlistNode result = new PlistDictionary();
         try
@@ -158,9 +162,7 @@ public sealed class DeviceLink
             switch (command)
             {
                 case "DLMessageGetFreeDiskSpace":
-                    var drive = DriveInfo.GetDrives().Where(d => BackupStorage.ContainsPath(d.Name, root))
-                        .MaxBy(d => d.Name.Length) ?? new DriveInfo(Path.GetPathRoot(root)!);
-                    result = drive.AvailableFreeSpace;
+                    result = BackupStorage.AvailableBytes(root);
                     break;
                 case "DLMessageCreateDirectory":
                     Directory.CreateDirectory(Resolve(msg[1].AsString(), true));
@@ -231,9 +233,10 @@ public sealed class DeviceLink
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             await StatusAsync(FileError(ex), ex.Message, new PlistDictionary(), token).ConfigureAwait(false);
-            return;
+            return null;
         }
         await StatusAsync(0, Empty, result, token).ConfigureAwait(false);
+        return result;
     }
 
     private static int FileError(Exception ex) => ex switch

@@ -119,14 +119,19 @@ public sealed class MobileBackupTests : IDisposable
             using var input = new MemoryStream();
             var send = new BackupWire(input);
             await send.SendAsync(new PlistArray { "DLMessageGetFreeDiskSpace" }, default);
-            await send.SendAsync(new PlistArray { "DLMessagePurgeDiskSpace", 1 }, default);
-            await send.SendAsync(Result(new(), 105), default);
+            await send.SendAsync(new PlistArray { "DLMessagePurgeDiskSpace", 9L << 30 }, default);
+            await send.SendAsync(Result(new() { ["ErrorDescription"] = "Insufficient free disk space" }, 105), default);
             using var stream = new ReplayStream(input.ToArray());
             var ex = await Assert.ThrowsAsync<MobileBackupException>(() => new DeviceLink(stream, store.WorkRoot).RunAsync(null, default));
             Assert.Equal(105, ex.ErrorCode);
+            Assert.Equal(9L << 30, ex.RequestedPurgeBytes);
+            Assert.Contains("Insufficient free disk space", ex.Message);
+            Assert.Contains("9.00 GiB (9663676416 bytes)", ex.Message);
             stream.Written.Position = 0;
             var reply = new BackupWire(stream.Written);
-            Assert.True((await reply.ReceiveAsync(default)).AsArray()[3].AsInt64() > 0);
+            long reported = (await reply.ReceiveAsync(default)).AsArray()[3].AsInt64();
+            Assert.True(reported > 0);
+            Assert.Equal(reported, ex.DestinationFreeBytes);
             Assert.Equal(-1, (await reply.ReceiveAsync(default)).AsArray()[1].AsInt64());
 
             input.SetLength(0);
@@ -146,6 +151,32 @@ public sealed class MobileBackupTests : IDisposable
         File.WriteAllText(Path.Combine(retry.WorkingSnapshot, "Manifest.db"), "new");
         retry.Publish();
         Assert.Equal("new", File.ReadAllText(Path.Combine(retry.Snapshot, "Manifest.db")));
+    }
+
+    [Theory]
+    [InlineData(null, 10L, null, null)]
+    [InlineData(100L, null, null, null)]
+    [InlineData(100L, 110L, null, null)]
+    [InlineData(100L, -1L, null, null)]
+    [InlineData(100L, 0L, 100L, true)]
+    [InlineData(100L, 20L, 80L, false)]
+    public void SpaceComparisonDoesNotTreatUnknownValuesAsFreeSpace(long? capacity, long? free, long? used, bool? smaller)
+    {
+        var info = new BackupSpaceInfo(80, capacity, free);
+        Assert.Equal(used, info.DeviceDataUsedBytes);
+        Assert.Equal(smaller, info.DestinationSmallerThanDeviceUsage);
+    }
+
+    [Fact]
+    public void SpaceCheckDoesNotCreateFoldersOrTreatFilesAsVolumes()
+    {
+        string child = Path.Combine(root, "child");
+        string destination = Path.Combine(child, "snapshot");
+        Assert.True(BackupStorage.AvailableBytes(destination) > 0);
+        Assert.False(Directory.Exists(child));
+        File.WriteAllText(child, "preserve");
+        Assert.Throws<IOException>(() => BackupStorage.AvailableBytes(destination));
+        Assert.Equal("preserve", File.ReadAllText(child));
     }
 
     [Fact]

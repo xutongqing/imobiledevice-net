@@ -183,6 +183,148 @@ public class MobileBackupRestoreTests
         finally { root.Delete(true); }
     }
 
+    [Fact]
+    public async Task BackupPreflightFullAndIncrementalRetryPreserveTheLastGoodSnapshot()
+    {
+        var root = Directory.CreateTempSubdirectory("managed-backup-session-");
+        string destination = Path.Combine(root.FullName, "backups");
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var token = deadline.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var mux = new UsbmuxdClient(listener.LocalEndpoint);
+        var record = new PairRecord { HostId = "host", SystemBuid = "buid", HostPrivateKey = [], HostCertificate = [],
+            RootPrivateKey = [], RootCertificate = [], DeviceCertificate = [], EscrowBag = [8, 3] };
+
+        async Task Client()
+        {
+            await using var lockdown = await LockdownClient.ConnectAsync(mux, new(1, "phone", 1, UsbmuxdConnectionType.Usb),
+                pairRecord: record, cancellationToken: token);
+            var client = new MobileBackupClient(lockdown);
+            var space = await client.GetBackupSpaceAsync(destination, token);
+            Assert.Equal(160L << 30, space.DeviceDataUsedBytes);
+            Assert.True(space.DestinationFreeBytes > 0);
+            var unknown = await client.GetBackupSpaceAsync(destination, token);
+            Assert.Null(unknown.DeviceDataFreeBytes);
+            Assert.Null(unknown.DestinationSmallerThanDeviceUsage);
+            Assert.False(Directory.Exists(destination));
+
+            string snapshot = await client.BackupAsync(destination, full: true, cancellationToken: token);
+            string db = Path.Combine(snapshot, "Manifest.db");
+            Assert.Equal("full", File.ReadAllText(db));
+            Assert.True(BackupStorage.ValidateSnapshot(snapshot).GetBoolean("IsEncrypted"));
+            var failure = await Assert.ThrowsAsync<MobileBackupException>(() =>
+                client.BackupAsync(destination, full: false, cancellationToken: token));
+            Assert.Equal(105, failure.ErrorCode);
+            Assert.True(failure.DestinationFreeBytes > 0);
+            Assert.Null(failure.RequestedPurgeBytes);
+            Assert.Equal("full", File.ReadAllText(db));
+            Assert.False(Directory.Exists(Path.Combine(destination, ".imobiledevice-managed", "phone", "work")));
+
+            Assert.Equal(snapshot, await client.BackupAsync(destination, full: false, cancellationToken: token));
+            Assert.Equal("incremental", File.ReadAllText(db));
+            Assert.Equal("unchanged", File.ReadAllText(Path.Combine(snapshot, "aa", "data")));
+            Assert.False(BackupStorage.ReadMetadata(snapshot, "Status.plist").GetBoolean("IsFullBackup"));
+        }
+
+        async Task Device()
+        {
+            using var control = await AcceptMuxAsync(listener, token);
+            var lockdown = new BackupWire(control.GetStream());
+            async Task<PlistDictionary> Reply(string command, PlistDictionary response)
+            {
+                var request = (await lockdown.ReceiveAsync(token)).AsDictionary();
+                Assert.Equal(command, request.GetString("Request"));
+                await lockdown.SendAsync(response, token);
+                return request;
+            }
+            async Task<TcpClient> Service(string name, int port)
+            {
+                var req = await Reply("StartService", new() { ["Port"] = port });
+                Assert.Equal(name, req.GetString("Service"));
+                if (name == MobileBackupClient.ServiceName) Assert.Equal(record.EscrowBag, req.GetData("EscrowBag"));
+                return await AcceptMuxAsync(listener, token);
+            }
+            await Reply("QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" });
+            await Reply("StartSession", new() { ["SessionID"] = "session" });
+            var usage = new PlistDictionary { ["TotalDataCapacity"] = 230L << 30, ["TotalDataAvailable"] = 220L << 30,
+                ["AmountDataAvailable"] = 70L << 30 };
+            Assert.Equal("com.apple.disk_usage", (await Reply("GetValue", new() { ["Value"] = usage })).GetString("Domain"));
+            usage.Remove("AmountDataAvailable");
+            await Reply("GetValue", new() { ["Value"] = usage });
+
+            foreach (string version in new[] { "full", "interrupted", "incremental" })
+            {
+                bool full = version == "full", fail = version == "interrupted";
+                using var backup = await Service(MobileBackupClient.ServiceName, 1001);
+                var link = new BackupWire(backup.GetStream());
+                await link.SendAsync(new PlistArray { "DLMessageVersionExchange", 400, 0 }, token);
+                Assert.Equal("DLVersionsOk", (await link.ReceiveAsync(token)).AsArray()[1].AsString());
+                await link.SendAsync(new PlistArray { "DLMessageDeviceReady" }, token);
+                Assert.Equal("Hello", (await link.ReceiveAsync(token)).AsArray()[1].AsDictionary().GetString("MessageName"));
+                await link.SendAsync(MobileBackupTests.Result(new() { ["ProtocolVersion"] = 2.1 }), token);
+                using var afc = await Service(AfcClient.ServiceName, 1002);
+                using var notifications = await Service("com.apple.mobile.notification_proxy", 1003);
+                var proxy = new BackupWire(notifications.GetStream());
+                async Task Notification(string suffix) =>
+                    Assert.Equal("com.apple.itunes-mobdev." + suffix, (await proxy.ReceiveAsync(token)).AsDictionary().GetString("Name"));
+                await Notification("syncWillStart");
+                await AfcReplyAsync(afc.GetStream(), AfcOperation.FileRefOpen, AfcOperation.FileRefOpenResult, 1, token);
+                await Notification("syncLockRequest");
+                await AfcReplyAsync(afc.GetStream(), AfcOperation.FileRefLock, AfcOperation.Status, 0, token);
+                await Notification("syncDidStart");
+                await Reply("GetValue", new() { ["Value"] = new PlistDictionary { ["ProductType"] = "TestPhone" } });
+                await Reply("GetValue", new());
+                await Reply("GetValue", new());
+                // Optional iTunes and iBooks metadata are absent on this simulated device.
+                for (int i = 0; i < 12; i++)
+                    await AfcReplyAsync(afc.GetStream(), AfcOperation.FileRefOpen, AfcOperation.Status, (ulong)AfcErrorCode.ObjectNotFound, token);
+                using var apps = await Service("com.apple.mobile.installation_proxy", 1004);
+                var browse = new BackupWire(apps.GetStream());
+                Assert.Equal("Browse", (await browse.ReceiveAsync(token)).AsDictionary().GetString("Command"));
+                await browse.SendAsync(new PlistDictionary { ["Status"] = "Complete" }, token);
+
+                var request = (await link.ReceiveAsync(token)).AsArray()[1].AsDictionary();
+                Assert.Equal("Backup", request.GetString("MessageName"));
+                Assert.Equal("phone", request.GetString("TargetIdentifier"));
+                Assert.Equal("phone", request.GetString("SourceIdentifier"));
+                if (full) Assert.True(request.GetDictionary("Options")!.GetBoolean("ForceFullBackup"));
+                else Assert.False(request.ContainsKey("Options"));
+                await link.SendAsync(new PlistArray { "DLMessageGetFreeDiskSpace" }, token);
+                Assert.True((await link.ReceiveAsync(token)).AsArray()[3].AsInt64() > 0);
+                await link.SendAsync(new PlistArray { "DLMessageUploadFiles" }, token);
+                async Task Upload(string name, byte[] bytes)
+                {
+                    await link.WriteBlockAsync(System.Text.Encoding.UTF8.GetBytes(name), null, token);
+                    await link.WriteBlockAsync(System.Text.Encoding.UTF8.GetBytes("phone/" + name), null, token);
+                    await link.WriteBlockAsync(bytes, 12, token);
+                    await link.WriteBlockAsync(default, 0, token);
+                }
+                if (full)
+                {
+                    await Upload("aa/data", "unchanged"u8.ToArray());
+                    await Upload("Manifest.plist", PlistSerializer.WriteBinary(new PlistDictionary { ["IsEncrypted"] = true }));
+                }
+                await Upload("Manifest.db", System.Text.Encoding.UTF8.GetBytes(version));
+                await Upload("Status.plist", PlistSerializer.WriteBinary(new PlistDictionary
+                {
+                    ["SnapshotState"] = fail ? "in-progress" : "finished", ["IsFullBackup"] = full,
+                }));
+                await link.WriteBlockAsync(default, null, token);
+                Assert.Equal(0, (await link.ReceiveAsync(token)).AsArray()[1].AsInt64());
+                await link.SendAsync(MobileBackupTests.Result(new(), fail ? 105 : 0), token);
+                if (!fail) Assert.Equal("DLMessageDisconnect", (await link.ReceiveAsync(token)).AsArray()[0].AsString());
+                await AfcReplyAsync(afc.GetStream(), AfcOperation.FileRefLock, AfcOperation.Status, 0, token);
+                await AfcReplyAsync(afc.GetStream(), AfcOperation.FileRefClose, AfcOperation.Status, 0, token);
+                await Notification("syncDidFinish");
+            }
+            await Reply("StopSession", new());
+        }
+
+        try { await Task.WhenAll(Device(), Client()).WaitAsync(token); }
+        finally { root.Delete(true); }
+    }
+
     private static async Task<TcpClient> AcceptMuxAsync(TcpListener listener, CancellationToken token)
     {
         var client = await listener.AcceptTcpClientAsync(token);
