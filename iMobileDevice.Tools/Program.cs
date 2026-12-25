@@ -119,7 +119,10 @@ internal static class Program
             else
             {
                 var devices = new List<object>();
-                await foreach (var (ip, client) in bonjour.FindMobdev2Async(args.Value("--pair-records"), timeout: limit, cancellationToken: token))
+                var matches = args.Value("--udid") is { } requested
+                    ? bonjour.FindMobdev2ByUdidAsync(requested, args.Value("--pair-records"), onlyPaired: false, timeout: limit, cancellationToken: token)
+                    : bonjour.FindMobdev2Async(args.Value("--pair-records"), timeout: limit, cancellationToken: token);
+                await foreach (var (ip, client) in matches)
                 {
                     await using var close = client;
                     var values = await client.GetAllValuesAsync(cancellationToken: token);

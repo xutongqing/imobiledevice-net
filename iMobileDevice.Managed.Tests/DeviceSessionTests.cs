@@ -22,7 +22,7 @@ public partial class DeviceDiscoveryTests
             [new(IPAddress.Loopback, port)], new Dictionary<string, string?>(), null);
         async Task ServeAsync()
         {
-            foreach (var id in new[] { udid == null ? "aB-cd" : "OTHER", "ABCD" })
+            foreach (var id in udid == null ? new[] { "aB-cd" } : new[] { "OTHER", "ABCD" })
             {
                 using var peer = await listener.AcceptTcpClientAsync(ct);
                 await ExchangeAsync(peer, false, "QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" }, ct);
@@ -45,6 +45,27 @@ public partial class DeviceDiscoveryTests
         }
         Assert.Equal(1, seen);
         await server;
+    }
+
+    [Fact]
+    public async Task OptInPairingNeverPromptsOrRetriesAgainstAnotherDevice()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var ct = limit.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var port = (ushort)((IPEndPoint)listener.LocalEndpoint).Port;
+        var path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"));
+        var options = new WirelessPairingOptions(new RemotePairing.WirelessPairingCrypto(),
+            _ => throw new InvalidOperationException("Unexpected PIN prompt."));
+        var open = LockdownClient.ConnectPairedTcpAsync("127.0.0.1", "abcd", options, port, new(path, path), cancellationToken: ct);
+        using var peer = await listener.AcceptTcpClientAsync(ct);
+        await ExchangeAsync(peer, false, "QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" }, ct);
+        await ExchangeAsync(peer, false, "GetValue", new() { ["Value"] = "other" }, ct);
+        var error = await Assert.ThrowsAsync<LockdownException>(() => open);
+        Assert.Equal("DeviceMismatch", error.ErrorCode);
+        Assert.Equal(0, await peer.GetStream().ReadAsync(new byte[1], ct));
+        Assert.False(Directory.Exists(path));
     }
 
     [Fact]

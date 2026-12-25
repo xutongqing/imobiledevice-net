@@ -131,7 +131,7 @@ public sealed class RsdTunnel : IAsyncDisposable
                 failures.Add(new TimeoutException("RSD connection attempt timed out.", ex));
             }
             catch (Exception ex) when (ex is IOException or SocketException or UsbmuxdException or ChannelClosedException
-                or HttpRequestException or System.ComponentModel.Win32Exception or NotSupportedException
+                or HttpRequestException or System.ComponentModel.Win32Exception or NotSupportedException or TimeoutException
                 or LockdownException { ErrorCode: "DeviceNotFound" or "InvalidService" or "ServiceProhibited" or "InvalidConnection" or "InvalidHostID" })
             {
                 failures.Add(ex);

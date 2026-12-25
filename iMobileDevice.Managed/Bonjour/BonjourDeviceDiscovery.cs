@@ -66,7 +66,7 @@ public sealed partial class BonjourClient
         var seen = new HashSet<string>();
         foreach (var ep in record.Endpoints)
         {
-            string ip = Convert.ToHexString(ep.Address.GetAddressBytes());
+            string ip = ep.FormattedAddress;
             if (seen.Contains(ip)) continue;
             string? name = ep.Address.IsIPv6LinkLocal && ep.InterfaceIndex is > 0 ? ep.InterfaceName : null;
             if (name == null)
@@ -125,6 +125,7 @@ public sealed partial class BonjourClient
         TimeSpan? timeout, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var endpoints = new HashSet<IPEndPoint>();
         foreach (var service in services)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -136,6 +137,7 @@ public sealed partial class BonjourClient
             if (!onlyPaired) candidates.Add(null);
             foreach (var ep in MappedEndpoints(service))
             {
+                if (endpoints.Contains(ep.ToIPEndPoint())) continue;
                 LockdownClient? client = null;
                 foreach (var record in candidates)
                 {
@@ -153,6 +155,7 @@ public sealed partial class BonjourClient
                     }
                 }
                 if (client == null) continue;
+                endpoints.Add(ep.ToIPEndPoint());
                 if (!seen.Add(UsbmuxdClient.NormalizeUdid(client.Device.SerialNumber)!))
                 {
                     await client.DisposeAsync().ConfigureAwait(false);

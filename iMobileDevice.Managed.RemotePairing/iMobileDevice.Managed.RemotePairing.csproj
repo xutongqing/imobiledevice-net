@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
     <VersionPrefix>0.1.0</VersionPrefix>
     <Description>Optional Wi-Fi pairing and RemotePairing TCP transport for iMobileDevice.Managed.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
     <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
     <RepositoryUrl>https://github.com/xutongqing/imobiledevice-net</RepositoryUrl>
   </PropertyGroup>
@@ -13,6 +14,7 @@
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <InternalsVisibleTo Include="iMobileDevice.Tools" />
     <InternalsVisibleTo Include="iMobileDevice.Managed.Tests" />
+    <None Update="README.md" Pack="true" PackagePath="/" />
     <None Include="../LICENSE.txt" Pack="true" PackagePath="/" />
   </ItemGroup>
 </Project>

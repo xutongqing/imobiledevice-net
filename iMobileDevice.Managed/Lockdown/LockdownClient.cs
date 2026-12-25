@@ -222,6 +222,8 @@ public sealed partial class LockdownClient : IAsyncDisposable
             string? udid = null;
             try { udid = await client.GetStringValueAsync("UniqueDeviceID", cancellationToken: cancellationToken).ConfigureAwait(false); }
             catch (LockdownException e) when (record == null && e.ErrorCode is "GetProhibited" or "MissingValue") { }
+            if (udid != null && string.IsNullOrWhiteSpace(udid.Replace("-", "")))
+                throw new LockdownException("Invalid wireless device identifier.", "DeviceMismatch");
             if (expectedUdid != null && !string.Equals(UsbmuxdClient.NormalizeUdid(udid),
                 UsbmuxdClient.NormalizeUdid(expectedUdid), StringComparison.OrdinalIgnoreCase))
                 throw new LockdownException("The Wi-Fi endpoint belongs to a different device.", "DeviceMismatch");
@@ -400,16 +402,21 @@ public sealed partial class LockdownClient : IAsyncDisposable
             };
 
             PlistDictionary reply = await RequestLockedAsync(req, cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(reply.GetString("SessionID")))
+            string? id = reply.GetString("SessionID");
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                transportFaulted = true;
                 throw new LockdownException("StartSession did not return a session identifier.", "InvalidSession");
-            SessionId = reply.GetString("SessionID");
-            PairRecord = pairRecord;
+            }
 
             bool enableSsl = reply.GetBoolean("EnableSessionSSL") ?? false;
             if (enableSsl)
             {
-                await UpgradeToSslLockedAsync(pairRecord, cancellationToken).ConfigureAwait(false);
+                try { await UpgradeToSslLockedAsync(pairRecord, cancellationToken).ConfigureAwait(false); }
+                catch { transportFaulted = true; throw; }
             }
+            PairRecord = pairRecord;
+            SessionId = id;
         }
         finally
         {

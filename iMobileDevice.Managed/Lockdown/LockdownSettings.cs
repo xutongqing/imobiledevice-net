@@ -76,6 +76,15 @@ public sealed partial class LockdownClient
     public Task SetLocaleAsync(string locale, CancellationToken cancellationToken = default) =>
         SetValueAsync(locale, "Locale", International, cancellationToken);
 
+    public Task<string?> GetProductVersionAsync(CancellationToken cancellationToken = default) =>
+        GetStringValueAsync("ProductVersion", cancellationToken: cancellationToken);
+
+    public Task<string?> GetBuildVersionAsync(CancellationToken cancellationToken = default) =>
+        GetStringValueAsync("BuildVersion", cancellationToken: cancellationToken);
+
+    public Task<string?> GetDeviceClassAsync(CancellationToken cancellationToken = default) =>
+        GetStringValueAsync("DeviceClass", cancellationToken: cancellationToken);
+
     public Task<string?> GetDeviceNameAsync(CancellationToken cancellationToken = default) =>
         GetStringValueAsync("DeviceName", cancellationToken: cancellationToken);
 

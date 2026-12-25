@@ -18,6 +18,8 @@ Windows 的普通 USB 连接依赖 iTunes 提供的 Apple Mobile Device Service�
 
 连接重试使用 `LockdownClient.ConnectWithRetryAsync` 或 `ConnectTcpWithRetryAsync`，已有配对记录可通过 `PairRecordStore.Default.FindAsync` 查询。连接指定设备使用 `LockdownClient.ConnectByUdidAsync(udid)`。需要诊断时，`DeviceConnectionDiagnostics.InspectAsync` 可按 UDID 和连接类型筛选，返回每条连接的配对状态、设备摘要和错误码。[选机与连接诊断](https://github.com/xutongqing/imobiledevice-net/blob/main/docs/managed-device-discovery.md)
 
+通过 `BonjourClient.ConnectMobdev2Async(udid)` 连接已配对的 Wi-Fi 设备。使用 `RsdTunnel.OpenPreferredAsync(udid)` 建立并核验远程会话，使用 `await using` 释放隧道。需要 Wi-Fi PIN 或 RemotePairing TCP 时，可另装同版本的 `iMobileDevice.Managed.RemotePairing` 包。
+
 从仓库 GitHub Actions 的 `imobiledevice-managed-nupkg` 制品获取 NuGet 包，解压到本地包源后运行 `dotnet add package iMobileDevice.Managed --version <包版本> --source <本地包源目录>`。
 
 [使用示例](https://github.com/xutongqing/imobiledevice-net#readme) · [功能对照与平台条件](https://github.com/xutongqing/imobiledevice-net/blob/main/docs/managed-parity.md)
