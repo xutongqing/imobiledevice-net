@@ -51,6 +51,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
     private UsbmuxdDeviceInfo device;
     private readonly string label;
     private readonly string? networkHost;
+    private readonly ushort networkPort;
     private Stream baseStream;
     private readonly SemaphoreSlim ioLock = new(1, 1);
     private Stream transport;
@@ -58,7 +59,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
     private bool transportFaulted;
     private bool disposed;
 
-    private LockdownClient(UsbmuxdClient usbmuxd, UsbmuxdDeviceInfo device, Stream transport, string label, string? networkHost = null)
+    private LockdownClient(UsbmuxdClient usbmuxd, UsbmuxdDeviceInfo device, Stream transport, string label, string? networkHost = null, ushort networkPort = LockdownPort)
     {
         this.usbmuxd = usbmuxd;
         this.device = device;
@@ -66,6 +67,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
         this.transport = transport;
         this.label = label;
         this.networkHost = networkHost;
+        this.networkPort = networkPort;
     }
 
     public UsbmuxdDeviceInfo Device => device;
@@ -159,12 +161,28 @@ public sealed partial class LockdownClient : IAsyncDisposable
     }
 
     /// <summary>Connect directly to an advertised wireless Lockdown endpoint using an existing pair record.</summary>
-    public static async Task<LockdownClient> ConnectTcpAsync(string host, ushort port = LockdownPort, PairRecord? record = null,
-        CancellationToken cancellationToken = default)
+    public static Task<LockdownClient> ConnectTcpAsync(string host, ushort port = LockdownPort, PairRecord? record = null,
+        CancellationToken cancellationToken = default) =>
+        ConnectTcpCoreAsync(host, port, record, null, true, cancellationToken);
+
+    /// <summary>Connect to a known Wi-Fi endpoint. Verify the advertised identity before starting a paired session.</summary>
+    public static Task<LockdownClient> ConnectTcpWithRetryAsync(string host, string expectedUdid, PairRecord record,
+        ushort port = LockdownPort, LockdownRetryOptions? options = null, CancellationToken cancellationToken = default)
     {
-        Stream stream = await TcpTransport.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedUdid);
+        ArgumentNullException.ThrowIfNull(record);
+        options ??= new();
+        return options.RunAsync(ct => ConnectTcpCoreAsync(host, port, record, expectedUdid, options.TcpKeepAlive, ct),
+            cancellationToken);
+    }
+
+    private static async Task<LockdownClient> ConnectTcpCoreAsync(string host, ushort port, PairRecord? record,
+        string? expectedUdid, bool keepAlive, CancellationToken cancellationToken)
+    {
+        Stream stream = await TcpTransport.ConnectAsync(host, port, cancellationToken, keepAlive).ConfigureAwait(false);
         var device = new UsbmuxdDeviceInfo(0, host, 0, UsbmuxdConnectionType.Network);
-        var client = new LockdownClient(new UsbmuxdClient(), device, stream, "iMobileDevice.Managed", host);
+        var client = new LockdownClient(new UsbmuxdClient(), device, stream, "iMobileDevice.Managed", host, port);
         try
         {
             if (await client.QueryTypeAsync(cancellationToken).ConfigureAwait(false) != "com.apple.mobile.lockdown")
@@ -172,6 +190,9 @@ public sealed partial class LockdownClient : IAsyncDisposable
             string? udid = null;
             try { udid = await client.GetStringValueAsync("UniqueDeviceID", cancellationToken: cancellationToken).ConfigureAwait(false); }
             catch (LockdownException e) when (record == null && e.ErrorCode is "GetProhibited" or "MissingValue") { }
+            if (expectedUdid != null && !string.Equals(UsbmuxdClient.NormalizeUdid(udid),
+                UsbmuxdClient.NormalizeUdid(expectedUdid), StringComparison.OrdinalIgnoreCase))
+                throw new LockdownException("The Wi-Fi endpoint belongs to a different device.", "DeviceMismatch");
             client.device = device with { SerialNumber = udid ?? host };
             if (record != null) await client.StartSessionAsync(record, cancellationToken).ConfigureAwait(false);
             return client;
@@ -435,7 +456,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
         LockdownServiceDescriptor descriptor = await StartServiceAsync(serviceName, withEscrowBag, cancellationToken).ConfigureAwait(false);
         Stream serviceStream = networkHost is null
             ? await usbmuxd.ConnectAsync(device.DeviceId, descriptor.Port, cancellationToken).ConfigureAwait(false)
-            : await TcpTransport.ConnectAsync(networkHost, descriptor.Port, cancellationToken).ConfigureAwait(false);
+            : await TcpTransport.ConnectAsync(networkHost, descriptor.Port, cancellationToken, RetryOptions.TcpKeepAlive).ConfigureAwait(false);
 
         if (descriptor.EnableServiceSsl)
         {
@@ -556,7 +577,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             bool retry = RetryOptions.ReconnectOnRead && !string.IsNullOrEmpty(SessionId) &&
-                PairRecord != null && networkHost == null && request.GetString("Request") is "QueryType" or "GetValue";
+                PairRecord != null && request.GetString("Request") is "QueryType" or "GetValue";
             if (!retry) return await RequestLockedAsync(request, cancellationToken).ConfigureAwait(false);
 
             if (!transportFaulted)

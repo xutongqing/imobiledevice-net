@@ -19,8 +19,8 @@ public sealed partial class LockdownClient
     private async Task ReconnectLockedAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (networkHost != null || PairRecord is not { } record || string.IsNullOrEmpty(SessionId))
-            throw new InvalidOperationException("An established paired usbmux session is required.");
+        if (PairRecord is not { } record || string.IsNullOrEmpty(SessionId))
+            throw new InvalidOperationException("An established paired Lockdown session is required.");
         var previous = device;
         var expected = UsbmuxdClient.NormalizeUdid(previous.SerialNumber);
         bool requireTls = IsSslEnabled;
@@ -29,9 +29,16 @@ public sealed partial class LockdownClient
         await baseStream.DisposeAsync().ConfigureAwait(false);
         await using var replacement = await RetryOptions.RunAsync(async ct =>
         {
-            var route = await usbmuxd.SelectDeviceAsync(previous.SerialNumber, previous.ConnectionType, ct).ConfigureAwait(false)
-                ?? throw new LockdownException("The original device is no longer attached.", "DeviceNotFound");
-            var fresh = await ConnectAsync(usbmuxd, route, label: label, pairRecord: record, cancellationToken: ct).ConfigureAwait(false);
+            LockdownClient fresh;
+            if (networkHost != null)
+                fresh = await ConnectTcpCoreAsync(networkHost, networkPort, record, expected, RetryOptions.TcpKeepAlive, ct)
+                    .ConfigureAwait(false);
+            else
+            {
+                var route = await usbmuxd.SelectDeviceAsync(previous.SerialNumber, previous.ConnectionType, ct).ConfigureAwait(false)
+                    ?? throw new LockdownException("The original device is no longer attached.", "DeviceNotFound");
+                fresh = await ConnectAsync(usbmuxd, route, label: label, pairRecord: record, cancellationToken: ct).ConfigureAwait(false);
+            }
             try
             {
                 if (string.IsNullOrEmpty(fresh.SessionId) || (requireTls && !fresh.IsSslEnabled))

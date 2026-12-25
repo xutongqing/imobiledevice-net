@@ -9,6 +9,8 @@ public sealed record LockdownRetryOptions
     public int MaxAttempts { get; init; } = 3;
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromMilliseconds(500);
     public TimeSpan AttemptTimeout { get; init; } = TimeSpan.FromSeconds(10);
+    /// <summary>Enable TCP keep-alive on direct Wi-Fi Lockdown and service sockets.</summary>
+    public bool TcpKeepAlive { get; init; } = true;
     public bool ReconnectOnRead { get; init; } = true;
 
     internal static bool IsTransient(Exception error) => error switch

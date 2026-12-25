@@ -171,7 +171,7 @@ public sealed partial class BonjourClient
                 if (await mux.ReadPairRecordAsync(device.SerialNumber, token).ConfigureAwait(false) is { } record)
                     result.Add(record);
         }
-        catch (UsbmuxdException) { }
+        catch (Exception ex) when (ex is UsbmuxdException or SocketException or IOException) { }
         return result;
     }
 }
