@@ -13,7 +13,7 @@ public sealed class CoreDeviceFiles(RemoteServiceDiscoveryClient rsd, CoreDevice
 {
     private const string Service = "com.apple.coredevice.fileservice.control";
     private const string Prefix = "com.apple.coredevice.feature.";
-    private sealed class Session(RemoteXpcConnection connection, string id) : IAsyncDisposable
+    internal sealed class Session(RemoteXpcConnection connection, string id) : IAsyncDisposable
     {
         public RemoteXpcConnection Connection => connection;
         public async Task<Map> RequestAsync(Map request, CancellationToken token)
@@ -97,6 +97,117 @@ public sealed class CoreDeviceFiles(RemoteServiceDiscoveryClient rsd, CoreDevice
         await using var session = await OpenAsync("filesystemoperation", token).ConfigureAwait(false);
         return await session.RequestAsync(Operation(type, args), token).ConfigureAwait(false);
     }
+
+    /// <summary>Send one operation with device-specific argument names. The SDK supplies the command and session ID.</summary>
+    public Task<Map> FileSystemOperationAsync(string operationType, IReadOnlyDictionary<string, object?> arguments,
+        CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(operationType);
+        return OperateAsync(operationType, new Map(arguments), token);
+    }
+
+    /// <summary>Keep a file-service session open for related operations using device-issued handles.</summary>
+    public async Task<OperationSession> OpenOperationSessionAsync(CancellationToken token = default) =>
+        new(await OpenAsync("filesystemoperation", token).ConfigureAwait(false));
+
+    public sealed class OperationSession : IAsyncDisposable
+    {
+        private readonly Session session;
+        private readonly SemaphoreSlim gate = new(1, 1);
+        private int closed;
+        internal OperationSession(Session session) => this.session = session;
+
+        public async Task<Map> InvokeAsync(string operationType, IReadOnlyDictionary<string, object?> arguments,
+            CancellationToken token = default)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(operationType);
+            var request = Operation(operationType, new Map(arguments));
+            await gate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                ObjectDisposedException.ThrowIf(closed != 0, this);
+                return await session.RequestAsync(request, token).ConfigureAwait(false);
+            }
+            catch
+            {
+                // The stream has ordered replies. Never route a late response to a later request.
+                await DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+            finally { gate.Release(); }
+        }
+
+        public ValueTask DisposeAsync() => Interlocked.Exchange(ref closed, 1) == 0
+            ? session.DisposeAsync() : ValueTask.CompletedTask;
+    }
+
+    public async Task<DirectoryHandle> OpenDirectoryAsync(string path, CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var operations = await OpenOperationSessionAsync(token).ConfigureAwait(false);
+        try
+        {
+            var reply = await operations.InvokeAsync("OpenDirectory", new Map { ["Path"] = path }, token).ConfigureAwait(false);
+            foreach (string key in new[] { "DirectoryHandle", "DirectoryDescriptor", "FileDescriptor" })
+                if (reply.GetValueOrDefault(key) is long or ulong or string or Guid)
+                    return new DirectoryHandle(operations, key, reply[key]!);
+            throw new InvalidDataException("Device did not return a directory handle.");
+        }
+        catch { await operations.DisposeAsync().ConfigureAwait(false); throw; }
+    }
+
+    public sealed class DirectoryHandle : IAsyncDisposable
+    {
+        private readonly OperationSession operations;
+        private readonly Map arguments;
+        private int closed;
+
+        internal DirectoryHandle(OperationSession operations, string field, object handle)
+        {
+            this.operations = operations;
+            arguments = new() { [field] = handle };
+        }
+
+        /// <summary>Read one device batch, preserving its entry metadata and end-of-directory fields.</summary>
+        public async Task<Map> ReadAsync(CancellationToken token = default)
+        {
+            ObjectDisposedException.ThrowIf(closed != 0, this);
+            try { return await operations.InvokeAsync("ReadDirectory", arguments, token).ConfigureAwait(false); }
+            catch
+            {
+                Interlocked.Exchange(ref closed, 1);
+                await operations.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref closed, 1) != 0) return;
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await operations.InvokeAsync("CloseDirectory", arguments, timeout.Token).ConfigureAwait(false);
+            }
+            finally { await operations.DisposeAsync().ConfigureAwait(false); }
+        }
+    }
+
+    public Task SetAttributesAsync(string path, JsonObject attributes, CancellationToken token = default) =>
+        OperateAsync("SetAttributes", new() { ["Path"] = path,
+            ["Attributes"] = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(attributes) }, token);
+
+    public Task<Map> ListExtendedAttributesAsync(string path, CancellationToken token = default) =>
+        OperateAsync("ListExtendedAttributes", new() { ["Path"] = path }, token);
+
+    public Task<Map> GetExtendedAttributeAsync(string path, string name, CancellationToken token = default) =>
+        OperateAsync("GetExtendedAttribute", new() { ["Path"] = path, ["Name"] = name }, token);
+
+    public Task SetExtendedAttributeAsync(string path, string name, byte[] value, CancellationToken token = default) =>
+        OperateAsync("SetExtendedAttribute", new() { ["Path"] = path, ["Name"] = name, ["Value"] = value }, token);
+
+    public Task RemoveExtendedAttributeAsync(string path, string name, CancellationToken token = default) =>
+        OperateAsync("RemoveExtendedAttribute", new() { ["Path"] = path, ["Name"] = name }, token);
 
     public Task CreateDirectoryAsync(string path, CancellationToken token = default) => OperateAsync("CreateDirectory", new() { ["Path"] = path }, token);
     public Task RemoveDirectoryAsync(string path, CancellationToken token = default) => OperateAsync("RemoveDirectory", new() { ["Path"] = path }, token);

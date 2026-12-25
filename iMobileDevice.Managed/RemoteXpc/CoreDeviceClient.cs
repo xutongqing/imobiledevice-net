@@ -5,6 +5,19 @@ using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Afc;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
+public sealed record ApplicationListOptions(bool IncludeAppClips = true, bool IncludeRemovableApps = true,
+    bool IncludeHiddenApps = true, bool IncludeInternalApps = true, bool IncludeDefaultApps = true,
+    bool RequireContainerAccess = false, bool IncludeAppGroupIdentifiers = false, bool IncludeContainerPaths = false)
+{
+    internal Map ToInput() => new()
+    {
+        ["includeAppClips"] = IncludeAppClips, ["includeRemovableApps"] = IncludeRemovableApps,
+        ["includeHiddenApps"] = IncludeHiddenApps, ["includeInternalApps"] = IncludeInternalApps,
+        ["includeDefaultApps"] = IncludeDefaultApps, ["requireContainerAccess"] = RequireContainerAccess,
+        ["includeAppGroupIdentifiers"] = IncludeAppGroupIdentifiers, ["includeContainerPaths"] = IncludeContainerPaths
+    };
+}
+
 /// <summary>CoreDevice operations over the device's advertised RemoteXPC services.</summary>
 public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
 {
@@ -84,15 +97,24 @@ public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
         ((await InvokeAsync("appservice", "listprocesses", null, token).ConfigureAwait(false) as Map)?.GetValueOrDefault("processTokens") as List<object?>)
             ?? throw new InvalidDataException("CoreDevice returned no process tokens.");
 
+    public IAsyncEnumerable<object?> StreamApplicationsAsync(ApplicationListOptions? options = null, CancellationToken token = default) =>
+        StreamAsync("appservice", "streamapplist", (options ?? new()).ToInput(), token);
+
     public async Task<object> ListApplicationsAsync(CancellationToken token = default)
     {
-        var input = new Map { ["includeAppClips"] = true, ["includeRemovableApps"] = true, ["includeHiddenApps"] = true,
-            ["includeInternalApps"] = true, ["includeDefaultApps"] = true, ["requireContainerAccess"] = false,
-            ["includeAppGroupIdentifiers"] = false, ["includeContainerPaths"] = false };
-        if (!rsd.GetFeatures(Service("appservice")).Contains(Feature("streamapplist"))) return await InvokeAsync("appservice", "listapps", input, token).ConfigureAwait(false);
+        if (!rsd.GetFeatures(Service("appservice")).Contains(Feature("streamapplist")))
+            return await InvokeAsync("appservice", "listapps", new ApplicationListOptions().ToInput(), token).ConfigureAwait(false);
         var result = new List<object?>();
-        await foreach (var app in StreamAsync("appservice", "streamapplist", input, token).ConfigureAwait(false)) result.Add(app);
+        await foreach (var app in StreamApplicationsAsync(token: token).ConfigureAwait(false)) result.Add(app);
         return result;
+    }
+
+    /// <summary>Wait for the device's process termination report. Only available on supported devices.</summary>
+    public Task<object> MonitorProcessTerminationAsync(int pid, CancellationToken token = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pid);
+        return InvokeAsync("appservice", "monitorprocesstermination",
+            new() { ["processToken"] = new Map { ["processIdentifier"] = (long)pid } }, token);
     }
 
     public Task<object> LaunchApplicationAsync(string bundle, IEnumerable<string>? arguments = null, bool killExisting = true,
@@ -124,15 +146,33 @@ public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
     }
 
     /// <summary>Requests a diagnostic archive. The named file can be read through the crash report service.</summary>
-    public async Task<(string Filename, long Length)> CaptureSysdiagnoseAsync(bool dryRun = false, CancellationToken token = default)
+    public Task<(string Filename, long Length)> CaptureSysdiagnoseAsync(bool dryRun = false, CancellationToken token = default) =>
+        CaptureArchiveAsync(null, dryRun, token);
+
+    /// <summary>Generate and transfer a diagnostic archive over a single RemoteXPC connection. Leaves destination open.</summary>
+    public Task<(string Filename, long Length)> CaptureSysdiagnoseToAsync(Stream destination, bool dryRun = false, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite) throw new ArgumentException("Expected a writable stream.", nameof(destination));
+        return CaptureArchiveAsync(destination, dryRun, token);
+    }
+
+    private async Task<(string Filename, long Length)> CaptureArchiveAsync(Stream? destination, bool dryRun, CancellationToken token)
     {
         var input = new Map { ["options"] = new Map { ["collectFullLogs"] = true }, ["isDryRun"] = dryRun };
-        var result = await InvokeAsync("diagnosticsservice", "capturesysdiagnose", input, token).ConfigureAwait(false) as Map;
-        if (result?.GetValueOrDefault("preferredFilename") is not string filename || result.GetValueOrDefault("fileTransfer") is not Map transfer)
+        string service = Service("diagnosticsservice");
+        rsd.RequireFeature(service, Feature("capturesysdiagnose"));
+        await using var connection = await rsd.OpenMessageServiceAsync(service, token).ConfigureAwait(false);
+        await connection.SendAsync(Request("capturesysdiagnose", input, null), cancellationToken: token).ConfigureAwait(false);
+        var response = await connection.ReadServiceMessageAsync(token).ConfigureAwait(false);
+        if (response.GetValueOrDefault("CoreDevice.output") is not Map result) throw ResponseError(response);
+        if (result.GetValueOrDefault("preferredFilename") is not string filename || result.GetValueOrDefault("fileTransfer") is not Map transfer)
             throw new InvalidDataException("Missing sysdiagnose archive details.");
         AfcClient.ValidateLocalPathComponent(filename);
         long length = transfer.GetValueOrDefault("expectedLength") switch { long n when n >= 0 => n, ulong n => checked((long)n),
             _ => throw new InvalidDataException("Missing sysdiagnose archive length.") };
+        if (destination != null)
+            await connection.ReceiveFileAsync(destination, length, token: token).ConfigureAwait(false);
         return (filename, length);
     }
 
@@ -141,10 +181,26 @@ public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
     public Task<object> SignalProcessAsync(int pid, int signal, CancellationToken token = default) =>
         InvokeAsync("appservice", "sendsignaltoprocess", new() { ["process"] = new Map { ["processIdentifier"] = (long)pid }, ["signal"] = (long)signal }, token);
 
-    public async Task<byte[]> GetAppIconAsync(string bundle, float width = 60, float height = 60, float scale = 2, bool allowPlaceholder = true,
-        CancellationToken token = default)
+    public Task<byte[]> GetAppIconAsync(string bundle, float width = 60, float height = 60, float scale = 2, bool allowPlaceholder = true,
+        CancellationToken token = default) => FetchIconAsync(bundle, null, width, height, scale, allowPlaceholder, token);
+
+    /// <summary>Look up the icon by the absolute bundle path on the phone.</summary>
+    public Task<byte[]> GetAppIconByPathAsync(string appPath, float width = 60, float height = 60, float scale = 2,
+        bool allowPlaceholder = true, CancellationToken token = default)
     {
-        var result = await InvokeAsync("iconservice", "fetchappicons", new() { ["bundleIdentifier"] = bundle, ["appPath"] = null,
+        ArgumentException.ThrowIfNullOrWhiteSpace(appPath);
+        if (!appPath.StartsWith('/') || appPath.Contains('\0')) throw new ArgumentException("Expected an absolute app path.", nameof(appPath));
+        return FetchIconAsync(null, appPath, width, height, scale, allowPlaceholder, token);
+    }
+
+    private async Task<byte[]> FetchIconAsync(string? bundle, string? path, float width, float height, float scale,
+        bool allowPlaceholder, CancellationToken token)
+    {
+        if (path == null) ArgumentException.ThrowIfNullOrWhiteSpace(bundle);
+        if (!float.IsFinite(width) || width <= 0) throw new ArgumentOutOfRangeException(nameof(width));
+        if (!float.IsFinite(height) || height <= 0) throw new ArgumentOutOfRangeException(nameof(height));
+        if (!float.IsFinite(scale) || scale <= 0) throw new ArgumentOutOfRangeException(nameof(scale));
+        var result = await InvokeAsync("iconservice", "fetchappicons", new() { ["bundleIdentifier"] = bundle, ["appPath"] = path,
             ["width"] = (double)width, ["height"] = (double)height, ["scale"] = (double)scale, ["allowPlaceholder"] = allowPlaceholder }, token).ConfigureAwait(false);
         return ((result as Map)?.GetValueOrDefault("appIconInfo") as Map)?.GetValueOrDefault("pngData") as byte[] ?? throw new InvalidDataException("Missing app icon.");
     }

@@ -3,6 +3,7 @@ namespace iMobileDevice.Managed.RemoteXpc;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Threading.Channels;
+using System.Runtime.CompilerServices;
 
 /// <summary>
 /// Pure managed cleartext HTTP/2 (h2c) transport for Apple RemoteXPC channels (Root Stream 1 &amp; Reply Stream 3),
@@ -31,7 +32,13 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
     private readonly Action<string>? trace;
     private readonly SemaphoreSlim writeLock = new(1, 1);
     private readonly ConcurrentDictionary<uint, SemaphoreSlim> messageWriters = new();
-    private readonly ConcurrentDictionary<uint, Channel<byte[]>> fileReceivers = new();
+    private sealed class FileReceiver
+    {
+        public readonly Channel<byte[]> Chunks = Channel.CreateUnbounded<byte[]>(new() { SingleReader = true });
+        public long Buffered;
+    }
+
+    private readonly ConcurrentDictionary<uint, FileReceiver> fileReceivers = new();
     private readonly ConcurrentDictionary<uint, byte> activeUploads = new();
     private long lastUploadStream = ReplyStreamId;
     private readonly ConcurrentDictionary<uint, MemoryStream> streamBuffers = new();
@@ -387,19 +394,21 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                         if (len > 0)
                         {
                             // Deliver complete messages even when the peer closes immediately after its final DATA.
-                            if (fileReceivers.TryGetValue(streamId, out var queue))
-                                await queue.Writer.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-                            else OnDataReceived(streamId, payload);
-                            byte[] winUp = new byte[4];
-                            BinaryPrimitives.WriteUInt32BigEndian(winUp, (uint)len);
-                            await SendControlFrameAsync(FrameWindowUpdate, 0, 0, winUp, cancellationToken).ConfigureAwait(false);
-                            if (streamId != 0)
+                            if (fileReceivers.TryGetValue(streamId, out var receiver))
                             {
-                                await SendControlFrameAsync(FrameWindowUpdate, 0, streamId, winUp, cancellationToken).ConfigureAwait(false);
+                                // Credit the stream only when consumed. Never block unrelated RPCs on a slow destination.
+                                if (Interlocked.Add(ref receiver.Buffered, len) > 1048576)
+                                    throw new InvalidDataException("XPC file exceeded its receive window.");
+                                receiver.Chunks.Writer.TryWrite(payload);
                             }
+                            else if ((streamId & 1) != 0) OnDataReceived(streamId, payload);
+                            // Late bytes on abandoned even streams are not XPC wrappers.
+                            await CreditReceiveWindowAsync(0, len, cancellationToken).ConfigureAwait(false);
+                            if ((streamId & 1) != 0)
+                                await CreditReceiveWindowAsync(streamId, len, cancellationToken).ConfigureAwait(false);
                         }
                         if ((flags & 1) != 0 && fileReceivers.TryGetValue(streamId, out var ended))
-                            ended.Writer.TryComplete(new EndOfStreamException("Symbol file stream ended."));
+                            ended.Chunks.Writer.TryComplete();
                         break;
 
                     case FrameGoAway:
@@ -411,12 +420,14 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                         {
                             var code = BinaryPrimitives.ReadUInt32BigEndian(payload);
                             trace?.Invoke($"H2 RST_STREAM stream={streamId} errorCode=0x{code:X8}");
-                            if (fileReceivers.TryGetValue(streamId, out var reset)) reset.Writer.TryComplete(new IOException($"File stream reset (0x{code:X8})."));
+                            if (fileReceivers.TryGetValue(streamId, out var reset)) reset.Chunks.Writer.TryComplete(new IOException($"File stream reset (0x{code:X8})."));
                             if (activeUploads.ContainsKey(streamId) || streamId is RootStreamId or ReplyStreamId) throw new IOException($"RemoteXPC stream {streamId} was reset (0x{code:X8}).");
                         }
                         break;
 
                     case FrameHeaders:
+                        if ((flags & 1) != 0 && fileReceivers.TryGetValue(streamId, out var finished))
+                            finished.Chunks.Writer.TryComplete();
                         break;
                 }
             }
@@ -461,14 +472,26 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
         finally { activeUploads.TryRemove(streamId, out _); }
     }
 
-    internal async Task CopyAdvertisedFileAsync(int index, long length, Stream destination, CancellationToken token)
+    private Task CreditReceiveWindowAsync(uint streamId, int size, CancellationToken token)
+    {
+        byte[] increment = new byte[4];
+        BinaryPrimitives.WriteUInt32BigEndian(increment, (uint)size);
+        return SendControlFrameAsync(FrameWindowUpdate, 0, streamId, increment, token);
+    }
+
+    /// <summary>Receive an advertised RemoteXPC file without buffering the entire file. Indices start at zero.</summary>
+    public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadFileChunksAsync(long length, int index = 0,
+        [EnumeratorCancellation] CancellationToken token = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(index);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(index, 0x3ffffffe);
         ArgumentOutOfRangeException.ThrowIfNegative(length);
-        uint streamId = checked(((uint)index + 1) * 2);
-        var queue = Channel.CreateBounded<byte[]>(8);
+        token.ThrowIfCancellationRequested();
+        ObjectDisposedException.ThrowIf(disposed != 0, this);
+        uint streamId = ((uint)index + 1) * 2;
+        var receiver = new FileReceiver();
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, readerCts.Token);
-        if (!fileReceivers.TryAdd(streamId, queue)) throw new InvalidOperationException("File transfer already active.");
+        if (!fileReceivers.TryAdd(streamId, receiver)) throw new InvalidOperationException("File transfer already active.");
         try
         {
             await SendControlFrameAsync(FrameHeaders, FlagEndHeaders, streamId, Array.Empty<byte>(), linked.Token).ConfigureAwait(false);
@@ -476,22 +499,48 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
             await SendDataWithFlowControlAsync(streamId, open, linked.Token).ConfigureAwait(false);
             while (length > 0)
             {
-                var chunk = await queue.Reader.ReadAsync(token).ConfigureAwait(false);
-                if (chunk.LongLength > length) throw new InvalidDataException("Symbol file exceeded its advertised length.");
-                await destination.WriteAsync(chunk, token).ConfigureAwait(false);
+                token.ThrowIfCancellationRequested();
+                byte[] chunk;
+                try { chunk = await receiver.Chunks.Reader.ReadAsync(token).ConfigureAwait(false); }
+                catch (ChannelClosedException ex) when (ex.InnerException is IOException io)
+                {
+                    throw new IOException("RemoteXPC file transfer interrupted.", io);
+                }
+                catch (ChannelClosedException ex) { throw new EndOfStreamException("Truncated RemoteXPC file.", ex); }
+                if (chunk.LongLength > length) throw new InvalidDataException("File exceeded its advertised length.");
                 length -= chunk.Length;
+                Interlocked.Add(ref receiver.Buffered, -chunk.Length);
+                yield return chunk;
+                if (length > 0 && !receiver.Chunks.Reader.Completion.IsCompleted && !readerCts.IsCancellationRequested)
+                    await CreditReceiveWindowAsync(streamId, chunk.Length, token).ConfigureAwait(false);
             }
         }
         finally
         {
-            queue.Writer.TryComplete();
             fileReceivers.TryRemove(streamId, out _);
+            receiver.Chunks.Writer.TryComplete();
+            if (length > 0 && !readerCts.IsCancellationRequested)
+            {
+                // HTTP/2 CANCEL. Cleanup must not mask a destination error or the caller's cancellation.
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(1));
+                try { await SendControlFrameAsync(FrameRstStream, 0, streamId, new byte[] { 0, 0, 0, 8 }, cleanup.Token).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException) { }
+            }
         }
+    }
+
+    /// <summary>Copy the declared bytes to a caller-owned stream, leaving it open.</summary>
+    public async Task ReceiveFileAsync(Stream destination, long length, int index = 0, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite) throw new ArgumentException("Expected a writable stream.", nameof(destination));
+        await foreach (var chunk in ReadFileChunksAsync(length, index, token).ConfigureAwait(false))
+            await destination.WriteAsync(chunk, token).ConfigureAwait(false);
     }
 
     private void FailPendingWaiters(Exception ex)
     {
-        foreach (var queue in fileReceivers.Values) queue.Writer.TryComplete(ex);
+        foreach (var queue in fileReceivers.Values) queue.Chunks.Writer.TryComplete(ex);
         rootInbox.Writer.TryComplete(ex);
         replyInbox.Writer.TryComplete(ex);
         foreach (var kv in pendingReplies)

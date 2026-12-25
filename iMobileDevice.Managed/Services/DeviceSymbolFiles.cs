@@ -91,7 +91,7 @@ public sealed class DeviceSymbolFiles : IAsyncDisposable
                 await using (stage.ConfigureAwait(false))
                     foreach (var item in target)
                     {
-                        if (connection != null) await connection.CopyAdvertisedFileAsync(item.index, item.file.Length!.Value, stage, token).ConfigureAwait(false);
+                        if (connection != null) await connection.ReceiveFileAsync(stage, item.file.Length!.Value, item.index, token).ConfigureAwait(false);
                         else await CopyLegacyFileAsync(item.index, stage, token).ConfigureAwait(false);
                     }
                 File.Move(temp, target.Key, true);

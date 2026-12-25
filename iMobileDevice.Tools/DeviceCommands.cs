@@ -166,7 +166,7 @@ internal static class DeviceCommands
                     if (socket == null) Print(result); else await socket.CopyToAsync(Console.OpenStandardOutput(), token);
                 }
                 break;
-            case "sysdiagnose": await DownloadSysdiagnoseAsync(a[0], rsd, client, token); break;
+            case "sysdiagnose": await DownloadSysdiagnoseAsync(a[0], rsd, client, a.Has("--xpc"), token); break;
             case "copy":
                 await new CoreDevicePasteboard(rsd).SetTextAsync(a.Optional ?? await Console.In.ReadToEndAsync(token), a.Value("--pasteboard") ?? "general", token);
                 break;
@@ -198,8 +198,13 @@ internal static class DeviceCommands
             case "list-apps": Print(await client.ListApplicationsAsync(token)); break;
             case "uninstall": await client.UninstallAsync(a[0], token); break;
             case "send-signal-to-process": Print(await client.SignalProcessAsync(int.Parse(a[0]), int.Parse(a[1]), token)); break;
-            case "fetch-app-icon": await File.WriteAllBytesAsync(a[1], await client.GetAppIconAsync(a[0], Dimension("--width",60), Dimension("--height",60),
-                Dimension("--scale",2), !a.Has("--no-placeholder"), token), token); break;
+            case "fetch-app-icon":
+                float width = Dimension("--width", 60), height = Dimension("--height", 60), scale = Dimension("--scale", 2);
+                var png = a.Has("--app-path")
+                    ? await client.GetAppIconByPathAsync(a[0], width, height, scale, !a.Has("--no-placeholder"), token)
+                    : await client.GetAppIconAsync(a[0], width, height, scale, !a.Has("--no-placeholder"), token);
+                await File.WriteAllBytesAsync(a[1], png, token);
+                break;
             case "screen-capture screenshot": await File.WriteAllBytesAsync(a[0], await client.CaptureScreenshotAsync(a.Value("--display-unique-id"), token), token); break;
             case "user-interface-style":
                 if (a.Optional == null) Print(await client.GetInterfaceStyleAsync(token)); else await client.SetInterfaceStyleAsync(a[0], token);
@@ -212,10 +217,29 @@ internal static class DeviceCommands
         }
     }
 
-    private static async Task DownloadSysdiagnoseAsync(string output, RemoteServiceDiscoveryClient rsd, CoreDeviceClient client, CancellationToken token)
+    private static async Task DownloadSysdiagnoseAsync(string output, RemoteServiceDiscoveryClient rsd, CoreDeviceClient client, bool xpc, CancellationToken token)
     {
         string target = Path.GetFullPath(output);
         if (!Directory.Exists(target) && !File.Exists(target)) throw new FileNotFoundException("Specify an existing output file or directory.", target);
+        if (xpc)
+        {
+            bool directory = Directory.Exists(target);
+            string stage = Path.Combine(directory ? target : Path.GetDirectoryName(target)!, Path.GetRandomFileName());
+            var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+            if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+            var archive = new FileStream(stage, options);
+            try
+            {
+                await using (archive)
+                {
+                    var details = await client.CaptureSysdiagnoseToAsync(archive, token: token);
+                    if (directory) target = Path.Combine(target, details.Filename);
+                }
+                File.Move(stage, target, true);
+            }
+            finally { File.Delete(stage); }
+            return;
+        }
         var (name, length) = await client.CaptureSysdiagnoseAsync(token: token);
         if (Directory.Exists(target)) target = Path.Combine(target, name);
         var mux = new UsbmuxdClient();
