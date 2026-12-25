@@ -20,6 +20,28 @@ public class RsdAndDvtE2ETests
     }
 
     [UsbDeviceFact]
+    public async Task InstrumentsMirrorsThreeFramesWithoutWritingToDisk()
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        var token = timeout.Token;
+        string? id = Environment.GetEnvironmentVariable("IMOBILEDEVICE_UDID");
+        if (string.IsNullOrWhiteSpace(id))
+            id = (await new UsbmuxdClient().ListDevicesAsync(token)).Single(d => d.ConnectionType == UsbmuxdConnectionType.Usb).SerialNumber;
+        await using var mirror = await ScreenMirror.StartAsync(id, new MirrorOptions { Backend = MirrorBackend.Instruments }, token);
+        long previous = 0;
+        int count = 0;
+        await foreach (var frame in mirror.ReadFramesAsync(token))
+        {
+            Assert.True(frame.Sequence > previous);
+            Assert.Equal("image/png", frame.ContentType);
+            Assert.True(frame.Width > 0 && frame.Height > 0);
+            previous = frame.Sequence;
+            if (++count == 3) break;
+        }
+        Assert.Equal(3, count);
+    }
+
+    [UsbDeviceFact]
     public async Task PureManagedCoreDeviceTunnelRsdAndDvtScreenshotWorks()
     {
         var usbmuxd = new UsbmuxdClient();

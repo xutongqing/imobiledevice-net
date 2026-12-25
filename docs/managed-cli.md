@@ -36,7 +36,9 @@ imobiledevice profile list
 - `notification observe-all` 订阅 SDK 的已知通知名。可用 `--names FILE` 追加固件相关的通知列表，每行一个。`syslog live` 支持文本和逐行 JSON，按 Ctrl+C 停止。
 - 连接设备的操作可能弹出配对请求。设备控制、安装、修改配置和删除数据的命令请仅用于已授权的目标。自动化回归使用本地模拟数据。
 
-## 无线发现、开发者镜像和 USB 投屏
+## 无线发现、开发者镜像和投屏
+
+Windows USB、跨平台 SDK、截图录像和无线连接的使用方法见[投屏指南](managed-mirroring.md)。
 
 ```sh
 imobiledevice bonjour mobdev2 --udid UDID --timeout 4

@@ -122,6 +122,11 @@ internal static class DeviceCommands
 
     internal static async Task CoreAsync(Arguments a, RemoteServiceDiscoveryClient rsd, CancellationToken token)
     {
+        if (DisplayCommands.IsHostCapture(a))
+        {
+            await DisplayCommands.CaptureAsync(a, null, rsd, token);
+            return;
+        }
         var client = new CoreDeviceClient(rsd);
         float Dimension(string key, float fallback) => a.Value(key) is { } s ? float.Parse(s, CultureInfo.InvariantCulture) : fallback;
         switch (a.Command["developer core-device ".Length..])

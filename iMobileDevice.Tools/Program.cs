@@ -143,6 +143,8 @@ internal static class Program
         }
         if (args.Value("--rsd") is { } endpoint)
         {
+            if ((command == "developer core-device display serve-web" || DisplayCommands.IsHostCapture(args)) &&
+                args.Has("--connection-type")) throw new ArgumentException("Use either --rsd or --connection-type.");
             var parts = endpoint.Split(',');
             if (parts.Length != 2) throw new ArgumentException("Expected --rsd HOST PORT.");
             await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(parts[0], ushort.Parse(parts[1]), token);
@@ -179,9 +181,9 @@ internal static class Program
             return 0;
         }
         if (command == "usbmux forward") { await ForwardCommand.RunAsync(args, mux, token); return 0; }
-        if (command == "developer core-device display serve-web" && OperatingSystem.IsMacOS())
+        if (command == "developer core-device display serve-web" || DisplayCommands.IsHostCapture(args))
         {
-            await ServeMacDisplayAsync(args, mux, token);
+            await ServeDisplayAsync(args, mux, token);
             return 0;
         }
         var device = DeviceSelection.RequiresUniqueTarget(args)
@@ -420,19 +422,31 @@ internal static class Program
         return 0;
     }
 
-    private static async Task ServeMacDisplayAsync(Arguments args, UsbmuxdClient mux, CancellationToken token)
+    private static async Task ServeDisplayAsync(Arguments args, UsbmuxdClient mux, CancellationToken token)
     {
         // The previous screen capture may still be releasing its USB interface.
         // Pin the requested identity across discovery and handshake retries.
-        var udid = UsbmuxdClient.NormalizeUdid(args.Value("--udid"))
-            ?? (await mux.SelectDeviceAsync(cancellationToken: token))?.SerialNumber
-            ?? throw new IOException("No matching device.");
-        await using (var client = await LockdownClient.ConnectWithRetryAsync(udid, mux, connectionType: null,
-            options: new LockdownRetryOptions { MaxAttempts = 6 }, cancellationToken: token))
+        var options = DisplayCommands.Options(args);
+        string? requested = args.Value("--udid");
+        if (options.Transport == MirrorTransport.WiFi && string.IsNullOrWhiteSpace(requested))
+            throw new ArgumentException("Select a paired Wi-Fi phone with --udid.");
+        if (requested == null)
         {
-            if (client.Device.ConnectionType != UsbmuxdConnectionType.Usb ||
-                !Version.TryParse(await client.GetStringValueAsync("ProductVersion", cancellationToken: token), out var os) ||
-                os.Major >= 27)
+            var usb = (await mux.ListDevicesAsync(token)).Where(d => d.ConnectionType == UsbmuxdConnectionType.Usb).ToArray();
+            if (usb.Length != 1) throw new IOException("Connect one USB phone or specify --udid.");
+            requested = usb[0].SerialNumber;
+        }
+        string udid = requested;
+        if (DisplayCommands.IsHostCapture(args))
+        {
+            await DisplayCommands.CaptureAsync(args, udid, null, token);
+            return;
+        }
+        if (options.Transport == MirrorTransport.Usb && !args.Has("--source"))
+        {
+            await using var client = await ScreenCaptureSources.ConnectUsbAsync(udid, token);
+            if (Version.TryParse(
+                await client.GetStringValueAsync("ProductVersion", cancellationToken: token), out var os) && os.Major >= 27)
             {
                 await RunViaProxyAsync(args, client, token);
                 return;

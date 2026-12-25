@@ -52,13 +52,13 @@ internal sealed class MacUsbDisplay(DirectoryInfo folder, string executable, str
         return usb[0];
     }
 
-    internal async Task StreamAsync(Stream target, CancellationToken token)
+    internal async Task StreamAsync(Func<byte[], Task> publish, int fps, CancellationToken token)
     {
         // Immediately after releasing a capture session, AVFoundation may cache an empty
         // device list. Only retry discovery before any frames and recheck USB identity.
         for (int attempt = 1; ; attempt++)
         {
-            int result = await CaptureAsync(target, token).ConfigureAwait(false);
+            int result = await CaptureAsync(publish, fps, token).ConfigureAwait(false);
             if (result == 0) return;
             if (result != 7)
                 throw new IOException($"USB display stopped ({result}). Unlock the phone and check the USB connection and capture permissions.");
@@ -68,7 +68,7 @@ internal sealed class MacUsbDisplay(DirectoryInfo folder, string executable, str
         }
     }
 
-    private async Task<int> CaptureAsync(Stream target, CancellationToken token)
+    private async Task<int> CaptureAsync(Func<byte[], Task> publish, int fps, CancellationToken token)
     {
         // AVFoundation exposes its own screen UUID. Bind the one USB phone by its verified
         // Lockdown identity and require exactly one matching iOS screen on every connection.
@@ -94,11 +94,20 @@ internal sealed class MacUsbDisplay(DirectoryInfo folder, string executable, str
             await process.StandardInput.BaseStream.WriteAsync(prefix, token).ConfigureAwait(false);
             await process.StandardInput.BaseStream.WriteAsync(bytes, token).ConfigureAwait(false);
             await process.StandardInput.BaseStream.FlushAsync(token).ConfigureAwait(false);
-            try { await process.StandardOutput.BaseStream.CopyToAsync(target, token).ConfigureAwait(false); }
-            catch (IOException ex) when (ex.InnerException is System.Net.Sockets.SocketException { NativeErrorCode: 32 })
+            var stdout = process.StandardOutput.BaseStream;
+            long last = 0;
+            while (true)
             {
-                // Darwin EPIPE when the browser closes a live image response.
-                return 0;
+                int read = await stdout.ReadAtLeastAsync(prefix, 4, false, token).ConfigureAwait(false);
+                if (read == 0) break;
+                if (read != 4) throw new EndOfStreamException("Incomplete JPEG length.");
+                int length = BinaryPrimitives.ReadInt32BigEndian(prefix);
+                if (length is <= 0 or > 64 * 1024 * 1024) throw new InvalidDataException("Invalid JPEG size.");
+                byte[] frame = new byte[length];
+                await stdout.ReadExactlyAsync(frame, token).ConfigureAwait(false);
+                if (fps < 30 && last != 0 && Stopwatch.GetElapsedTime(last).TotalSeconds < 1d / fps) continue;
+                last = Stopwatch.GetTimestamp();
+                await publish(frame).ConfigureAwait(false);
             }
             await process.WaitForExitAsync(token).ConfigureAwait(false);
             return process.ExitCode;

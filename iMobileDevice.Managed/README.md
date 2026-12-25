@@ -10,6 +10,8 @@ foreach (var device in await usbmuxd.ListDevicesAsync())
     Console.WriteLine($"{device.SerialNumber} ({device.ConnectionType})");
 ```
 
+`ScreenMirror.StartAsync(udid)` 可以从一台已配对的手机接收屏幕帧。通过 `ReadFramesAsync` 预览、`ScreenshotAsync` 截图、`StartRecordingAsync` 录制静音 MP4。使用 `new MirrorOptions { Transport = MirrorTransport.WiFi }` 选择无线连接。录制 MP4 和图片格式转换依赖 FFmpeg。macOS USB 原生采集依赖 Xcode Command Line Tools。
+
 `MobileBackupClient` 支持全量、增量、加密备份和恢复，使用已有的配对 Lockdown 会话。示例见[完整备份与恢复](https://github.com/xutongqing/imobiledevice-net/blob/main/docs/managed-backup.md)。
 
 Windows 的普通 USB 连接依赖 iTunes 提供的 Apple Mobile Device Service，Linux 需要运行 usbmuxd，macOS 使用系统服务。需要配对的操作还需在设备上确认信任。

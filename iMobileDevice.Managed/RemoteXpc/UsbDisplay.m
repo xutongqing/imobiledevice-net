@@ -37,10 +37,10 @@ static BOOL parentClosed(void) {
             options:@{(__bridge NSString *)kCGImageDestinationLossyCompressionQuality:@0.76}];
         CGColorSpaceRelease(space);
         if (!jpeg.length) return;
-        if (fprintf(stdout, "--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %lu\r\n\r\n",
-                    (unsigned long)jpeg.length) < 0 ||
-            fwrite(jpeg.bytes, 1, jpeg.length, stdout) != jpeg.length ||
-            fputs("\r\n", stdout) < 0 || fflush(stdout) != 0) {
+        if (jpeg.length > 64 * 1024 * 1024) { self.closed = YES; return; }
+        uint32_t length = htonl((uint32_t)jpeg.length);
+        if (fwrite(&length, sizeof(length), 1, stdout) != 1 ||
+            fwrite(jpeg.bytes, 1, jpeg.length, stdout) != jpeg.length || fflush(stdout) != 0) {
             self.closed = YES;
             return;
         }

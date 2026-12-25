@@ -5,7 +5,7 @@ using iMobileDevice.Managed.RemoteXpc;
 
 internal static class DisplayCommands
 {
-    internal static async Task RunAsync(Arguments args, CoreDeviceClient? device, CancellationToken token, string? usbUdid = null)
+    internal static async Task RunAsync(Arguments args, CoreDeviceClient? device, CancellationToken token, string? targetUdid = null)
     {
         string host = args.Value("--bind") ?? "127.0.0.1";
         var address = host == "localhost" ? IPAddress.Loopback : IPAddress.Parse(host);
@@ -20,17 +20,83 @@ internal static class DisplayCommands
         bool lowLatency = args.Has("--low-latency"), clipboard = args.Has("--share-clipboard");
         if (clipboard && !control) throw new ArgumentException("--share-clipboard requires --control on loopback.");
         if (args.Has("--audio") && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("VNC audio requires macOS and ffplay.");
-        if (web && usbUdid != null)
+        if (web && (targetUdid != null || args.Has("--source") || device!.UsesFrameDisplay))
         {
-            if (control || display.HasValue) throw new NotSupportedException("USB mirroring is view only and uses the built-in display.");
-            await DisplayMirror.ServeUsbWebAsync(address, port, password, usbUdid, token, Console.Error.WriteLine);
+            if (control || display.HasValue) throw new NotSupportedException("Screen mirroring is view only and uses the built-in display.");
+            var options = Options(args);
+            if (targetUdid != null)
+            {
+                await DisplayMirror.ServeScreenAsync(address, port, password, targetUdid, options, token, Console.Error.WriteLine);
+            }
+            else
+            {
+                if (options.Backend == MirrorBackend.Native) throw new ArgumentException("Native capture requires direct USB.");
+                var capture = ScreenCaptureSources.Instruments(device!.Discovery, options.MaxFramesPerSecond);
+                await DisplayMirror.ServeFramesAsync(address, port, password, capture, token, Console.Error.WriteLine);
+            }
             return;
         }
         ArgumentNullException.ThrowIfNull(device);
-        bool local = web && device.UsesUsbWebDisplay;
         if (web) await DisplayMirror.ServeWebAsync(address, port, password, device, display, control, token,
-            !local && OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency, Console.Error.WriteLine);
+            OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency, Console.Error.WriteLine);
         else await DisplayMirror.ServeVncAsync(address, port, password, device, display, control, token,
             args.Has("--audio"), clipboard, lowLatency, Console.Error.WriteLine);
     }
+
+    internal static bool IsHostCapture(Arguments args) =>
+        args.Command.StartsWith("developer core-device screen-capture ", StringComparison.Ordinal) &&
+        (args.Has("--source") || args.Has("--fps") || args.Has("--ffmpeg") || args.Has("--connection-type"));
+
+    internal static async Task CaptureAsync(Arguments args, string? udid, RemoteServiceDiscoveryClient? rsd, CancellationToken token)
+    {
+        if (args.Has("--display-unique-id")) throw new ArgumentException("Host capture uses the built-in display.");
+        if (args.Value("--codec") is not (null or "h264")) throw new ArgumentException("Host capture supports H.264.");
+        var options = Options(args);
+        if (rsd != null && options.Backend == MirrorBackend.Native) throw new ArgumentException("Native capture requires direct USB.");
+        bool video = args.Command.EndsWith(" record", StringComparison.Ordinal);
+        string ffmpeg = args.Value("--ffmpeg") ?? "ffmpeg";
+        string path = args[0];
+        if (File.Exists(path)) throw new IOException("The output file already exists.");
+        if (video && !Path.GetExtension(path).Equals(".mp4", StringComparison.OrdinalIgnoreCase))
+            throw new ArgumentException("Host recording requires an .mp4 output file.");
+        TimeSpan? duration = null;
+        if (args.Value("--duration") is { } seconds)
+        {
+            duration = TimeSpan.FromSeconds(double.Parse(seconds, System.Globalization.CultureInfo.InvariantCulture));
+            if (duration <= TimeSpan.Zero || duration > TimeSpan.FromHours(2)) throw new ArgumentOutOfRangeException("--duration");
+        }
+
+        await using var mirror = rsd != null
+            ? await ScreenMirror.StartAsync(rsd, options.MaxFramesPerSecond, token)
+            : await ScreenMirror.StartAsync(udid!, options, token);
+        if (!video)
+        {
+            await mirror.ScreenshotAsync(path, token, ffmpeg);
+            return;
+        }
+        await using var recorder = await mirror.StartRecordingAsync(path,
+            args.Has("--fps") ? options.MaxFramesPerSecond : null, ffmpeg, token, duration);
+        Console.Error.WriteLine("Recording. Press Ctrl+C to finish.");
+        try { await recorder.Completion.WaitAsync(token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        await recorder.StopAsync();
+    }
+
+    internal static MirrorOptions Options(Arguments args) => new()
+    {
+        Transport = args.Value("--connection-type") switch
+        {
+            null or "usb" => MirrorTransport.Usb,
+            "wifi" => MirrorTransport.WiFi,
+            _ => throw new ArgumentException("Use --connection-type usb or wifi.")
+        },
+        Backend = args.Value("--source") switch
+        {
+            null or "auto" => MirrorBackend.Auto,
+            "instruments" => MirrorBackend.Instruments,
+            "native" => MirrorBackend.Native,
+            _ => throw new ArgumentException("Use --source auto, instruments or native.")
+        },
+        MaxFramesPerSecond = args.Number("--fps", 30)
+    };
 }

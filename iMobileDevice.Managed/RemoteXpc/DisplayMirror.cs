@@ -48,31 +48,49 @@ public static class DisplayMirror
         bool audio = false, bool lowLatency = false, Action<string>? log = null)
     {
         Validate(address, port, control, audio);
-        if (device.UsesUsbWebDisplay)
+        if (device.UsesFrameDisplay)
         {
             if (control || display.HasValue || audio)
-                throw new NotSupportedException("USB mirroring is view only and uses the built-in display without audio.");
-            await ServeUsbWebAsync(address, port, password, device.DeviceUdid, token, log);
+                throw new NotSupportedException("Screen mirroring is view only and uses the built-in display without audio.");
+            await ServeFramesAsync(address, port, password, ScreenCaptureSources.Instruments(device.Discovery, 10), token, log);
             return;
         }
         device.RequireVideoStream();
         await ServeWebCoreAsync(address, port, password, device, display, control, token, audio, lowLatency, log, null);
     }
 
-    /// <summary>View the selected USB phone over loopback using macOS screen capture, without a developer image.</summary>
-    public static async Task ServeUsbWebAsync(IPAddress address, int port, string? password, string? udid,
+    /// <summary>View one paired USB phone over loopback using macOS capture or Instruments on other platforms.</summary>
+    public static Task ServeUsbWebAsync(IPAddress address, int port, string? password, string? udid,
+        CancellationToken token, Action<string>? log = null) =>
+        ServeScreenAsync(address, port, password, udid, new MirrorOptions(), token, log);
+
+    /// <summary>Serve a paired USB or Wi-Fi phone on loopback. Only an authenticated viewer starts capture when a password is set.</summary>
+    public static Task ServeScreenAsync(IPAddress address, int port, string? password, string? udid, MirrorOptions options,
         CancellationToken token, Action<string>? log = null)
     {
-        Validate(address, port, false, false);
-        if (!IPAddress.IsLoopback(address)) throw new ArgumentException("USB display requires a loopback address.", nameof(address));
         ArgumentException.ThrowIfNullOrWhiteSpace(udid);
-        using var usb = await MacUsbDisplay.PrepareAsync(udid, token);
-        log?.Invoke("Using USB screen mirroring on macOS (view only, no audio).");
-        await ServeWebCoreAsync(address, port, password, null, null, false, token, false, false, log, usb);
+        ArgumentNullException.ThrowIfNull(options);
+        var (backend, capture) = ScreenCaptureSources.Select(udid, options);
+        return ServeFramesAsync(address, port, password, capture, token, log, backend);
+    }
+
+    internal static Task ServeFramesAsync(IPAddress address, int port, string? password,
+        ScreenCaptureSource capture, CancellationToken token, Action<string>? log, MirrorBackend backend = MirrorBackend.Instruments)
+    {
+        Validate(address, port, false, false);
+        if (!IPAddress.IsLoopback(address)) throw new ArgumentException("Screen mirroring requires a loopback address.", nameof(address));
+        log?.Invoke($"Using {backend} screen mirroring (view only, no audio).");
+        return ServeWebCoreAsync(address, port, password, null, null, false, token, false, false, log,
+            async (stream, ct) =>
+            {
+                await using var mirror = await ScreenMirror.StartAsync(capture, backend, ct);
+                await foreach (var frame in mirror.ReadFramesAsync(ct))
+                    await ScreenCaptureSources.WriteFrameAsync(stream, frame.Data, frame.ContentType, ct);
+            });
     }
 
     private static async Task ServeWebCoreAsync(IPAddress address, int port, string? password, CoreDeviceClient? device,
-        long? display, bool control, CancellationToken token, bool audio, bool lowLatency, Action<string>? log, MacUsbDisplay? usb)
+        long? display, bool control, CancellationToken token, bool audio, bool lowLatency, Action<string>? log, Func<Stream, CancellationToken, Task>? writeFrames)
     {
         using var server = new HttpListener();
         bool wildcard = address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
@@ -101,7 +119,8 @@ public static class DisplayMirror
                     response.Headers["Cross-Origin-Resource-Policy"] = "same-origin";
                     response.Headers["Referrer-Policy"] = "no-referrer";
                     var request = context.Request;
-                    if ((usb != null || control) && request.Headers["Host"] != url.Authority) response.StatusCode = 403;
+                    if ((writeFrames != null || control) && (request.Headers["Host"] != url.Authority ||
+                        request.Headers["Sec-Fetch-Site"] == "cross-site")) response.StatusCode = 403;
                     else if (password != null && !PasswordMatches(context.Request.Headers["Authorization"], password))
                     {
                         response.StatusCode = 401;
@@ -190,9 +209,9 @@ public static class DisplayMirror
             {
                 response.ContentType = "multipart/x-mixed-replace; boundary=frame";
                 response.SendChunked = true;
-                if (usb != null)
+                if (writeFrames != null)
                 {
-                    await usb.StreamAsync(response.OutputStream, lifetime.Token);
+                    await writeFrames(response.OutputStream, lifetime.Token);
                     return;
                 }
                 await WithDecoderAsync(device!, display, true, async (frames, ct) =>
@@ -201,7 +220,7 @@ public static class DisplayMirror
                     await frames.CopyToAsync(response.OutputStream, ct);
                 }, lifetime.Token, id, lowLatency);
             }
-            catch (IOException e) when (e.InnerException is SocketException
+            catch (IOException e) when (e.InnerException is SocketException { NativeErrorCode: 32 } or SocketException
                 { SocketErrorCode: SocketError.ConnectionReset or SocketError.ConnectionAborted or SocketError.Shutdown })
             { log?.Invoke("Display viewer disconnected."); }
             catch (Exception e) when (!end.IsCancellationRequested) { log?.Invoke($"Display stream ended: {e.Message}"); }

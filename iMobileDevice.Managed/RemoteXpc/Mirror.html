@@ -6,21 +6,95 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;height:100dvh;background:#101214;color:#e7eced;font:14px system-ui,sans-serif;display:flex;flex-direction:column}
-header{display:flex;align-items:center;gap:12px;padding:12px 18px;background:#1b1f22;border-bottom:1px solid #343b3f}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:12px 18px;background:#1b1f22;border-bottom:1px solid #343b3f}
 strong{margin-right:auto}
 #state{color:#acc1c7;font-size:13px}
 main{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
 img{max-width:100%;max-height:100%;user-select:none;-webkit-user-select:none;touch-action:none}
 button{background:#31393e;color:inherit;border:1px solid #505a61;border-radius:6px;padding:6px 10px;cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+button:not(:disabled):hover{background:#414a50}
+#record[aria-pressed=true]{background:#912337;border-color:#f493a4}
+@media(max-width:580px){header{padding:9px;gap:7px}#state{min-width:50%;text-align:right}}
 </style>
-<header><strong>Device display</strong><span id="state">View only</span><button hidden id="audio">Enable sound</button><button id="full">Full screen</button></header>
+<header><strong>Device display</strong><span id="state">View only</span><button disabled id="snapshot">Screenshot</button><button disabled id="record" aria-pressed="false">Record</button><button hidden id="audio">Enable sound</button><button id="full">Full screen</button></header>
 <main><img id="screen" draggable="false" alt="Connecting to the device"></main>
 <script>
 const display=document.getElementById('screen'), state=document.getElementById('state');
 const ticket="__TICKET__";
 display.src='/stream.mjpg'+(ticket?'?viewer='+ticket:'');
 document.getElementById('full').onclick=()=>display.requestFullscreen?.();
-display.onerror=()=>{state.textContent='Stream ended. Reload to reconnect.'};
+const snapshot=document.getElementById('snapshot'), record=document.getElementById('record');
+let recorder=null, timer=0, video=null;
+function save(blob,extension){
+  if(!blob||!blob.size){state.textContent='No data to save';return}
+  const link=document.createElement('a');
+  link.download='screen-'+Date.now()+'.'+extension;
+  link.href=URL.createObjectURL(blob);
+  document.body.append(link);link.click();link.remove();
+  setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+}
+function canvas(){
+  const c=document.createElement('canvas');
+  c.width=display.naturalWidth;c.height=display.naturalHeight;
+  c.getContext('2d').drawImage(display,0,0);
+  return c;
+}
+const canRecord=!!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream);
+if(!canRecord) record.title='Recording is unavailable in this browser';
+const ready=setInterval(()=>{
+  if(!display.naturalWidth)return;
+  clearInterval(ready);snapshot.disabled=false;record.disabled=!canRecord;
+  if(!__CONTROL__)state.textContent=display.naturalWidth+' × '+display.naturalHeight+' · View only';
+},200);
+snapshot.onclick=()=>canvas().toBlob(blob=>save(blob,'png'),'image/png');
+function finish(){
+  clearInterval(timer);
+  if(recorder&&recorder.state!=='inactive'){record.disabled=true;recorder.stop()}
+  video?.getTracks().forEach(track=>track.stop());
+}
+record.onclick=()=>{
+  if(recorder){finish();return}
+  try{
+    const c=canvas(), ctx=c.getContext('2d'), chunks=[];
+    const type=['video/mp4','video/webm;codecs=vp8','video/webm'].find(t=>MediaRecorder.isTypeSupported(t));
+    video=c.captureStream(30);
+    recorder=new MediaRecorder(video,type?{mimeType:type}:{});
+    const mime=recorder.mimeType||type||'video/webm';
+    let size=0;
+    recorder.ondataavailable=e=>{
+      if(e.data.size){chunks.push(e.data);size+=e.data.size}
+      if(size>=256*1024*1024)finish();
+    };
+    recorder.onstop=()=>{
+      clearInterval(timer);video?.getTracks().forEach(track=>track.stop());
+      const actual=chunks[0]?.type||mime;
+      save(new Blob(chunks,{type:actual}),actual.includes('mp4')?'mp4':'webm');
+      record.setAttribute('aria-pressed','false');record.textContent='Record';
+      recorder=null;video=null;record.disabled=snapshot.disabled;
+    };
+    recorder.onerror=()=>{state.textContent='Recording failed';finish()};
+    recorder.start(1000);
+    const start=performance.now();
+    record.setAttribute('aria-pressed','true');record.textContent='Stop 0s';
+    timer=setInterval(()=>{
+      const seconds=Math.floor((performance.now()-start)/1000);
+      if(seconds>=900){finish();return}
+      if(!display.naturalWidth)return;
+      const ratio=Math.min(c.width/display.naturalWidth,c.height/display.naturalHeight);
+      const w=display.naturalWidth*ratio,h=display.naturalHeight*ratio;
+      ctx.fillRect(0,0,c.width,c.height);
+      ctx.drawImage(display,(c.width-w)/2,(c.height-h)/2,w,h);
+      record.textContent='Stop '+seconds+'s';
+    },1000/30);
+  }catch{
+    finish();recorder=null;state.textContent='Recording unavailable';
+  }
+};
+display.onerror=()=>{
+  clearInterval(ready);snapshot.disabled=true;record.disabled=true;finish();
+  state.textContent='Stream ended. Reload to reconnect.';
+};
 if(__AUDIO__){
   const button=document.getElementById('audio');
   button.hidden=false;

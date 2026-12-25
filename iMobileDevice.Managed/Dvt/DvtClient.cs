@@ -41,8 +41,12 @@ public sealed partial class DvtClient : IAsyncDisposable
         ConnectInstrumentsAsync(lockdown, null, cancellationToken);
 
     /// <summary>Opens the named Instruments hub on the device. With no name the system version selects the hub.</summary>
-    public static async Task<DvtClient> ConnectInstrumentsAsync(LockdownClient lockdown, string? serviceName,
-        CancellationToken cancellationToken = default)
+    public static Task<DvtClient> ConnectInstrumentsAsync(LockdownClient lockdown, string? serviceName,
+        CancellationToken cancellationToken = default) =>
+        ConnectInstrumentsAsync(lockdown, serviceName, false, cancellationToken);
+
+    internal static async Task<DvtClient> ConnectInstrumentsAsync(LockdownClient lockdown, string? serviceName,
+        bool largeReceiveWindow, CancellationToken cancellationToken)
     {
         var productVersion = await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: cancellationToken).ConfigureAwait(false);
         if (!int.TryParse(productVersion?.Split('.')[0], out int major))
@@ -59,7 +63,7 @@ public sealed partial class DvtClient : IAsyncDisposable
         RemoteServiceDiscoveryClient? rsd = null;
         try
         {
-            tunnel = new UserspaceTcpTunnel(proxy);
+            tunnel = new UserspaceTcpTunnel(proxy) { LargeReceiveWindow = largeReceiveWindow };
             rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, cancellationToken).ConfigureAwait(false);
             var client = await ConnectServiceAsync(rsd, serviceName ?? DtServiceHubName, cancellationToken).ConfigureAwait(false);
             client.ownedTunnel = tunnel;

@@ -22,9 +22,9 @@ public sealed record ApplicationListOptions(bool IncludeAppClips = true, bool In
 /// <summary>CoreDevice operations over the device's advertised RemoteXPC services.</summary>
 public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
 {
-    internal bool UsesUsbWebDisplay => OperatingSystem.IsMacOS() &&
+    internal RemoteServiceDiscoveryClient Discovery => rsd;
+    internal bool UsesFrameDisplay =>
         Version.TryParse(rsd.OsVersion, out var os) && os.Major < 27;
-    internal string? DeviceUdid => rsd.UniqueDeviceId;
 
     private const string Prefix = "com.apple.coredevice.";
     private static string Service(string service) => Prefix + service;

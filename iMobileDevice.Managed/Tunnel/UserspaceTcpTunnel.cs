@@ -29,6 +29,17 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
     private int nextEphemeralPort = 50000;
     private bool disposed;
 
+    internal bool LargeReceiveWindow { get; init; }
+
+    internal static byte[] SynOptions(int mss, bool largeReceiveWindow)
+    {
+        // A 64 KiB window stalls multi-megabyte PNGs on high-latency links. Offer a
+        // 4-bit receive scale (up to 1 MiB). A peer without scaling still sees 65535.
+        byte[] options = largeReceiveWindow ? [2, 4, 0, 0, 1, 3, 3, 4] : [2, 4, 0, 0];
+        BinaryPrimitives.WriteUInt16BigEndian(options.AsSpan(2), (ushort)Math.Min(mss, ushort.MaxValue));
+        return options;
+    }
+
     public UserspaceTcpTunnel(CoreDeviceProxyClient proxy)
     {
         this.proxy = proxy ?? throw new ArgumentNullException(nameof(proxy));
@@ -350,10 +361,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
 
         public async Task HandshakeAsync(CancellationToken cancellationToken)
         {
-            byte[] synOptions = new byte[4];
-            synOptions[0] = 2; // MSS option kind
-            synOptions[1] = 4; // Length
-            BinaryPrimitives.WriteUInt16BigEndian(synOptions.AsSpan(2, 2), (ushort)Math.Min(mss, 65535));
+            byte[] synOptions = SynOptions(mss, tunnel.LargeReceiveWindow);
 
             uint isn;
             lock (stateLock)
