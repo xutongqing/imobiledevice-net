@@ -147,9 +147,8 @@ public sealed partial class BonjourClient
     private static async Task<List<PairRecord>> LoadRecordsAsync(string? path, CancellationToken token)
     {
         var result = new List<PairRecord>();
-        var system = OperatingSystem.IsWindows() ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Apple", "Lockdown")
-            : OperatingSystem.IsMacOS() ? "/var/db/lockdown" : "/var/lib/lockdown";
-        foreach (var folder in path == null ? new[] { RemotePairingRecords.DefaultFolder(), system } : new[] { path })
+        var store = PairRecordStore.Default;
+        foreach (var folder in path == null ? new[] { store.SystemDirectory, store.LocalDirectory } : new[] { path })
         {
             string[] files;
             try { files = File.Exists(folder) ? [folder] : Directory.GetFiles(folder, "*.plist"); }

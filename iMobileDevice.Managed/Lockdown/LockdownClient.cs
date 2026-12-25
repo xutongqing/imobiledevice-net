@@ -101,7 +101,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
                     throw new LockdownException($"Unexpected lockdown service type: '{type}'.");
                 }
 
-                PairRecord? record = pairRecord ?? await usbmuxd.ReadPairRecordAsync(device.SerialNumber, cancellationToken).ConfigureAwait(false);
+                PairRecord? record = pairRecord ?? await PairRecordStore.Default.FindAsync(device.SerialNumber, usbmuxd, cancellationToken).ConfigureAwait(false);
                 if (record == null)
                 {
                     if (!autoPair)
