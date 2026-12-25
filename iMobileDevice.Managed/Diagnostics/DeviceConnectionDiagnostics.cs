@@ -93,7 +93,7 @@ public static class DeviceConnectionDiagnostics
                 return new(device, DeviceConnectionStatus.LockdownUnavailable, Detail: "Unexpected Lockdown service type.");
             }
 
-            var record = await mux.ReadPairRecordAsync(device.SerialNumber, token).ConfigureAwait(false);
+            var record = await PairRecordStore.Default.FindAsync(device.SerialNumber, mux, token).ConfigureAwait(false);
             if (record != null)
             {
                 await lockdown.StartSessionAsync(record, token).ConfigureAwait(false);

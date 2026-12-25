@@ -54,3 +54,41 @@ foreach (var result in report.Devices)
 | 错误目标 | 不存在的 UDID 返回 `null` / `NoMatch`，连接返回 `DeviceNotFound`。限定当前设备走网络也返回 `NoMatch` |
 
 现场连接了一台手机。多个物理设备、同一 UDID 的 USB/网络双路、错误选机、连接失效、设备锁定、缺少配对、拒绝旧记录、daemon 不可用、超时和取消的回归检查使用本地 TCP 测试端点。[测试代码](../iMobileDevice.Managed.Tests/DeviceDiscoveryTests.cs)
+
+## USB 重试和会话恢复
+
+已有单次连接入口保持可用。需要等待指定手机重新上线时调用 `ConnectWithRetryAsync`。默认限定 USB，共尝试 3 次，每次最多 10 秒，间隔 500 毫秒。把 `connectionType` 设为 `null` 可在初次选机时接受任一 usbmuxd 连接。每次重试重新枚举并按 UDID 匹配。配对被拒、证书错误和用户取消直接返回给调用方。这个入口不会弹出新的配对请求。
+
+```csharp
+using iMobileDevice.Managed.Lockdown;
+using iMobileDevice.Managed.Usbmuxd;
+
+var options = new LockdownRetryOptions
+{
+    MaxAttempts = 5,
+    AttemptTimeout = TimeSpan.FromSeconds(8),
+    RetryDelay = TimeSpan.FromSeconds(1),
+    ReconnectOnRead = true
+};
+var mux = new UsbmuxdClient();
+await using var client = await LockdownClient.ConnectWithRetryAsync(
+    udid, mux, options: options, cancellationToken: ct);
+Console.WriteLine(await client.GetDeviceNameAsync(ct));
+```
+
+已配对会话执行 `GetValue` 和 `QueryType` 时，连接中断或会话失效可触发重建。SDK 保持原 UDID 和连接类型，重新建立会话并核对手机报告的 UDID，原会话要求 TLS 时拒绝降级。读请求最多重放一次。可用 `ReconnectOnRead = false` 禁用。需要主动重建时调用 `await client.ReconnectAsync(ct)`。设备写操作、配对、服务启动和传输中的备份不会自动重放。已打开的服务流需要由调用方重新建立。
+
+## 配对记录与 Wi-Fi
+
+显式传给 `ConnectAsync` 的记录优先。其余 USB 连接及诊断按 usbmuxd、系统配对目录、用户目录查找。`PairRecordStore` 只读取与 UDID 匹配的文件，忽略大小写及连字符，拒绝歧义和标识不符的记录。已选记录被设备拒绝后会报错。无需访问 usbmuxd 时将 `FindAsync` 的第二个参数设为 `null`。配对文件含私密凭据，请仅指定本人有权使用的受信任目录。
+
+```csharp
+var records = new PairRecordStore(localDirectory: privatePairingFolder);
+var record = await records.FindAsync(udid, mux, ct)
+    ?? throw new InvalidOperationException("需要先完成配对");
+await using var wifi = await LockdownClient.ConnectTcpWithRetryAsync(
+    host, udid, record, port: 62078, options: options, cancellationToken: ct);
+Console.WriteLine(await wifi.GetDeviceNameAsync(ct));
+```
+
+TCP 直连默认对 Lockdown 和新服务套接字启用保活。系统支持时空闲 30 秒后开始探测，间隔 10 秒。`TcpKeepAlive = false` 可关闭。重连使用原主机和端口，在发送配对会话请求前核对 UDID。若网络地址已变化，请重新通过 Bonjour 发现手机。保活不提供 USB 和 Wi-Fi 之间的自动切换。

@@ -84,3 +84,37 @@ CLI 的 `backup2 restore` 默认直接从来源目录服务设备请求，设备
 `backup2 restore` 在检测到多台设备时要求用 `--udid` 选择目标。`--source` 只选择备份来源。同一台设备同时通过 USB 和网络连接时优先使用 USB。保护来源快照请加 `--copy`。
 
 `backup2 erase-device` 会抹除目标设备的全部数据，必须同时提供唯一匹配设备的 `--udid` 和 `--confirm-erase`。这两个选项不会由工具自动补上。
+
+## 在线备份选机
+
+所有在线 `backup2` 操作在连接多台设备时都要求指定一个 `--udid`。同一设备同时有网络和 USB 连接时优先使用 USB。连接时按原设备和连接类型重试，打开备份服务前再次核对配对会话与设备报告的 UDID。传输中断后由调用者决定何时重新发起备份。
+
+## 离线读取本机备份
+
+不接手机即可读取已完成的备份。直接传含 `Manifest.db` 的设备目录，或传父目录并加 `--source UDID`。离线模式不接受 `--udid`。加密备份需要已有密码，建议用标准输入传入一行，避免写入命令历史。
+
+```sh
+imobiledevice backup2 info ./backups/UDID --offline
+imobiledevice backup2 list ./backups --source UDID --offline
+imobiledevice backup2 extract HomeDomain Library/example.txt ./backups/UDID --output ./example.txt --offline
+imobiledevice backup2 unback ./backups/UDID --offline
+```
+
+`info` 读取 `Info.plist`。`list` 按行输出普通文件的 JSON 记录。`extract` 和 `unback` 默认拒绝覆盖已有文件和展开目录。`--password-stdin` 可用于接受 `--password` 的命令，要求重定向输入，不能同时指定两种密码来源。
+
+主库不依赖 SQLite 包。使用下列离线接口的项目需引用 `Microsoft.Data.Sqlite` 并传入 `SqliteFactory.Instance`。命令行工具已经包含该驱动。
+
+```csharp
+using iMobileDevice.Managed.Backup;
+using Microsoft.Data.Sqlite;
+
+await using var backup = await OfflineBackup.OpenAsync(snapshotDirectory,
+    SqliteFactory.Instance, backupPassword, ct);
+await foreach (var entry in backup.ListFilesAsync(ct))
+    Console.WriteLine($"{entry.Domain}/{entry.RelativePath}");
+await using (var output = File.Open("example.txt", FileMode.CreateNew))
+    await backup.ExtractAsync("HomeDomain", "Library/example.txt", output, ct);
+string folder = await backup.UnpackAsync(cancellationToken: ct);
+```
+
+`OfflineBackup` 一次执行一个操作。打开时锁定备份，在同卷私有工作目录准备可读的临时索引，释放时清理索引和缓存的密钥。父目录需要可写。提取到调用方提供的流时，出错应丢弃部分输出。完整展开写入同级 `<设备标识>.unback` 目录，全部文件成功后才发布。输出含明文，请选用受控目录。旧版 MBDB 仍使用原有在线接口。

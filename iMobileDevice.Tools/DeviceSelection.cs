@@ -36,6 +36,8 @@ internal static class DeviceSelection
             cancellationToken: token);
         try
         {
+            if (string.IsNullOrEmpty(client.SessionId))
+                throw new IOException("The backup device did not establish a paired session.");
             string? actual = await client.GetStringValueAsync("UniqueDeviceID", cancellationToken: token);
             if (!string.Equals(UsbmuxdClient.NormalizeUdid(actual), UsbmuxdClient.NormalizeUdid(target.SerialNumber),
                 StringComparison.OrdinalIgnoreCase))

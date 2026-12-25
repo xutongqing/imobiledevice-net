@@ -84,4 +84,35 @@ public partial class DeviceDiscoveryTests
             Assert.Equal("SessionInactive", ex.ErrorCode);
         });
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ReadRecoveryHonorsOptOutAndReplaysAtMostOnce(bool enabled)
+    {
+        await WithDaemonAsync(async (listener, ct) =>
+        {
+            using var first = await listener.AcceptTcpClientAsync(ct);
+            await LoginAsync(first, 1, ct);
+            await ExchangeAsync(first, false, "GetValue", new() { ["Error"] = "SessionInactive" }, ct);
+            if (!enabled)
+            {
+                await ExchangeAsync(first, false, "StopSession", new(), ct);
+                return;
+            }
+            await ListAsync(listener, new() { Route(2, "AB-CD", "USB") }, ct);
+            using var second = await listener.AcceptTcpClientAsync(ct);
+            await LoginAsync(second, 2, ct);
+            await ExchangeAsync(second, false, "GetValue", new() { ["Value"] = "AB-CD" }, ct);
+            await ExchangeAsync(second, false, "GetValue", new() { ["Error"] = "SessionInactive" }, ct);
+            await ExchangeAsync(second, false, "StopSession", new(), ct);
+        }, async (mux, ct) =>
+        {
+            await using var client = await LockdownClient.ConnectAsync(mux, Original, pairRecord: Credentials, cancellationToken: ct);
+            client.RetryOptions = FastRetry with { ReconnectOnRead = enabled };
+            var error = await Assert.ThrowsAsync<LockdownException>(() => client.GetDeviceNameAsync(ct));
+            Assert.Equal("SessionInactive", error.ErrorCode);
+            Assert.Equal(enabled ? 2 : 1, client.Device.DeviceId);
+        });
+    }
 }

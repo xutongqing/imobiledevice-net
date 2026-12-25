@@ -37,12 +37,24 @@ try {
     @'
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Usbmuxd;
+using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Backup;
 using iMobileDevice.Managed.Apps;
 using iMobileDevice.Managed.Bonjour;
 using iMobileDevice.Managed.Afc;
 
 var client = new UsbmuxdClient();
+System.Console.WriteLine($"{typeof(OfflineBackup).FullName}, {typeof(PairRecordStore).FullName}");
+var retry = new LockdownRetryOptions { MaxAttempts = 2 };
+using var cancelled = new System.Threading.CancellationTokenSource();
+cancelled.Cancel();
+try
+{
+    await using var session = await LockdownClient.ConnectWithRetryAsync("fixture", client,
+        options: retry, cancellationToken: cancelled.Token);
+    throw new System.Exception("Expected cancellation before device enumeration.");
+}
+catch (System.OperationCanceledException ex) when (ex.CancellationToken == cancelled.Token) { }
 var data = PlistSerializer.Serialize(new PlistString("device"), PlistFormat.Binary);
 if (PlistSerializer.Parse(data) is not PlistString { Value: "device" })
     throw new System.Exception("Binary plist round trip failed.");
