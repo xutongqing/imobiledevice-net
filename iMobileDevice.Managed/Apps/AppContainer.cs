@@ -3,6 +3,7 @@ namespace iMobileDevice.Managed.Apps;
 using iMobileDevice.Managed.Afc;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
+using iMobileDevice.Managed.RemoteXpc;
 
 /// <summary>
 /// Opens an installed application's container through House Arrest
@@ -14,6 +15,17 @@ public static class AppContainer
     private const string VendDocuments = "VendDocuments";
     private const string VendContainer = "VendContainer";
     private const string ApplicationLookupFailed = "ApplicationLookupFailed";
+
+    public const string RemoteServiceName = "com.apple.mobile.house_arrest.shim.remote";
+
+    public static async Task<AfcClient> OpenAsync(RemoteServiceDiscoveryClient rsd, string bundleIdentifier,
+        AppContainerScope scope = AppContainerScope.Documents, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(rsd);
+        ArgumentException.ThrowIfNullOrWhiteSpace(bundleIdentifier);
+        var stream = await rsd.OpenCheckedServiceAsync(RemoteServiceName, cancellationToken).ConfigureAwait(false);
+        return await OpenAsync(stream, bundleIdentifier, scope, cancellationToken).ConfigureAwait(false);
+    }
 
     /// <summary>
     /// Starts a House Arrest service on an existing Lockdown session, vends the requested directory

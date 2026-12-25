@@ -12,6 +12,21 @@ public sealed class MobileBackupTests : IDisposable
     private readonly string root = Directory.CreateTempSubdirectory("managed-backup-test-").FullName;
 
     [Fact]
+    public async Task PublicDeviceLinkCannotModifyAnotherSnapshot()
+    {
+        using var input = new MemoryStream();
+        var send = new BackupWire(input);
+        await send.SendAsync(new PlistArray { "DLMessageCreateDirectory", "other/doc" }, default);
+        await send.SendAsync(new PlistArray { "DLMessageCreateDirectory", "selected/doc" }, default);
+        await send.SendAsync(Result(new()), default);
+        using var stream = new ReplayStream(input.ToArray());
+        await DeviceLink.Open(stream, root, "selected").RunAsync();
+        Assert.False(Directory.Exists(Path.Combine(root, "other")));
+        Assert.True(Directory.Exists(Path.Combine(root, "selected", "doc")));
+        Assert.Throws<ArgumentException>(() => DeviceLink.Open(stream, root, "../other"));
+    }
+
+    [Fact]
     public async Task NegotiatesTwoVersionsAndRejectsAnUnsupportedVersion()
     {
         using var input = new MemoryStream();
@@ -20,7 +35,7 @@ public sealed class MobileBackupTests : IDisposable
         await send.SendAsync(new PlistArray { "DLMessageDeviceReady" }, default);
         await send.SendAsync(Result(new() { ["ProtocolVersion"] = 2.1 }), default);
         using var stream = new ReplayStream(input.ToArray());
-        await new DeviceLink(stream, root).HandshakeAsync(default);
+        await DeviceLink.Open(stream, root, "phone").HandshakeAsync();
         stream.Written.Position = 0;
         var output = new BackupWire(stream.Written);
         var versions = (await output.ReceiveAsync(default)).AsArray();

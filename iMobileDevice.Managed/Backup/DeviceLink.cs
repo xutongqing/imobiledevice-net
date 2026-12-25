@@ -3,8 +3,35 @@ namespace iMobileDevice.Managed.Backup;
 using System.Text;
 using iMobileDevice.Managed.Plist;
 
-internal sealed class DeviceLink(Stream stream, string root, BackupSelection? selection = null, string[]? accessibleSnapshots = null)
+/// <summary>Low-level MobileBackup2 protocol. The caller owns the stream and staging directory.
+/// Use MobileBackupClient for transactional backup publication and recovery.</summary>
+public sealed class DeviceLink
 {
+    private readonly BackupWire wire;
+    private readonly string root;
+    private readonly BackupSelection? selection;
+    private readonly string[]? accessibleSnapshots;
+
+    internal DeviceLink(Stream stream, string root, BackupSelection? selection = null, string[]? accessibleSnapshots = null)
+    {
+        wire = new(stream);
+        this.root = root;
+        this.selection = selection;
+        this.accessibleSnapshots = accessibleSnapshots;
+    }
+
+    /// <summary>Limit device file operations to the selected staging snapshot. Never pass a live backup directory.</summary>
+    public static DeviceLink Open(Stream stream, string stagingDirectory, string snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentException.ThrowIfNullOrWhiteSpace(stagingDirectory);
+        BackupStorage.ValidateIdentifier(snapshot);
+        string path = Path.GetFullPath(stagingDirectory);
+        BackupStorage.Resolve(path, snapshot);
+        BackupStorage.CreatePrivateDirectory(path);
+        return new(stream, path, accessibleSnapshots: [snapshot]);
+    }
+
     private const string Empty = "___EmptyParameterString___";
     private const byte Data = 0x0c, RemoteError = 0x0b, LocalError = 0x06;
     private string Resolve(string relative, bool allowRoot = false)
@@ -31,12 +58,11 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
         foreach (var path in affected) discarded.Add(Path.GetFullPath(Path.Combine(dest, Path.GetRelativePath(source, path))));
     }
 
-    private readonly BackupWire wire = new(stream);
     private readonly byte[] buffer = new byte[32 * 1024];
     private readonly byte[] codeByte = new byte[1];
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
-    public async Task HandshakeAsync(CancellationToken token)
+    public async Task ExchangeVersionAsync(CancellationToken token = default)
     {
         var offer = await ReceiveAsync(token).ConfigureAwait(false);
         if (offer.Count < 3 || offer[0].AsString() != "DLMessageVersionExchange" || offer[1] is not PlistInteger)
@@ -44,6 +70,11 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
         await wire.SendAsync(new PlistArray { "DLMessageVersionExchange", "DLVersionsOk", offer[1] }, token).ConfigureAwait(false);
         if ((await ReceiveAsync(token).ConfigureAwait(false))[0].AsString() != "DLMessageDeviceReady")
             throw new InvalidDataException("Expected DeviceLink device ready.");
+    }
+
+    public async Task HandshakeAsync(CancellationToken token = default)
+    {
+        await ExchangeVersionAsync(token).ConfigureAwait(false);
         await ProcessAsync(new() { ["MessageName"] = "Hello", ["SupportedProtocolVersions"] = new PlistArray { 2.0, 2.1 } }, token).ConfigureAwait(false);
         var response = Result(await ReceiveAsync(token).ConfigureAwait(false));
         if (!response.TryGetValue("ProtocolVersion", out var version) || Numeric(version) is not (2.0 or 2.1))
@@ -73,16 +104,16 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
         return reply;
     }
 
-    public Task ProcessAsync(PlistDictionary request, CancellationToken token) =>
+    public Task ProcessAsync(PlistDictionary request, CancellationToken token = default) =>
         wire.SendAsync(new PlistArray { "DLMessageProcessMessage", request }, token);
 
     private Task StatusAsync(long code, string description, PlistNode payload, CancellationToken token) =>
         wire.SendAsync(new PlistArray { "DLMessageStatusResponse", code, description, payload }, token);
 
-    public Task DisconnectAsync(CancellationToken token) =>
+    public Task DisconnectAsync(CancellationToken token = default) =>
         wire.SendAsync(new PlistArray { "DLMessageDisconnect", Empty }, token);
 
-    public async Task<PlistNode?> RunAsync(IProgress<double>? progress, CancellationToken token)
+    public async Task<PlistNode?> RunAsync(IProgress<double>? progress = null, CancellationToken token = default)
     {
         while (true)
         {
@@ -240,7 +271,7 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
             {
                 uint size = await wire.ReadLengthAsync(token).ConfigureAwait(false);
                 if (size == 0) throw new InvalidDataException("Missing file transfer code.");
-                await stream.ReadExactlyAsync(codeByte, token).ConfigureAwait(false);
+                await wire.Stream.ReadExactlyAsync(codeByte, token).ConfigureAwait(false);
                 uint remaining = size - 1;
                 if (codeByte[0] == Data)
                 {
@@ -248,7 +279,7 @@ internal sealed class DeviceLink(Stream stream, string root, BackupSelection? se
                     while (remaining > 0)
                     {
                         int count = (int)Math.Min(remaining, (uint)buffer.Length);
-                        await stream.ReadExactlyAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
+                        await wire.Stream.ReadExactlyAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
                         await output.WriteAsync(buffer.AsMemory(0, count), token).ConfigureAwait(false);
                         remaining -= (uint)count;
                     }

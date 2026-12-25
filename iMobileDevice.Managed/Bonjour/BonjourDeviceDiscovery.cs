@@ -90,35 +90,76 @@ public sealed partial class BonjourClient
     }
 
     /// <summary>Discovers each reachable Wi-Fi device once. The caller owns each returned client.</summary>
-    public async IAsyncEnumerable<(string Hostname, LockdownClient Client)> FindMobdev2Async(string? pairRecords = null,
-        bool onlyPaired = false, TimeSpan? timeout = null, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    public IAsyncEnumerable<(string Hostname, LockdownClient Client)> FindMobdev2Async(string? pairRecords = null,
+        bool onlyPaired = false, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        DiscoverMobdev2Async(null, pairRecords, onlyPaired, timeout, cancellationToken);
+
+    /// <summary>Only return the requested phone, checking the UDID before sending any host credentials.</summary>
+    public IAsyncEnumerable<(string Hostname, LockdownClient Client)> FindMobdev2ByUdidAsync(string udid,
+        string? pairRecords = null, bool onlyPaired = true, TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(udid);
+        return DiscoverMobdev2Async(UsbmuxdClient.NormalizeUdid(udid), pairRecords, onlyPaired, timeout, cancellationToken);
+    }
+
+    /// <summary>Discover and open one existing pairing. The caller owns the returned session.</summary>
+    public async Task<LockdownClient> ConnectMobdev2Async(string udid, string? pairRecords = null,
+        TimeSpan? timeout = null, CancellationToken cancellationToken = default)
+    {
+        await foreach (var (_, client) in FindMobdev2ByUdidAsync(udid, pairRecords, true, timeout, cancellationToken).ConfigureAwait(false))
+            return client;
+        throw new LockdownException("No reachable paired Wi-Fi device matches the requested UDID.", "DeviceNotFound");
+    }
+
+    private async IAsyncEnumerable<(string Hostname, LockdownClient Client)> DiscoverMobdev2Async(string? udid, string? pairRecords,
+        bool onlyPaired, TimeSpan? timeout, [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         var records = await LoadRecordsAsync(pairRecords, cancellationToken).ConfigureAwait(false);
-        foreach (var service in await BrowseMobdev2Async(timeout, cancellationToken).ConfigureAwait(false))
+        var services = await BrowseMobdev2Async(timeout, cancellationToken).ConfigureAwait(false);
+        await foreach (var match in OpenMobdev2Async(services, records, udid, onlyPaired, timeout, cancellationToken).ConfigureAwait(false))
+            yield return match;
+    }
+
+    internal static async IAsyncEnumerable<(string Hostname, LockdownClient Client)> OpenMobdev2Async(
+        IEnumerable<BonjourServiceRecord> services, IReadOnlyList<PairRecord> records, string? udid, bool onlyPaired,
+        TimeSpan? timeout, [EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var service in services)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             int at = service.Instance.IndexOf('@');
             if (at < 0) continue;
-            var exact = records.FirstOrDefault(r => string.Equals(r.WiFiMacAddress, service.Instance[..at], StringComparison.OrdinalIgnoreCase));
-            var candidates = (exact == null ? records : [exact]).Where(r => MatchesTags(r.HostId, service.TxtRecords)).ToList();
+            var exact = records.Where(r => string.Equals(r.WiFiMacAddress, service.Instance[..at], StringComparison.OrdinalIgnoreCase)).ToArray();
+            var candidates = (exact.Length == 0 ? records : exact).Where(r => MatchesTags(r.HostId, service.TxtRecords))
+                .Cast<PairRecord?>().ToList();
+            if (!onlyPaired) candidates.Add(null);
             foreach (var ep in MappedEndpoints(service))
             {
                 LockdownClient? client = null;
-                foreach (var record in candidates.Cast<PairRecord?>().Concat(onlyPaired ? [] : new PairRecord?[] { null }))
+                foreach (var record in candidates)
                 {
                     using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                     deadline.CancelAfter(timeout ?? TimeSpan.FromSeconds(5));
                     try
                     {
-                        client = await LockdownClient.ConnectTcpAsync(ep.FormattedAddress, ep.Port, record, deadline.Token).ConfigureAwait(false);
+                        client = await LockdownClient.ConnectTcpCoreAsync(ep.FormattedAddress, ep.Port, record, udid, true, deadline.Token).ConfigureAwait(false);
                         break;
                     }
+                    catch (LockdownException ex) when (ex.ErrorCode == "DeviceMismatch") { break; }
                     catch (Exception ex) when (ex is IOException or SocketException or LockdownException or AuthenticationException or OperationCanceledException)
                     {
                         cancellationToken.ThrowIfCancellationRequested();
                     }
                 }
                 if (client == null) continue;
+                if (!seen.Add(UsbmuxdClient.NormalizeUdid(client.Device.SerialNumber)!))
+                {
+                    await client.DisposeAsync().ConfigureAwait(false);
+                    break;
+                }
                 yield return (DisplayHost(ep), client);
+                if (udid != null) yield break;
                 break;
             }
         }

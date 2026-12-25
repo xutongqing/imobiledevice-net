@@ -19,11 +19,11 @@ public sealed partial class LockdownClient
     private async Task ReconnectLockedAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (PairRecord is not { } record || string.IsNullOrEmpty(SessionId))
+        if (PairRecord is not { } record || string.IsNullOrEmpty(sessionId))
             throw new InvalidOperationException("An established paired Lockdown session is required.");
         var previous = device;
         var expected = UsbmuxdClient.NormalizeUdid(previous.SerialNumber);
-        bool requireTls = IsSslEnabled;
+        bool requireTls = transport is System.Net.Security.SslStream;
         transportFaulted = true;
         // Closing the stale channel releases the previous device session before starting another.
         await baseStream.DisposeAsync().ConfigureAwait(false);

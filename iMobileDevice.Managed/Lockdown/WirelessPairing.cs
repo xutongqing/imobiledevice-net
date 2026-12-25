@@ -8,6 +8,8 @@ using iMobileDevice.Managed.Backup;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.RemoteXpc;
 
+public sealed record WirelessPairingOptions(IWirelessPairingCrypto Crypto, Func<CancellationToken, Task<string>> ReadPin);
+
 public sealed partial class LockdownClient
 {
     /// <summary>Pairs with a wireless Lockdown endpoint using the PIN displayed by the device and saves the resulting host record.</summary>

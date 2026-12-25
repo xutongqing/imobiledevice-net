@@ -289,12 +289,15 @@ public sealed partial class AfcClient : IAsyncDisposable
 
             await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
 
-            AfcPacket reply = await ReadPacketAsync(cancellationToken).ConfigureAwait(false);
+            AfcPacket reply = pendingRead == null
+                ? await ReadPacketAsync(cancellationToken).ConfigureAwait(false)
+                : await pendingRead.WaitAsync(cancellationToken).ConfigureAwait(false);
             if (reply.PacketNumber != packetNum)
             {
                 throw new AfcException($"AFC packet sequence mismatch: expected {packetNum}, received {reply.PacketNumber}.", AfcErrorCode.OpHeaderInvalid);
             }
 
+            if (pendingRead != null) StartIdleRead();
             return reply;
         }
         catch when (started)
@@ -437,7 +440,8 @@ public sealed partial class AfcClient : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref closed, 1) == 0)
         {
-            await stream.DisposeAsync().ConfigureAwait(false);
+            try { await stream.DisposeAsync().ConfigureAwait(false); }
+            finally { terminated.TrySetResult(); }
         }
     }
 

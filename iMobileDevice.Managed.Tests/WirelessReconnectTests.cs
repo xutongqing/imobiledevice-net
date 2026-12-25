@@ -65,6 +65,8 @@ public partial class DeviceDiscoveryTests
             {
                 var ex = await Assert.ThrowsAsync<LockdownException>(() => client.GetDeviceNameAsync(ct));
                 Assert.Equal("DeviceMismatch", ex.ErrorCode);
+                Assert.True(client.IsTransportFaulted);
+                Assert.Null(client.SessionId);
             }
             else
             {

@@ -25,6 +25,32 @@ public class AfcProtocolTests
         return buf;
     }
 
+    [Fact]
+    public async Task WaitForFileAndIdleEofShareThePacketReader()
+    {
+        var missing = BuildAfcPacket(1, AfcOperation.Status, BitConverter.GetBytes((ulong)AfcErrorCode.ObjectNotFound), []);
+        var found = BuildAfcPacket(2, AfcOperation.Data, [], "st_ifmt\0S_IFREG\0"u8);
+        using var wire = new ScriptedDuplexStream([.. missing, .. found]);
+        await using var afc = new AfcClient(wire);
+        var done = afc.WaitTerminatedAsync();
+        Assert.False(done.IsCompleted);
+        await afc.WaitExistsAsync("/hello", TimeSpan.FromMilliseconds(1));
+        await done.WaitAsync(TimeSpan.FromSeconds(2));
+    }
+
+    [Fact]
+    public async Task AppFileShellSharesAfcAndDoesNotInvokeHostCommands()
+    {
+        var folder = BuildAfcPacket(1, AfcOperation.Data, [], "st_ifmt\0S_IFDIR\0"u8);
+        await using var afc = new AfcClient(new ScriptedDuplexStream(folder));
+        var shell = new AfcFileShell(afc, "/Documents");
+        using var output = new MemoryStream();
+        using var errors = new StringWriter();
+        await shell.RunAsync(new StringReader("cd 'my folder'\npwd\npwd | grep foo\nexit\ncd /"), output, errors);
+        Assert.Equal("/Documents/my folder", Encoding.UTF8.GetString(output.ToArray()).Trim());
+        Assert.Contains("CLI", errors.ToString());
+    }
+
     [Theory]
     [InlineData(0)] // this_length = 40 (all 3 bytes in body)
     [InlineData(1)] // this_length = 41 (1 byte in header payload, 2 in body)

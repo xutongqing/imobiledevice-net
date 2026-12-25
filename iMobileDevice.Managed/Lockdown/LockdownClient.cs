@@ -72,8 +72,10 @@ public sealed partial class LockdownClient : IAsyncDisposable
 
     public UsbmuxdDeviceInfo Device => device;
     public PairRecord? PairRecord { get; private set; }
-    public string? SessionId { get; private set; }
-    public bool IsSslEnabled => transport is SslStream;
+    private string? sessionId;
+    public string? SessionId { get => IsTransportFaulted || disposed ? null : sessionId; private set => sessionId = value; }
+    public bool IsTransportFaulted => transportFaulted;
+    public bool IsSslEnabled => !disposed && !transportFaulted && transport is SslStream;
 
     /// <summary>
     /// Connects to <c>lockdownd</c> on the specified device and optionally establishes a paired TLS session.
@@ -177,7 +179,37 @@ public sealed partial class LockdownClient : IAsyncDisposable
             cancellationToken);
     }
 
-    private static async Task<LockdownClient> ConnectTcpCoreAsync(string host, ushort port, PairRecord? record,
+    /// <summary>Use a saved record, or explicitly opt into the device PIN prompt. Pairing is never retried.</summary>
+    public static async Task<LockdownClient> ConnectPairedTcpAsync(string host, string expectedUdid,
+        WirelessPairingOptions? firstPairing = null, ushort port = LockdownPort, PairRecordStore? store = null,
+        LockdownRetryOptions? options = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(host);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedUdid);
+        store ??= PairRecordStore.Default;
+        var record = await store.FindAsync(expectedUdid, null, cancellationToken).ConfigureAwait(false);
+        if (record != null)
+            return await ConnectTcpWithRetryAsync(host, expectedUdid, record, port, options, cancellationToken).ConfigureAwait(false);
+        if (firstPairing == null)
+            throw new LockdownException("No saved pairing for this device. Enable first pairing to request a PIN.", "InvalidHostID");
+        options ??= new();
+        var client = await options.RunAsync(ct => ConnectTcpCoreAsync(host, port, null, expectedUdid,
+            options.TcpKeepAlive, ct), cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var accepted = await client.PairWirelessAsync(firstPairing.Crypto, firstPairing.ReadPin,
+                store.LocalDirectory, cancellationToken).ConfigureAwait(false);
+            await client.StartSessionAsync(accepted, cancellationToken).ConfigureAwait(false);
+            return client;
+        }
+        catch
+        {
+            await client.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    internal static async Task<LockdownClient> ConnectTcpCoreAsync(string host, ushort port, PairRecord? record,
         string? expectedUdid, bool keepAlive, CancellationToken cancellationToken)
     {
         Stream stream = await TcpTransport.ConnectAsync(host, port, cancellationToken, keepAlive).ConfigureAwait(false);
@@ -368,6 +400,8 @@ public sealed partial class LockdownClient : IAsyncDisposable
             };
 
             PlistDictionary reply = await RequestLockedAsync(req, cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(reply.GetString("SessionID")))
+                throw new LockdownException("StartSession did not return a session identifier.", "InvalidSession");
             SessionId = reply.GetString("SessionID");
             PairRecord = pairRecord;
 
@@ -576,7 +610,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
         try
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            bool retry = RetryOptions.ReconnectOnRead && !string.IsNullOrEmpty(SessionId) &&
+            bool retry = RetryOptions.ReconnectOnRead && !string.IsNullOrEmpty(sessionId) &&
                 PairRecord != null && request.GetString("Request") is "QueryType" or "GetValue";
             if (!retry) return await RequestLockedAsync(request, cancellationToken).ConfigureAwait(false);
 
@@ -604,6 +638,12 @@ public sealed partial class LockdownClient : IAsyncDisposable
         string? error = reply.GetString("Error");
         if (!string.IsNullOrEmpty(error))
         {
+            if (error is "InvalidHostID" or "InvalidPairRecord")
+            {
+                SessionId = null;
+                PairRecord = null;
+                transportFaulted = true;
+            }
             throw new LockdownException($"lockdownd request '{request.GetString("Request")}' failed: {error}", error);
         }
 

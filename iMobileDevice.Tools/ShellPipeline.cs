@@ -23,7 +23,7 @@ internal sealed class ShellPipeline
     {
         var stages = new List<List<string>> { new() };
         string? target = null, redirect = null;
-        foreach (var (word, op) in Tokens(line))
+        foreach (var (word, op) in iMobileDevice.Managed.Afc.AfcFileShell.Tokens(line))
         {
             if (target != null) throw new ArgumentException("Unexpected argument after redirection.");
             if (redirect != null && !op) target = word;
@@ -75,29 +75,4 @@ internal sealed class ShellPipeline
         await child.WaitForExitAsync(token);
     }
 
-    private static IEnumerable<(string Word,bool Operator)> Tokens(string line)
-    {
-        var word = new StringBuilder();
-        char quote = '\0';
-        bool started = false;
-        for (int i = 0; i < line.Length; i++)
-        {
-            char c = line[i];
-            if (c == '\\' && !OperatingSystem.IsWindows() && quote != '\'' && i + 1 < line.Length)
-            { word.Append(line[++i]); started = true; continue; }
-            if (quote != '\0') { if (c == quote) quote = '\0'; else word.Append(c); continue; }
-            if (c is '\'' or '"') { quote = c; started = true; continue; }
-            if (c is not ('|' or '>') && !char.IsWhiteSpace(c)) { word.Append(c); started = true; continue; }
-            if (started) { yield return (word.ToString(), false); word.Clear(); started = false; }
-            if (c == '|') yield return ("|", true);
-            if (c == '>')
-            {
-                bool append = i + 1 < line.Length && line[i+1] == '>';
-                if (append) i++;
-                yield return (append ? ">>" : ">", true);
-            }
-        }
-        if (quote != '\0') throw new ArgumentException("Unterminated quote.");
-        if (started) yield return (word.ToString(), false);
-    }
 }
