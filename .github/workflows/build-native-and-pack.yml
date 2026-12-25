@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        # macOS runs the same checks in build-osx-arm64 to share one hosted Mac.
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -23,7 +24,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
-      - name: Build solution and run offline tests
+      - &verify-solution-step
+        name: Build solution and run offline tests
+        timeout-minutes: 20
         shell: bash
         env:
           DOTNET_ROLL_FORWARD: Major
@@ -279,11 +282,18 @@ jobs:
           path: artifacts/libimobiledevice/win-x64
 
   build-osx-arm64:
-    runs-on: macos-latest
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Setup .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - *verify-solution-step
 
       - name: Install build dependencies
         run: |
@@ -373,11 +383,6 @@ jobs:
           ls -la "$STAGE" "$STAGE_BIN"
           "$STAGE_BIN/idevice_id" --version
           "$STAGE_BIN/ideviceimagemounter" --version
-
-      - name: Setup .NET 8 SDK
-        uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
 
       - name: Build and run native smoke tests (osx-arm64)
         env:
