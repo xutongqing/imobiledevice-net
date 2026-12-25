@@ -6,9 +6,67 @@ namespace iMobileDevice.Tools;
 
 internal static class BackupCommands
 {
+    private static async Task<string?> PasswordAsync(Arguments args, CancellationToken token)
+    {
+        if (!args.Has("--password-stdin")) return args.Value("--password");
+        if (args.Has("--password") || !Console.IsInputRedirected)
+            throw new ArgumentException("Use --password-stdin with redirected input and without --password.");
+        return await Console.In.ReadLineAsync(token) ?? throw new EndOfStreamException("Missing backup password on stdin.");
+    }
+
+    internal static async Task RunOfflineAsync(Arguments args, CancellationToken token)
+    {
+        if (args.Has("--udid") || args.Values("--source").Length > 1)
+            throw new ArgumentException("Offline access accepts one local --source and no device --udid.");
+        string snapshot = args.Command == "backup2 extract" ? args[2] : args[0];
+        if (args.Value("--source") is { } source)
+        {
+            BackupStorage.ValidateIdentifier(source);
+            snapshot = BackupStorage.Resolve(snapshot, source);
+        }
+        if (args.Command == "backup2 info")
+        {
+            string path = Path.TrimEndingDirectorySeparator(Path.GetFullPath(snapshot));
+            DeviceCommands.Print(MobileBackupClient.ReadInfo(Path.GetDirectoryName(path)!, Path.GetFileName(path)));
+            return;
+        }
+        await using var backup = await OfflineBackup.OpenAsync(snapshot, SqliteFactory.Instance, await PasswordAsync(args, token), token);
+        switch (args.Command)
+        {
+            case "backup2 list":
+                await foreach (var file in backup.ListFilesAsync(token)) Program.Json(file);
+                break;
+            case "backup2 extract":
+                await ExtractToFileAsync(args, Path.GetFileName(args[1]),
+                    file => backup.ExtractAsync(args[0], args[1], file, token), token);
+                break;
+            case "backup2 unback":
+                Console.WriteLine(await backup.UnpackAsync(cancellationToken: token));
+                break;
+            default: throw new ArgumentException("Unsupported offline command.");
+        }
+    }
+
+    private static async Task ExtractToFileAsync(Arguments args, string fallback, Func<Stream, Task> extract, CancellationToken token)
+    {
+        string output = args.Value("--output") ?? fallback;
+        string temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetRandomFileName());
+        var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
+        if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
+        var file = new FileStream(temp, options);
+        try
+        {
+            await using (file) await extract(file);
+            token.ThrowIfCancellationRequested();
+            File.Move(temp, output);
+        }
+        finally { File.Delete(temp); }
+        Console.WriteLine(output);
+    }
+
     internal static async Task RunAsync(Arguments args, MobileBackupClient client, CancellationToken token)
     {
-        string? password = args.Value("--password"), source = args.Value("--source");
+        string? password = await PasswordAsync(args, token), source = args.Value("--source");
         switch (args.Command)
         {
             case "backup2 info": Console.WriteLine(await client.GetInfoAsync(args[0], source, password, token)); return;
@@ -26,16 +84,8 @@ internal static class BackupCommands
                 if (current != enable) await client.ChangePasswordAsync(enable ? null : args[1], enable ? args[1] : null, token);
                 return;
             case "backup2 extract":
-                var output = args.Value("--output") ?? Path.Combine(args[2], Path.GetFileName(args[1]));
-                var temp = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(output))!, Path.GetRandomFileName());
-                try
-                {
-                    await using (var file = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
-                        await client.ExtractAsync(args[2], args[0], args[1], file, source, password, token);
-                    File.Move(temp, output);
-                }
-                finally { File.Delete(temp); }
-                Console.WriteLine(output);
+                await ExtractToFileAsync(args, Path.Combine(args[2], Path.GetFileName(args[1])),
+                    file => client.ExtractAsync(args[2], args[0], args[1], file, source, password, token), token);
                 return;
         }
         if (args.Command == "backup2 restore")

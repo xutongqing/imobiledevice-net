@@ -43,6 +43,11 @@ internal static class Program
         if (args.Value("--usbmux") is { } address) Environment.SetEnvironmentVariable("USBMUXD_SOCKET_ADDRESS",
             !Path.IsPathRooted(address) && !address.StartsWith("UNIX:", StringComparison.OrdinalIgnoreCase) &&
             !address.StartsWith("TCP:", StringComparison.OrdinalIgnoreCase) && address.Contains(':') ? "TCP:" + address : address);
+        if (command.StartsWith("backup2 ", StringComparison.Ordinal) && args.Has("--offline"))
+        {
+            await BackupCommands.RunOfflineAsync(args, token);
+            return 0;
+        }
         if (command == "profile create-keybag")
         {
             await DeviceCommands.CreateKeybagAsync(args[0], args[1], token);
