@@ -127,7 +127,7 @@ internal static class DeviceCommands
         switch (a.Command["developer core-device ".Length..])
         {
             case "display serve-web": case "display serve-vnc":
-                await DisplayMirror.RunAsync(a, client, token);
+                await DisplayCommands.RunAsync(a, client, token);
                 break;
             case "display start-video-stream": case "display start-audio-stream":
                 bool video = a.Command.EndsWith("start-video-stream");
@@ -184,6 +184,19 @@ internal static class DeviceCommands
             case var action when action.StartsWith("universal-hid-service ", StringComparison.Ordinal):
                 await HidCommands.RunAsync(a, client, token);
                 break;
+            case "monitor-standby-state": await foreach (var item in client.WatchStandbyAsync(token)) Print(item); break;
+            case "get-auth-listing-identifiers": Print(await client.GetAuthListingIdentifiersAsync(token)); break;
+            case "get-motion-capabilities": Print(await client.GetMotionCapabilitiesAsync(token)); break;
+            case "monitor-motion-state": await foreach (var item in client.WatchMotionStateAsync(token)) Print(item); break;
+            case "monitor-hinge-angle": case "monitor-spatial-orientation":
+                double threshold = double.Parse(a.Value("--threshold") ?? "1", CultureInfo.InvariantCulture);
+                var interval = TimeSpan.FromSeconds(double.Parse(a.Value("--interval") ?? "0.1", CultureInfo.InvariantCulture));
+                var updates = a.Command.EndsWith("hinge-angle", StringComparison.Ordinal)
+                    ? client.WatchHingeAngleAsync(threshold, interval, token) : client.WatchSpatialOrientationAsync(threshold, interval, token);
+                await foreach (var item in updates) Print(item);
+                break;
+            case "screen-capture record": await CoreDeviceCommands.RecordAsync(a, client, token); break;
+            case "hid tap": case "hid drag": await CoreDeviceCommands.GestureAsync(a, new CoreDeviceHid(rsd), token); break;
             case "get-device-info": Print(await client.GetDeviceInfoAsync(token)); break;
             case "get-display-info": Print(await client.GetDisplayInfoAsync(token)); break;
             case "get-lockstate": Print(await client.GetLockStateAsync(token)); break;

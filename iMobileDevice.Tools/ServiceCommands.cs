@@ -2,6 +2,7 @@ namespace iMobileDevice.Tools;
 
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using iMobileDevice.Managed.Dvt;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Services;
@@ -160,10 +161,36 @@ internal static class ServiceCommands
                     StartTime = Number("--start-time"), SizeLimit = Number("--size-limit"), AgeLimit = Number("--age-limit")
                 }, cancellationToken: token));
                 break;
+            case "syslog sandbox":
+                var style = a.Value("--format") ?? "text";
+                if (style is not ("text" or "json" or "jsonl")) throw new ArgumentException("Expected text or json.");
+                await foreach (var denial in SandboxViolation.WatchAsync(trace, a.Has("--pid") ? a.Number("--pid", -1) : null, a.Value("--process-name"), token))
+                {
+                    var name = KdebugEvents.SandboxArgument(denial.Operation, denial.Argument);
+                    string repeats = denial.Duplicates == 0 ? "" : $"{denial.Duplicates} duplicate report(s) for ";
+                    Console.WriteLine(style == "text" ? $"{denial.Timestamp:O} {repeats}{denial.Policy}: {denial.Process}({denial.Pid}) deny({denial.Code}) {denial.Operation} {denial.Argument}" +
+                        (name == null ? "" : $" ({name})") : JsonSerializer.Serialize(denial with { ArgumentName = name }));
+                }
+                break;
             case "syslog live":
                 string format = a.Value("--format") ?? "text";
                 if (format is not ("text" or "json" or "jsonl")) throw new ArgumentException("Expected text or json.");
                 var options = new OsTraceStreamOptions { Pid = a.Has("--pid") ? a.Number("--pid", 0) : null };
+                var symbolDirectory = a.Value("--symbols");
+                if (symbolDirectory == null && a.Has("--symbolicate"))
+                {
+                    symbolDirectory = Path.Combine(DeviceSupport.DefaultPath(
+                        await device.GetStringValueAsync("ProductType", cancellationToken: token),
+                        await device.GetStringValueAsync("ProductVersion", cancellationToken: token),
+                        await device.GetStringValueAsync("BuildVersion", cancellationToken: token)), "Symbols");
+                    if (!Directory.Exists(symbolDirectory))
+                    {
+                        Console.Error.WriteLine("No local device symbols found. Showing image offsets.");
+                        symbolDirectory = null;
+                    }
+                }
+                var symbols = symbolDirectory == null ? null : new TraceSymbols(symbolDirectory);
+                bool showOffset = a.Has("--image-offset") || a.Has("--symbolicate") || symbols != null;
                 var matches = TraceProfileCommands.LineFilter(a);
                 bool Excluded(string key, string value) => a.Has(key) && !a.Values(key).Contains(value);
                 await using (var file = a.Optional is { } output ? new StreamWriter(output) { AutoFlush = true } : null)
@@ -171,8 +198,22 @@ internal static class ServiceCommands
                 {
                     if (Excluded("--process-name", e.ProcessName) || Excluded("--subsystem", e.Subsystem) || Excluded("--category", e.Category) ||
                         (a.Has("--no-debug") && e.Level == OsTraceLogLevel.Debug) || (a.Has("--no-info") && e.Level == OsTraceLogLevel.Info)) continue;
-                    var line = $"{e.Timestamp:O} {e.ProcessName}[{e.Pid}] {e.Level} {e.Subsystem}:{e.Category} {e.Message}";
-                    if (matches(line)) await (file ?? Console.Out).WriteLineAsync(format == "text" ? line : JsonSerializer.Serialize(e));
+                    var symbol = symbols?.ResolveLog(e.ImageUuid, e.ImageOffset);
+                    string location = symbol is { } resolved ? $" {e.ImageName} {resolved.Name}+0x{resolved.Offset:x}"
+                        : showOffset ? $" {e.ImageName}+0x{e.ImageOffset:x}" : "";
+                    var line = $"{e.Timestamp:O} {e.ProcessName}[{e.Pid}] {e.Level}{location} {e.Subsystem}:{e.Category} {e.Message}";
+                    if (!matches(line)) continue;
+                    if (format != "text")
+                    {
+                        var value = JsonSerializer.SerializeToNode(e)!.AsObject();
+                        if (symbol is { } match)
+                        {
+                            value["Symbol"] = match.Name;
+                            value["SymbolOffset"] = match.Offset;
+                        }
+                        line = value.ToJsonString();
+                    }
+                    await (file ?? Console.Out).WriteLineAsync(line);
                 }
                 break;
             default: throw new ArgumentException(a.Command);

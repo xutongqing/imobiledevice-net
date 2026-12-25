@@ -102,6 +102,36 @@ public sealed class DtxConnection : IAsyncDisposable
         }
     }
 
+    private int nextChannelCode;
+
+    /// <summary>Allocates a channel on this connection, shared with any owning DVT client.</summary>
+    public async Task<uint> OpenChannelAsync(string serviceIdentifier, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(serviceIdentifier);
+        uint code = (uint)Interlocked.Increment(ref nextChannelCode);
+        if (code > int.MaxValue) throw new InvalidOperationException("DTX channel numbers exhausted.");
+        await InvokeAsync(
+            channelCode: 0,
+            selector: "_requestChannelWithCode:identifier:",
+            args: new[]
+            {
+                DtxAuxArg.Int32((int)code),
+                DtxAuxArg.Archived(serviceIdentifier),
+            },
+            expectsReply: true,
+            cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        return code;
+    }
+
+    public Task CloseChannelAsync(uint channel, CancellationToken token = default)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(channel);
+        return InvokeAsync(0, "_channelCanceled:", [DtxAuxArg.Int32(checked((int)channel))], false, token);
+    }
+
+    public Task WaitDisconnectedAsync(CancellationToken token = default) => Completion.WaitAsync(token);
+
     public async Task<DtxMessage> InvokeAsync(
         uint channelCode,
         string selector,

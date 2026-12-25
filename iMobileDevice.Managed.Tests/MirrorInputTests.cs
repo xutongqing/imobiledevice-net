@@ -23,7 +23,7 @@ public partial class CoreDeviceCommandTests
             string[] prefix = ["developer", "core-device", "display", cmd];
             Assert.False(new Arguments(prefix).Has("--control"));
             var options = new Arguments([.. prefix, "--bind", "0.0.0.0", "--control"]);
-            await Assert.ThrowsAsync<ArgumentException>(() => DisplayMirror.RunAsync(options, null!, default));
+            await Assert.ThrowsAsync<ArgumentException>(() => DisplayCommands.RunAsync(options, null!, default));
         }
     }
 
@@ -48,27 +48,37 @@ public partial class CoreDeviceCommandTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task BrowserViewerIsEmbeddedAndRefusesInputWithoutStream(bool control)
-    {
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
-        using var listener = new TcpListener(IPAddress.Loopback, 0);
-        listener.Start();
-        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
-        listener.Stop();
-        var server = DisplayMirror.ServeWebAsync(IPAddress.Loopback, port, null, null!, null, control, deadline.Token);
-        try
+    public Task BrowserViewerIsEmbeddedAndRefusesInputWithoutStream(bool control) =>
+        WithPeer("com.apple.coredevice.displayservice", ["com.apple.coredevice.feature.startmediastream"], async (rsd, ct) =>
         {
-            using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
-            var html = await http.GetStringAsync("/", deadline.Token);
-            Assert.DoesNotContain("__TICKET__", html);
-            Assert.Equal(!control, html.Contains("const ticket=\"\";"));
-            using var response = await http.PostAsync("/input", new StringContent("{}"), deadline.Token);
-            Assert.Equal(control ? HttpStatusCode.Forbidden : HttpStatusCode.MethodNotAllowed, response.StatusCode);
-        }
-        finally
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            using var listener = new TcpListener(IPAddress.Loopback, 0);
+            listener.Start();
+            int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+            listener.Stop();
+            var server = DisplayMirror.ServeWebAsync(IPAddress.Loopback, port, null, new CoreDeviceClient(rsd), null, control, deadline.Token);
+            try
+            {
+                using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
+                var html = await http.GetStringAsync("/", deadline.Token);
+                Assert.DoesNotContain("__TICKET__", html);
+                Assert.Equal(!control, html.Contains("const ticket=\"\";"));
+                using var response = await http.PostAsync("/input", new StringContent("{}"), deadline.Token);
+                Assert.Equal(control ? HttpStatusCode.Forbidden : HttpStatusCode.MethodNotAllowed, response.StatusCode);
+            }
+            finally
+            {
+                deadline.Cancel();
+                try { await server; } catch (OperationCanceledException) { }
+            }
+        });
+
+    [Fact]
+    public Task MirrorChecksAdvertisedFeatureBeforeStartingListener() =>
+        WithPeer("com.apple.coredevice.displayservice", ["com.apple.coredevice.feature.getmediasupportinfo"], async (rsd, ct) =>
         {
-            deadline.Cancel();
-            try { await server; } catch (OperationCanceledException) { }
-        }
-    }
+            var device = new CoreDeviceClient(rsd);
+            await Assert.ThrowsAsync<NotSupportedException>(() => DisplayMirror.ServeWebAsync(IPAddress.Loopback, 8080, null, device, null, false, ct));
+            await Assert.ThrowsAsync<NotSupportedException>(() => DisplayMirror.ServeVncAsync(IPAddress.Loopback, 5901, null, device, null, false, ct));
+        });
 }

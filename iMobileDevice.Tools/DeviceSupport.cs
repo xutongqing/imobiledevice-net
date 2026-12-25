@@ -5,6 +5,15 @@ using System.Text.RegularExpressions;
 
 internal static class DeviceSupport
 {
+    internal static string DefaultPath(string? type, string? version, string? build)
+    {
+        if (string.IsNullOrEmpty(type) || string.IsNullOrEmpty(version)) throw new InvalidDataException("Missing device product or OS version.");
+        foreach (string segment in new[] { type, version, build ?? "" }.Where(s => s.Length != 0))
+            if (segment.IndexOfAny(['/', '\\', ':', '\0']) >= 0 || segment is "." or "..") throw new InvalidDataException("Invalid DeviceSupport path component.");
+        return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Developer", "Xcode",
+            "iOS DeviceSupport", $"{type} {version} ({build})");
+    }
+
     // The system bundle takes an Objective-C block. Keep that ABI and any native failures in a child process.
     private const string Extractor = """
         #include <dlfcn.h>

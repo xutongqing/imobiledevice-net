@@ -1,25 +1,24 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.Services;
 
 using System.Net;
 using System.Net.WebSockets;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using iMobileDevice.Managed.Services;
 
 /// <summary>Chrome target discovery for pages published by the device's Web Inspector.</summary>
-internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> connect)
+public sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> connect)
 {
     private sealed record Target(string targetId, string type, string title, string url, bool attached = false, bool canAccessOpener = false);
     private InspectablePage[] listings = [];
     private Target[] pages = [];
     private static readonly object VersionInfo = new { protocolVersion = "1.3", product = "Safari/WebKit", revision = "", userAgent = "WebKit", jsVersion = "" };
 
-    internal static async Task RunAsync(Arguments args, Func<CancellationToken, Task<Stream>> connect, CancellationToken token)
+    public static async Task RunAsync(Func<CancellationToken, Task<Stream>> connect, string host = "127.0.0.1", int port = 9222,
+        CancellationToken token = default, Action<string>? log = null)
     {
-        var host = args.Value("--host") ?? "127.0.0.1";
+        ArgumentNullException.ThrowIfNull(connect);
         if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) host = "127.0.0.1";
         if (!IPAddress.TryParse(host, out var ip) || !IPAddress.IsLoopback(ip)) throw new ArgumentException("Specify a loopback address for CDP discovery.");
-        int port = args.Number("--port", 9222);
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException("--port");
         var origin = new UriBuilder("http", ip.ToString(), port).Uri;
         var service = new SafariCdpDiscovery(connect);
@@ -42,7 +41,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
         }
         await Snapshot();
         server.Start();
-        Console.Error.WriteLine($"Web Inspector target discovery: {origin}json/list");
+        log?.Invoke($"Web Inspector target discovery: {origin}json/list");
         var refresh = Refresh();
         var clients = new List<Task>();
         try
@@ -102,7 +101,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
         finally { context.Response.Close(); }
     }
 
-    internal void UpdatePages(IEnumerable<InspectablePage> available)
+    public void UpdatePages(IEnumerable<InspectablePage> available)
     {
         var targets = available.Where(p => p.Type != "WIRTypeAutomation").ToArray();
         Volatile.Write(ref listings, targets);
@@ -119,7 +118,7 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
         return false;
     }
 
-    internal async Task BrowserAsync(WebSocket socket, string? direct, CancellationToken token)
+    public async Task BrowserAsync(WebSocket socket, string? direct, CancellationToken token)
     {
         using var sendLock = new SemaphoreSlim(1);
         async Task Send(object message)
@@ -143,14 +142,17 @@ internal sealed class SafariCdpDiscovery(Func<CancellationToken, Task<Stream>> c
             try { session = await WebInspectorSession.AttachAsync(transport, page, TimeSpan.FromSeconds(10), pause, token); }
             catch { await transport.DisposeAsync(); throw; }
             string sid = flat ? Guid.NewGuid().ToString("N") : "";
-            var cdp = new WebKitCdp(session.CommandAsync, session.ResumeTargetAsync);
+            Task PublishEvent(JsonObject item)
+            {
+                if (flat) item["sessionId"] = sid;
+                return Send(item);
+            }
+            var cdp = new WebKitCdp(session.CommandAsync, session.ResumeTargetAsync, PublishEvent);
             async Task Pump()
             {
                 await foreach (var raw in session.Events(token))
                 {
-                    var item = cdp.Event(raw);
-                    if (flat) item["sessionId"] = sid;
-                    await Send(item);
+                    if (!await cdp.ProfileEventAsync(raw)) await PublishEvent(cdp.Event(raw));
                 }
             }
             if (flat)

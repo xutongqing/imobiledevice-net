@@ -1,12 +1,14 @@
 # pymobiledevice3 与 iMobileDevice.Managed 逐项对照
 
-以上游 2026-11-26 的 pymobiledevice3 `9d54c30` 为固定基线，Managed 从 `fc78d8a` 起随实现更新。本页按实际命令路径列出 **30 个顶层分组、303 个末级操作**，每个命令链接到固定提交的实现。单命令分组按实际调用方式记为 `pcap`、`btlogger` 等。公开 SDK 服务另见 [API 与协议对照表](managed-api-parity.md)，实施顺序见[路线图](managed-roadmap.md)。
+以上游 pymobiledevice3 `9d54c30` 的 303 个命令为固定基线，另收录 [`9a42d13`](https://github.com/doronz88/pymobiledevice3/tree/9a42d13e82e82fae267158fd643db0c4d490fc38) 新增的 10 个命令。本页按实际命令路径列出 **30 个顶层分组、313 个末级操作**，每个命令链接到固定提交的实现。单命令分组按实际调用方式记为 `pcap`、`btlogger` 等。公开 SDK 服务另见 [API 与协议对照表](managed-api-parity.md)，实施顺序见[路线图](managed-roadmap.md)。
 
 | 已有 C# 对应操作 | 部分覆盖 | 待实现 | 合计 |
 | ---: | ---: | ---: | ---: |
-| 299 | 4 | 0 | 303 |
+| 308 | 5 | 0 | 313 |
 
 **已有**表示公开 C# API 可以完成该操作，返回结构、字节或流均可。**部分**列出可复用入口和缺少的语义或版本路径。**待实现**表示尚缺该服务或工作流。状态按源码核对；真机验证独立记录。原生绑定、原生工具、只打开通用服务流均不自动计入业务功能覆盖。
+
+**2026-12-25 补充**　[第 19～40 项和上游增量](managed-service-gaps.md)记录当前 SDK 和命令的可用范围。
 
 **2026-12-19 补充**　303 个命令均有[命令行入口](managed-cli.md)，其中 4 项保留版本或后端限制。命令注册由离线测试逐行核对。
 
@@ -230,6 +232,15 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`developer core-device uninstall`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L356) | 卸载应用 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device send-signal-to-process`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L367) | 发送进程信号 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device get-device-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L379) | 查询设备信息 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
+| [`developer core-device monitor-standby-state`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | 监测待机状态 | 已有 | [CoreDeviceConfiguration](../iMobileDevice.Managed/RemoteXpc/CoreDeviceConfiguration.cs) | P5 |
+| [`developer core-device get-auth-listing-identifiers`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | 读取授权列表标识 | 已有 | [CoreDeviceConfiguration](../iMobileDevice.Managed/RemoteXpc/CoreDeviceConfiguration.cs) | P5 |
+| [`developer core-device get-motion-capabilities`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | 读取设备运动能力 | 已有 | [CoreDeviceConfiguration](../iMobileDevice.Managed/RemoteXpc/CoreDeviceConfiguration.cs) | P5 |
+| [`developer core-device monitor-motion-state`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | 订阅设备运动状态 | 已有 | [CoreDeviceConfiguration](../iMobileDevice.Managed/RemoteXpc/CoreDeviceConfiguration.cs) | P5 |
+| [`developer core-device monitor-hinge-angle`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | 订阅铰链角度 | 已有 | [CoreDeviceConfiguration](../iMobileDevice.Managed/RemoteXpc/CoreDeviceConfiguration.cs) | P5 |
+| [`developer core-device monitor-spatial-orientation`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | 订阅空间方向 | 已有 | [CoreDeviceConfiguration](../iMobileDevice.Managed/RemoteXpc/CoreDeviceConfiguration.cs) | P5 |
+| [`developer core-device screen-capture record`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | 设备端 MP4 录屏 | 已有 | [CoreDeviceRecording](../iMobileDevice.Managed/RemoteXpc/CoreDeviceRecording.cs) | P5 |
+| [`developer core-device hid tap`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | Indigo 点按 | 已有 | [IndigoDigitizer](../iMobileDevice.Managed/RemoteXpc/IndigoDigitizer.cs) | P5 |
+| [`developer core-device hid drag`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/developer/core_device.py) | Indigo 单指或双指拖动 | 已有 | [IndigoDigitizer](../iMobileDevice.Managed/RemoteXpc/IndigoDigitizer.cs) | P5 |
 | [`developer core-device get-display-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L387) | 查询显示信息 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device monitor-display-info`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L395) | 订阅显示变化 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer core-device query-mobilegestalt`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L404) | 查询 MobileGestalt 属性 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
@@ -260,7 +271,7 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`developer core-device display start-video-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1184) | 采集视频流 | 已有 | [CoreDeviceMedia](../iMobileDevice.Managed/RemoteXpc/CoreDeviceMedia.cs)，保存带长度前缀的 RTP 数据，视频需要 iOS 27+ | P5 |
 | [`developer core-device display start-audio-stream`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1209) | 采集音频流 | 已有 | [CoreDeviceMedia](../iMobileDevice.Managed/RemoteXpc/CoreDeviceMedia.cs)，保存带长度前缀的 RTP 数据，视频需要 iOS 27+ | P5 |
 | [`developer core-device display serve-web`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1234) | 提供浏览器投屏与控制（iOS 27+） | 已有 | [DisplayVideo](../iMobileDevice.Managed/RemoteXpc/DisplayVideo.cs)，单观看者 HEVC 转 MJPEG，本机可选控制、低延迟模式，macOS 使用 AudioToolbox 解码 AAC-ELD 并按需传给浏览器 | P5 |
-| [`developer core-device display serve-vnc`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1383) | 提供 VNC 投屏（iOS 27+、macOS 宿主） | 已有 | [VncDisplay](../iMobileDevice.Tools/VncDisplay.cs)，RFB 3.8，支持 Raw、Hextile、尺寸变化、本机控制、可选双向文本剪贴板及 macOS 本地音频 | P5 |
+| [`developer core-device display serve-vnc`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1383) | 提供 VNC 投屏（iOS 27+、macOS 宿主） | 已有 | [VncDisplay](../iMobileDevice.Managed/RemoteXpc/VncDisplay.cs)，RFB 3.8，支持 Raw、Hextile、尺寸变化、本机控制、可选双向文本剪贴板及 macOS 本地音频 | P5 |
 | [`developer core-device location available-scenarios`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/core_device.py#L1488) | 列内置的位置模拟场景 | 已有 | [CoreDeviceClient](../iMobileDevice.Managed/RemoteXpc/CoreDeviceClient.cs) | P4 |
 | [`developer wda launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L139) | 启动应用会话 | 已有 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，连接已有 WDA，或用 `--xctrunner` 通过托管 DTX 或 macOS Xcode 启动已安装的 Runner | P5 |
 | [`developer wda tap`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/developer/wda.py#L152) | 点击元素 | 已有 | [WdaCommands](../iMobileDevice.Tools/WdaCommands.cs)，连接已有 WDA，或用 `--xctrunner` 通过托管 DTX 或 macOS Xcode 启动已安装的 Runner | P5 |
@@ -435,8 +446,8 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`restore tss`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L678) | 请求固件签名票据 | 已有 | [FirmwareSource](../iMobileDevice.Tools/FirmwareSource.cs)，选择和校验固件，用 [FirmwareSigning](../iMobileDevice.Managed/Recovery/FirmwareSigning.cs) 请求正常或 Recovery 设备的 AP IMG4 票据，正常模式有预检信息时附加基带和 eUICC 参数 | P6 |
 | [`restore preflight`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L694) | 读取恢复预检信息 | 已有 | [LockdownSettings](../iMobileDevice.Managed/Lockdown/LockdownSettings.cs) | P6 |
 | [`restore preflight-requests`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L714) | 取得预检请求 | 已有 | [FirmwareSource](../iMobileDevice.Tools/FirmwareSource.cs)，支持 USB/RSD、IPSW 选择与下载，以设备端预检服务汇总各 updater 的请求、标签和失败记录 | P6 |
-| [`restore ramdisk`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L739) | 启动恢复 RAM disk | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持 `--dry-run` 预检构建与 RAM disk，macOS 可自动选中唯一的 Recovery 设备，按 ECID 和 Update 变体调用 idevicerestore 启动官方 RAM disk。纯托管传输待补 | P6 |
-| [`restore update`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L747) | 更新固件或抹除恢复 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持 `--dry-run`，验证硬件型号、ECID、变体、OS 镜像和 Update/Erase 行为，由 idevicerestore 执行更新或显式抹除。批量外设 TSS 和托管恢复传输待补 | P6 |
+| [`restore ramdisk`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L739) | 启动恢复 RAM disk | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持 `--dry-run` 预检构建与 RAM disk，macOS 可自动选中唯一的 Recovery 设备，按 ECID 和 Update 变体调用 idevicerestore 启动官方 RAM disk。尚缺独立的托管启动流程 | P6 |
+| [`restore update`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/restore.py#L747) | 更新固件或抹除恢复 | 部分 | [RecoveryCommands](../iMobileDevice.Tools/RecoveryCommands.cs)，支持 `--dry-run`，验证硬件型号、ECID、变体、OS 镜像和 Update/Erase 行为，由 idevicerestore 执行更新或显式抹除。尚缺全自动外设 TSS 和完整托管恢复编排 | P6 |
 
 ## springboard · 主屏
 
@@ -454,6 +465,7 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 
 | 上游操作及源码 | 用户操作 | Managed | C# 入口或已知边界 | 阶段 |
 | --- | --- | --- | --- | --- |
+| [`syslog sandbox`](https://github.com/doronz88/pymobiledevice3/blob/9a42d13e82e82fae267158fd643db0c4d490fc38/pymobiledevice3/cli/syslog.py) | 订阅沙盒拒绝记录 | 部分 | [SandboxViolation](../iMobileDevice.Managed/Services/SandboxViolation.cs) 支持按目标 PID 和进程名过滤。通过内置 Kdebug 表给常见 syscall 附加名称，尚缺各内核版本的完整参数表 | P5 |
 | [`syslog live-old`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/syslog.py#L72) | 接收传统 syslog | 已有 | [`SyslogRelayClient.WatchLinesAsync`](../iMobileDevice.Managed/Services/SyslogRelayClient.cs) | P2 |
 | [`syslog live`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/syslog.py#L309) | 接收统一日志 | 已有 | [`OsTraceClient.WatchSyslogAsync`](../iMobileDevice.Managed/Services/OsTraceClient.cs) | P2 |
 | [`syslog collect`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/syslog.py#L475) | 导出日志归档 | 已有 | [`OsTraceClient.CreateArchiveAsync / CreateArchiveToFileAsync`](../iMobileDevice.Managed/Services/OsTraceClient.cs) | P2 |
@@ -473,7 +485,7 @@ WDA 可连接已运行的 Runner，也可通过托管 DTX 或 macOS Xcode 启动
 | [`webinspector launch`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L245) | 通过自动化会话在 Safari 打开 URL | 已有 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，在 Safari 远程自动化窗口打开给定 URL，支持设置超时，退出命令时关闭窗口 | P5 |
 | [`webinspector shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L305) | 打开可驱动 Safari 的交互式会话 | 已有 | [SafariBrowser](../iMobileDevice.Managed/Services/SafariNavigation.cs) 和 [SafariElement](../iMobileDevice.Managed/Services/SafariElements.cs)，在交互会话中操作窗口、框架、元素、Cookie、对话框、脚本和组合输入 | P5 |
 | [`webinspector js-shell`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L351) | 执行页面 JavaScript | 已有 | [SafariNavigation](../iMobileDevice.Managed/Services/SafariNavigation.cs)，可按应用和页面附着[检查会话](../iMobileDevice.Managed/Services/WebInspectorSession.cs)，执行 JavaScript、显示控制台事件，另支持新建自动化窗口 | P5 |
-| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Tools/SafariCdpDiscovery.cs)，支持页面和浏览器 WebSocket、手动和自动附着、会话路由、控制台、PNG 截图、布局、属性、条件断点、暂停堆栈、主世界预加载脚本、Promise 和目标恢复。隔离世界仍不支持，部分调试域仍按 WebKit 原生格式转发 | P5 |
+| [`webinspector cdp`](https://github.com/doronz88/pymobiledevice3/blob/9d54c30ed2a37c761ec43dbdb9eeaaa613daecb2/pymobiledevice3/cli/webinspector.py#L424) | 提供 CDP 桥接 | 部分 | [SafariCdpDiscovery](../iMobileDevice.Managed/Services/SafariCdpDiscovery.cs)，支持页面和浏览器 WebSocket、手动和自动附着、会话路由、控制台、PNG 截图、布局、属性、条件断点、暂停堆栈、主世界预加载脚本、Promise、目标恢复、CPU 采样、堆快照和事件时间线。隔离世界仍不支持，部分调试域仍按 WebKit 原生格式转发 | P5 |
 
 ## idam · 设备音频与 MIDI
 

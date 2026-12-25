@@ -71,6 +71,21 @@ public sealed class AccessibilityAuditClient : IAsyncDisposable
     public async Task<IReadOnlyList<Map>> GetSettingsAsync(CancellationToken token = default) =>
         Unwrap(await Query("deviceAccessibilitySettings", token).ConfigureAwait(false)) is List<object?> settings
             ? settings.OfType<Map>().ToList() : throw new InvalidDataException("Invalid accessibility settings list.");
+    /// <summary>Invoke Activate on an AX platform element if the target permits accessibility automation.</summary>
+    public Task PressAsync(byte[] element, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(element);
+        if (element.Length == 0) throw new ArgumentException("Expected a platform element.", nameof(element));
+        return Dispatch("deviceElement:performAction:withValue:", token,
+            Object("AXAuditElement_v1", new() { ["PlatformElementValue_v1"] = new Map { ["ObjectType"] = "passthrough" }, ["Value"] = element }),
+            Object("AXAuditElementAttribute_v1", new()
+            {
+                ["AttributeNameValue_v1"] = Pass("AXAction-2010"), ["DisplayAsTree_v1"] = Pass(0),
+                ["HumanReadableNameValue_v1"] = Pass("Activate"), ["IsInternal_v1"] = Pass(0),
+                ["PerformsActionValue_v1"] = Pass(1), ["SettableValue_v1"] = Pass(0), ["ValueTypeValue_v1"] = Pass(1),
+            }), 0);
+    }
+
     public Task ResetSettingsAsync(CancellationToken token = default) => Query("deviceResetToDefaultAccessibilitySettings", token);
     public Task SetSettingAsync(string key, object? value, CancellationToken token = default) =>
         Dispatch("deviceUpdateAccessibilitySetting:withValue:", token, Object("AXAuditDeviceSetting_v1", new() {

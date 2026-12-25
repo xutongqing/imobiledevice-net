@@ -1,8 +1,7 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemoteXpc;
 
 using System.Buffers.Binary;
 using System.Text.Json;
-using iMobileDevice.Managed.RemoteXpc;
 
 /// <summary>One input channel per active viewer. Closing the viewer releases any outstanding touch.</summary>
 internal sealed class MirrorInput(Func<CancellationToken, Task<UniversalHidSession>> open) : IAsyncDisposable
@@ -51,7 +50,7 @@ internal sealed class MirrorInput(Func<CancellationToken, Task<UniversalHidSessi
 
     private async Task KeyAsync(string name, CancellationToken token)
     {
-        var key = HidCommands.Key(name);
+        var key = IndigoKeys.Key(name);
         await gate.WaitAsync(token);
         try
         {

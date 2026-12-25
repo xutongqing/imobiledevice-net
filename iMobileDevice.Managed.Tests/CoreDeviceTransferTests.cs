@@ -30,6 +30,36 @@ public partial class CoreDeviceCommandTests
         await wire.WriteAsync(body, ct);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public Task RecordingCopiesOnlyFileBytesRegardlessOfPreambleTiming(bool early) =>
+        WithPeer("com.apple.coredevice.screencaptureservice", ["com.apple.coredevice.feature.screenrecording"],
+            async (rsd, ct) =>
+            {
+                using var destination = new MemoryStream();
+                var recording = await new CoreDeviceClient(rsd).StopScreenRecordingAsync(Guid.NewGuid(), destination, ct);
+                Assert.Equal("hevc", recording.Codec);
+                Assert.Equal(8L, recording.BytesWritten);
+                Assert.Equal("ftypisom"u8.ToArray(), destination.ToArray());
+                Assert.True(destination.CanWrite);
+            },
+            async (wire, ct) =>
+            {
+                var request = Assert.IsType<Map>((await ReadRequest(wire, ct)).Body);
+                Assert.Equal("com.apple.coredevice.action.stopscreenrecording", request["CoreDevice.actionIdentifier"]);
+                var header = XpcSerializer.SerializeWrapper(XpcWrapperFlags.FileTxStreamRequest, 1, null);
+                if (early) await SendFileChunkAsync(wire, 2, header, false, ct);
+                await Send(wire, 1, new() { ["CoreDevice.output"] = new Map
+                {
+                    ["fileTransfer"] = new Map { ["expectedLength"] = 8UL }, ["duration"] = 2.0, ["codec"] = "hevc"
+                } }, ct);
+                Assert.Equal(2u, await ReadFileOpenAsync(wire, ct));
+                if (!early) await SendFileChunkAsync(wire, 2, header, false, ct);
+                await SendFileChunkAsync(wire, 2, "ftyp"u8.ToArray(), false, ct);
+                await SendFileChunkAsync(wire, 2, "isom"u8.ToArray(), true, ct);
+            });
+
     [Fact]
     public Task XpcSysdiagnoseUsesSameConnectionAndCopiesMultipleChunks() =>
         WithPeer("com.apple.coredevice.diagnosticsservice", ["com.apple.coredevice.feature.capturesysdiagnose"],

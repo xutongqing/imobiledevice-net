@@ -1,9 +1,8 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemoteXpc;
 
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
-using iMobileDevice.Managed.RemoteXpc;
 
 internal static class MirrorAudio
 {

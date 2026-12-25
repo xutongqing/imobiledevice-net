@@ -1,4 +1,4 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemoteXpc;
 
 using System.ComponentModel;
 using System.Diagnostics;
@@ -7,58 +7,54 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using iMobileDevice.Managed.RemoteXpc;
 
-internal static class DisplayMirror
+public static class DisplayMirror
 {
-    internal static async Task RunAsync(Arguments args, CoreDeviceClient device, CancellationToken token)
+    private static void Validate(IPAddress address, int port, bool control, bool audio)
     {
-        string host = args.Value("--bind") ?? "127.0.0.1";
-        var address = host == "localhost" ? IPAddress.Loopback : IPAddress.Parse(host);
-        bool web = args.Command.EndsWith(" serve-web");
-        int port = args.Number(web ? "--http-port" : "--port", web ? 8080 : 5901);
-        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException("--port");
-        long? display = args.Value("--display-id") is string id ? long.Parse(id, System.Globalization.CultureInfo.InvariantCulture) : null;
-        string? password = args.Value("--password");
-        bool control = args.Has("--control");
-        if (control && !IPAddress.IsLoopback(address))
-            throw new ArgumentException("Display control requires a loopback --bind address.");
-        bool lowLatency = args.Has("--low-latency"), clipboard = args.Has("--share-clipboard");
-        if (clipboard && !control) throw new ArgumentException("--share-clipboard requires --control on loopback.");
-        if (args.Has("--audio") && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("VNC audio requires macOS and ffplay.");
-        if (web) await ServeWebAsync(address, port, password, device, display, control, token,
-            OperatingSystem.IsMacOS() && !args.Has("--no-audio"), lowLatency);
-        else
+        ArgumentNullException.ThrowIfNull(address);
+        if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException(nameof(port));
+        if (control && !IPAddress.IsLoopback(address)) throw new ArgumentException("Control requires a loopback address.");
+        if (audio && !OperatingSystem.IsMacOS()) throw new PlatformNotSupportedException("Audio decoding requires macOS.");
+    }
+
+    /// <summary>Serve one VNC viewer at a time. Input and clipboard sharing require loopback.</summary>
+    public static async Task ServeVncAsync(IPAddress address, int port, string? password, CoreDeviceClient device, long? display,
+        bool control, CancellationToken token, bool audio = false, bool clipboard = false, bool lowLatency = false, Action<string>? log = null)
+    {
+        Validate(address, port, control, audio);
+        if (clipboard && !control) throw new ArgumentException("Shared clipboard requires control.");
+        device.RequireVideoStream();
+        using var listener = new TcpListener(address, port);
+        listener.Start();
+        log?.Invoke($"VNC display at {listener.LocalEndpoint} ({(control ? "control enabled" : "view only")}).");
+        try
         {
-            var listener = new TcpListener(address, port);
-            listener.Start();
-            Console.Error.WriteLine($"VNC display at {listener.LocalEndpoint} ({(control ? "control enabled" : "view only")}).");
-            try
+            while (true)
             {
-                while (true)
-                {
-                    using var client = await listener.AcceptTcpClientAsync(token);
-                    client.NoDelay = true;
-                    try { await VncDisplay.ServeAsync(client.GetStream(), password, device, display, token, control, args.Has("--audio"), clipboard, lowLatency); }
-                    catch (Exception e) when (e is IOException or SocketException or InvalidDataException) { Console.Error.WriteLine(e.Message); }
-                }
+                using var client = await listener.AcceptTcpClientAsync(token);
+                client.NoDelay = true;
+                try { await VncDisplay.ServeAsync(client.GetStream(), password, device, display, token, control, audio, clipboard, lowLatency); }
+                catch (Exception e) when (e is IOException or SocketException or InvalidDataException) { log?.Invoke(e.Message); }
             }
-            finally { listener.Stop(); }
         }
+        finally { listener.Stop(); }
     }
 
     internal static bool AcceptInput(Uri server, string? origin, string? active, string? viewer) =>
         active is { Length: 32 } && viewer == active && origin == server.GetLeftPart(UriPartial.Authority);
 
-    internal static async Task ServeWebAsync(IPAddress address, int port, string? password, CoreDeviceClient device, long? display, bool control, CancellationToken token,
-        bool audio = false, bool lowLatency = false)
+    public static async Task ServeWebAsync(IPAddress address, int port, string? password, CoreDeviceClient device, long? display, bool control, CancellationToken token,
+        bool audio = false, bool lowLatency = false, Action<string>? log = null)
     {
+        Validate(address, port, control, audio);
+        device.RequireVideoStream();
         using var server = new HttpListener();
         bool wildcard = address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any);
         var url = new UriBuilder("http", address.ToString(), port).Uri;
         server.Prefixes.Add(wildcard ? $"http://*:{port}/" : url.ToString());
         server.Start();
-        Console.Error.WriteLine($"Open {url} to view the device display.");
+        log?.Invoke($"Open {url} to view the device display.");
         using var end = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var html = new StreamReader(typeof(DisplayMirror).Assembly.GetManifestResourceStream("Mirror.html")!);
         string page = await html.ReadToEndAsync(token);
@@ -175,7 +171,7 @@ internal static class DisplayMirror
                     await frames.CopyToAsync(response.OutputStream, ct);
                 }, lifetime.Token, id, lowLatency);
             }
-            catch (Exception e) when (!end.IsCancellationRequested) { Console.Error.WriteLine($"Display stream ended: {e.Message}"); }
+            catch (Exception e) when (!end.IsCancellationRequested) { log?.Invoke($"Display stream ended: {e.Message}"); }
             catch (OperationCanceledException) when (end.IsCancellationRequested) { }
             finally { lifetime.Cancel(); response.Abort(); }
         }

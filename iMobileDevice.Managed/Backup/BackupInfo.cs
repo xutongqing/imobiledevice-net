@@ -6,6 +6,16 @@ using iMobileDevice.Managed.Plist;
 
 internal static class BackupInfo
 {
+    // Keep the last successful backup date visible to the device during an incremental transfer.
+    internal static async Task WriteAsync(string staging, PlistDictionary info, bool full, bool completed, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        string path = BackupStorage.Resolve(staging, "Info.plist");
+        if (!completed && !full && File.Exists(path)) return;
+        if (completed) info["Last Backup Date"] = DateTimeOffset.UtcNow;
+        await File.WriteAllBytesAsync(path, PlistSerializer.WriteXml(info), token).ConfigureAwait(false);
+    }
+
     public static async Task<PlistDictionary> CreateAsync(LockdownClient lockdown, AfcClient afc, CancellationToken token)
     {
         var values = await lockdown.GetAllValuesAsync(cancellationToken: token).ConfigureAwait(false);

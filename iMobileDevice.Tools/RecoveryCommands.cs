@@ -26,6 +26,14 @@ internal static class RecoveryCommands
             return;
         }
         bool ticket = a.Command == "restore tss";
+        var peripherals = new List<PlistDictionary>();
+        foreach (var path in a.Values("--peripheral-request"))
+        {
+            if (new FileInfo(path).Length is <= 0 or > 16 * 1024 * 1024)
+                throw new InvalidDataException("Expected a peripheral request plist of at most 16 MiB.");
+            peripherals.Add(PlistSerializer.Parse(await File.ReadAllBytesAsync(path, token)) as PlistDictionary
+                ?? throw new InvalidDataException("Expected a peripheral request dictionary."));
+        }
         bool firmware = a.Command is "restore ramdisk" or "restore update";
         string? backend = null;
         if (a.Has("--erase") && !a.Has("--dry-run") && ecid == 0 && !a.Has("--udid"))
@@ -83,7 +91,7 @@ internal static class RecoveryCommands
                 {
                     using var ipsw = await FirmwareSource.OpenAsync(a, a.Has("--ipsw") ? null :
                         await lockdown.GetStringValueAsync("ProductType", cancellationToken: token), token);
-                    await TicketAsync(a, await FirmwareSigning.RequestApTicketAsync(lockdown, ipsw.Path,
+                    await TicketAsync(a, await FirmwareSigning.RequestApBatchAsync(lockdown, ipsw.Path, peripherals,
                         a.Value("--behavior") ?? "Update", a.Value("--variant"), token), token);
                 }
                 else if (firmware)
@@ -127,7 +135,7 @@ internal static class RecoveryCommands
             if (ticket)
             {
                 using var ipsw = await FirmwareSource.OpenAsync(a, model.ProductType, token);
-                await TicketAsync(a, await FirmwareSigning.RequestApTicketAsync(model, identity, ipsw.Path,
+                await TicketAsync(a, await FirmwareSigning.RequestApBatchAsync(model, identity, ipsw.Path, peripherals,
                     a.Value("--behavior") ?? "Update", a.Value("--variant"), token), token);
             }
             else await RunFirmwareAsync(a, backend, identity.Ecid, model.HardwareModel, model.ProductType, token);
@@ -160,8 +168,11 @@ internal static class RecoveryCommands
         }
         if (a.Command is "restore exit" or "restore restart") recovery.Reboot(enableAutoBoot: a.Command == "restore exit");
     }
-    private static async Task TicketAsync(Arguments args, PlistDictionary ticket, CancellationToken token)
+    private static async Task TicketAsync(Arguments args, FirmwareTicketBatch batch, CancellationToken token)
     {
+        if (args.Has("--peripheral-request") && !batch.UsedPeripheralRequests)
+            Console.Error.WriteLine("The submitted request used only AP parameters. No peripheral request was included in the final attempt.");
+        var ticket = batch.Response;
         if (args.Value("--out") is string path) await File.WriteAllBytesAsync(path, PlistSerializer.WriteXml(ticket), token);
         DeviceCommands.Print(ticket);
     }

@@ -5,7 +5,7 @@ using Map = System.Collections.Generic.Dictionary<string, object?>;
 public enum HidButtonState { Press, Down, Up, Canceled }
 
 /// <summary>Hardware button and report operations on a paired device's advertised HID services.</summary>
-public sealed class CoreDeviceHid(RemoteServiceDiscoveryClient rsd)
+public sealed partial class CoreDeviceHid(RemoteServiceDiscoveryClient rsd)
 {
     private const string UniversalService = "com.apple.coredevice.hid.universalhidservice";
     internal static Map UniversalRequest(Map operation) => new() { ["messageType"] = "Request",

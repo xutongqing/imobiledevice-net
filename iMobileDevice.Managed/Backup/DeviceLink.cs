@@ -169,18 +169,20 @@ public sealed class DeviceLink
                     break;
                 case "DLContentsOfDirectory":
                     var entries = new PlistDictionary();
-                    foreach (var path in Directory.EnumerateFileSystemEntries(Resolve(msg[1].AsString(), true)))
+                    // Resolve the directory once. Use the metadata from enumeration without following links.
+                    var folder = new DirectoryInfo(Resolve(msg[1].AsString(), true));
+                    bool atRoot = folder.FullName == Path.GetFullPath(root);
+                    foreach (var entry in folder.EnumerateFileSystemInfos())
                     {
                         token.ThrowIfCancellationRequested();
-                        if (accessibleSnapshots != null && Path.GetDirectoryName(path) == Path.GetFullPath(root) &&
-                            !accessibleSnapshots.Contains(Path.GetFileName(path))) continue;
-                        Resolve(Path.GetRelativePath(root, path).Replace(Path.DirectorySeparatorChar, '/'));
-                        var entry = new FileInfo(path);
-                        bool directory = entry.Attributes.HasFlag(FileAttributes.Directory);
+                        if (atRoot && accessibleSnapshots != null && !accessibleSnapshots.Contains(entry.Name)) continue;
+                        BackupStorage.ValidateComponent(entry.Name);
+                        if ((entry.Attributes & FileAttributes.ReparsePoint) != 0)
+                            throw new InvalidDataException("Links are not supported in backup storage.");
                         entries[entry.Name] = new PlistDictionary
                         {
-                            ["DLFileType"] = directory ? "DLFileTypeDirectory" : "DLFileTypeRegular",
-                            ["DLFileSize"] = directory ? 0L : entry.Length,
+                            ["DLFileType"] = entry is DirectoryInfo ? "DLFileTypeDirectory" : "DLFileTypeRegular",
+                            ["DLFileSize"] = entry is FileInfo file ? file.Length : 0L,
                             ["DLFileModificationDate"] = new DateTimeOffset(entry.LastWriteTimeUtc),
                         };
                     }

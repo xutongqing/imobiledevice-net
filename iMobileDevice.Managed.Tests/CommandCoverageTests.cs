@@ -8,6 +8,24 @@ using Xunit;
 
 public class CommandCoverageTests
 {
+    [Theory]
+    [InlineData("managed-api-parity.md")]
+    [InlineData("managed-parity.md")]
+    public void CoverageSummariesMatchIndividualEntries(string file)
+    {
+        var lines = File.ReadAllLines(Path.Combine(AppContext.BaseDirectory, file));
+        var rows = lines.Where(l => l.StartsWith("| [`")).Select(l => l.Split('|')).ToArray();
+        Assert.NotEmpty(rows);
+        Assert.Equal(rows.Length, rows.Select(r => r[1].Split('`')[1]).Distinct().Count());
+        int present = rows.Count(r => r[^4].Trim() == "已有");
+        int partial = rows.Count(r => r[^4].Trim() == "部分");
+        int missing = rows.Count(r => r[^4].Trim() == "待实现");
+        Assert.Equal(rows.Length, present + partial + missing);
+        if (file == "managed-api-parity.md")
+            Assert.Contains(lines, l => l.StartsWith($"当前 {rows.Length} 项中有 {present} 项已提供对应接口，{partial} 项部分覆盖"));
+        else Assert.Contains($"| {present} | {partial} | {missing} | {rows.Length} |", lines);
+    }
+
     [Fact]
     public void EveryImplementedRowResolvesToItsOwnCommand()
     {

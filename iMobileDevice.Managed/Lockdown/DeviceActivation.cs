@@ -31,7 +31,7 @@ internal static class DeviceActivation
             request.Headers.ContentType = new MediaTypeHeaderValue("application/x-apple-plist");
             using var response = await Post("drmHandshake", request).ConfigureAwait(false);
             var handshake = await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false);
-            info = (await DaemonRequestAsync(lockdown, token, "CreateTunnel1ActivationInfoRequest", handshake).ConfigureAwait(false))["Value"];
+            info = await lockdown.CreateActivationInfoAsync(handshake, token).ConfigureAwait(false);
         }
         else
         {
@@ -58,7 +58,7 @@ internal static class DeviceActivation
         {
             var headers = new PlistDictionary();
             foreach (var h in activation.Headers.Concat(activation.Content.Headers)) headers[h.Key] = string.Join(", ", h.Value);
-            await DaemonRequestAsync(lockdown, token, "HandleActivationInfoWithSessionRequest", record, headers).ConfigureAwait(false);
+            await lockdown.ActivateWithSessionAsync(record, headers, token).ConfigureAwait(false);
         }
         else
         {
@@ -127,7 +127,7 @@ internal static class DeviceActivation
 
 public sealed partial class LockdownClient
 {
-    internal Task ApplyActivationRecordAsync(PlistDictionary record, CancellationToken token) =>
+    public Task ApplyActivationRecordAsync(PlistDictionary record, CancellationToken token = default) =>
         RequestAsync(new PlistDictionary { ["Request"] = "Activate", ["ActivationRecord"] = record }, token);
 
     public Task<string> GetActivationStateAsync(CancellationToken cancellationToken = default) =>
@@ -140,6 +140,37 @@ public sealed partial class LockdownClient
         { await RequestAsync(new PlistDictionary { ["Request"] = "Deactivate" }, cancellationToken).ConfigureAwait(false); }
     }
 
+    public Task<PlistDictionary> CreateActivationSessionInfoAsync(CancellationToken token = default) =>
+        DeviceActivation.GetSessionAsync(this, token);
+
+    public async Task<PlistDictionary> WaitForActivationSessionAsync(PlistDictionary? initial = null, CancellationToken token = default)
+    {
+        initial ??= await CreateActivationSessionInfoAsync(token).ConfigureAwait(false);
+        static byte[] Handshake(PlistDictionary session) => session.TryGetValue("HandshakeRequestMessage", out var request)
+            ? PlistSerializer.WriteBinary(request) : throw new InvalidDataException("Activation session has no handshake.");
+        var previous = Handshake(initial);
+        while (true)
+        {
+            var next = await CreateActivationSessionInfoAsync(token).ConfigureAwait(false);
+            if (!previous.AsSpan().SequenceEqual(Handshake(next))) return next;
+            await Task.Delay(150, token).ConfigureAwait(false);
+        }
+    }
+
+    public async Task<PlistNode> CreateActivationInfoAsync(byte[] handshakeResponse, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(handshakeResponse);
+        var reply = await DeviceActivation.DaemonRequestAsync(this, token, "CreateTunnel1ActivationInfoRequest", handshakeResponse).ConfigureAwait(false);
+        return reply.TryGetValue("Value", out var info) ? info : throw new InvalidDataException("Activation daemon supplied no information.");
+    }
+
+    public Task ActivateWithSessionAsync(byte[] signedRecord, PlistDictionary headers, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(signedRecord);
+        ArgumentNullException.ThrowIfNull(headers);
+        return DeviceActivation.DaemonRequestAsync(this, token, "HandleActivationInfoWithSessionRequest", signedRecord, headers);
+    }
+
     public async Task ActivateAsync(bool waitForFreshSession = true,
         Func<ActivationPrompt, CancellationToken, Task<IReadOnlyDictionary<string,string>>>? prompt = null,
         CancellationToken cancellationToken = default)
@@ -148,19 +179,9 @@ public sealed partial class LockdownClient
         if (waitForFreshSession)
         {
             PlistDictionary? initial = null;
-            try { initial = await DeviceActivation.GetSessionAsync(this, cancellationToken).ConfigureAwait(false); }
+            try { initial = await CreateActivationSessionInfoAsync(cancellationToken).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or LockdownException) { }
-            if (initial != null)
-            {
-                byte[] Handshake(PlistDictionary session) => PlistSerializer.WriteBinary(session["HandshakeRequestMessage"]);
-                byte[] previous = Handshake(initial);
-                while (true)
-                {
-                    var next = await DeviceActivation.GetSessionAsync(this, cancellationToken).ConfigureAwait(false);
-                    if (!previous.AsSpan().SequenceEqual(Handshake(next))) break;
-                    await Task.Delay(150, cancellationToken).ConfigureAwait(false);
-                }
-            }
+            if (initial != null) await WaitForActivationSessionAsync(initial, cancellationToken).ConfigureAwait(false);
         }
         using var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
         await DeviceActivation.EnsureActivatedAsync(this, http, prompt, cancellationToken).ConfigureAwait(false);

@@ -12,6 +12,42 @@ public sealed class MobileBackupTests : IDisposable
     private readonly string root = Directory.CreateTempSubdirectory("managed-backup-test-").FullName;
 
     [Fact]
+    public async Task IncrementalBackupUsesPreviousInfoUntilCompletion()
+    {
+        var path = Path.Combine(root, "Info.plist");
+        byte[] prior = PlistSerializer.WriteXml(new PlistDictionary { ["GUID"] = "previous" });
+        await File.WriteAllBytesAsync(path, prior);
+        var current = new PlistDictionary { ["GUID"] = "current", ["Last Backup Date"] = DateTimeOffset.UnixEpoch };
+        await BackupInfo.WriteAsync(root, current, false, false, default);
+        Assert.Equal(prior, await File.ReadAllBytesAsync(path));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            BackupInfo.WriteAsync(root, current, false, true, new CancellationToken(true)));
+        Assert.Equal(prior, await File.ReadAllBytesAsync(path));
+        await BackupInfo.WriteAsync(root, current, false, true, default);
+        var result = PlistSerializer.Parse(await File.ReadAllBytesAsync(path)).AsDictionary();
+        Assert.Equal("current", result.GetString("GUID"));
+        Assert.True(result["Last Backup Date"].AsDate() > DateTimeOffset.UnixEpoch);
+    }
+
+    [Fact]
+    public async Task DirectoryEnumerationFiltersSiblingSnapshots()
+    {
+        Directory.CreateDirectory(Path.Combine(root, "phone"));
+        Directory.CreateDirectory(Path.Combine(root, "another"));
+        using var input = new MemoryStream();
+        var send = new BackupWire(input);
+        await send.SendAsync(new PlistArray { "DLContentsOfDirectory", "." }, default);
+        await send.SendAsync(Result(new()), default);
+        using var stream = new ReplayStream(input.ToArray());
+        await DeviceLink.Open(stream, root, "phone").RunAsync();
+        stream.Written.Position = 0;
+        var reply = await new BackupWire(stream.Written).ReceiveAsync(default);
+        var entry = Assert.Single(reply.AsArray()[3].AsDictionary());
+        Assert.Equal("phone", entry.Key);
+        Assert.Equal("DLFileTypeDirectory", entry.Value.AsDictionary().GetString("DLFileType"));
+    }
+
+    [Fact]
     public async Task PublicDeviceLinkCannotModifyAnotherSnapshot()
     {
         using var input = new MemoryStream();

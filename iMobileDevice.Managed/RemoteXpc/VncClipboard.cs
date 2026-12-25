@@ -1,4 +1,4 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemoteXpc;
 
 using System.IO.Compression;
 using System.Text;

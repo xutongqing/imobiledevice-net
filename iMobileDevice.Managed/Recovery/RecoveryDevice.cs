@@ -21,6 +21,9 @@ public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int Mode(RecoveryDevice device, out int mode);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int LookupModel(RecoveryDevice device, out IntPtr model);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl, CharSet = CharSet.Ansi)] internal delegate int Command(RecoveryDevice device, string command);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        internal delegate int SendFile(RecoveryDevice device, [MarshalAs(UnmanagedType.LPUTF8Str)] string path, uint options);
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate int ReturnCode(RecoveryDevice device, out uint code);
         internal static readonly OpenDevice Open = Bind<OpenDevice>("irecv_open_with_ecid");
         internal static readonly CloseDevice Close = Bind<CloseDevice>("irecv_close");
         internal static readonly Mode GetMode = Bind<Mode>("irecv_get_mode");
@@ -111,6 +114,35 @@ public sealed class RecoveryDevice : SafeHandleZeroOrMinusOneIsInvalid
             return new(info.Ecid, info.Chip, info.Board, info.BootFlags, Copy(info.ApNonce, info.ApLength), Copy(info.SepNonce, info.SepLength));
         }
         finally { if (added) DangerousRelease(); }
+    }
+
+    /// <summary>Transfer a device-compatible firmware file using the host libirecovery implementation.</summary>
+    public void SendFirmwareFile(string path, ulong expectedEcid, bool notifyDfuFinish = true)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(expectedEcid);
+        ArgumentException.ThrowIfNullOrWhiteSpace(path);
+        var file = new FileInfo(path);
+        if (!file.Exists || file.Length == 0) throw new InvalidDataException("Missing or empty firmware file.");
+        if (ReadIdentity().Ecid != expectedEcid) throw new IOException("Firmware transfer target changed.");
+        bool dfu = IsDfuMode;
+        if (!dfu && !IsRecoveryMode) throw new IOException("Expected a Recovery or DFU device.");
+        Check(Usb.Bind<Usb.SendFile>("irecv_send_file")(this, file.FullName, dfu && notifyDfuFinish ? 1u : 0u), "transfer firmware");
+    }
+
+    public uint GetReturnCode()
+    {
+        Check(Usb.Bind<Usb.ReturnCode>("irecv_getret")(this, out uint value), "get return code");
+        return value;
+    }
+
+    /// <summary>Reacquire a device after a mode change. The original USB handle is released.</summary>
+    public async Task<RecoveryDevice> ReconnectAsync(CancellationToken token = default)
+    {
+        token.ThrowIfCancellationRequested();
+        ulong ecid = ReadIdentity().Ecid;
+        if (ecid == 0) throw new InvalidDataException("Cannot reconnect without a target ECID.");
+        Dispose();
+        return await WaitAsync(ecid, token).ConfigureAwait(false);
     }
 
     internal static void ValidateCommand(string command)

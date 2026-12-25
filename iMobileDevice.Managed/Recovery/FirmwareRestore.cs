@@ -15,6 +15,8 @@ public sealed class FirmwareRestore : IDisposable
     private readonly string path;
     private readonly PlistDictionary identity;
     public ulong Ecid { get; }
+    /// <summary>A detached copy of the build selected during preflight.</summary>
+    public PlistDictionary BuildIdentity => PlistSerializer.Parse(PlistSerializer.WriteBinary(identity)).AsDictionary();
     public string HardwareModel { get; }
     public RestoreOperation Operation { get; }
     public string? Variant { get; }
@@ -83,6 +85,19 @@ public sealed class FirmwareRestore : IDisposable
                     ["BuildIdentityDict"] = identity, ["Variant"] = args?.GetString("Variant") ?? (Operation == RestoreOperation.Erase ? "Erase" : "Update")
                 }, token).ConfigureAwait(false);
                 return;
+            case "FirmwareUpdaterPreflight":
+            case "DeviceRestoreInfoPreflight":
+                // No cached peripheral ticket. Let restored request personalization normally.
+                await new PlistServiceWire(channel).SendAsync(new PlistDictionary(), token).ConfigureAwait(false);
+                return;
+            case "SourceBootObjectV4":
+            case "SourceBootObjectV5":
+                string name = args?.GetString("ImageName") ?? throw new InvalidDataException("Missing firmware component name.");
+                if (!components.TryGetValue(name, out var component))
+                    throw new InvalidDataException("Source component is not part of the selected build.");
+                await using (var data = component.Open())
+                    await SendBootObjectAsync(data, channel, progress, token).ConfigureAwait(false);
+                return;
             case "SystemImageData" when Operation != RestoreOperation.BootRamdisk:
                 await using (var image = new FileStream(Path.Combine(Path.GetTempPath(), Path.GetRandomFileName()), FileMode.CreateNew,
                     FileAccess.ReadWrite, FileShare.None, 128 * 1024, FileOptions.Asynchronous | FileOptions.DeleteOnClose))
@@ -93,6 +108,59 @@ public sealed class FirmwareRestore : IDisposable
                 return;
             default: throw new NotSupportedException("Unsupported restored data request.");
         }
+    }
+
+    /// <summary>Send the provided personalized component or AP ticket in response to a restored request.</summary>
+    public async Task HandleSignedDataRequestAsync(PlistDictionary request, Stream channel, PlistDictionary signingResponse,
+        Func<string, CancellationToken, Task<Stream>> openPersonalized, IProgress<long>? progress = null, CancellationToken token = default)
+    {
+        var args = request.GetDictionary("Arguments");
+        if (args?.GetBoolean("IsRecoveryOS") == true) throw new NotSupportedException("A separate RecoveryOS identity is required.");
+        var type = request.GetString("DataType");
+        var wire = new PlistServiceWire(channel);
+        if (type == "RootTicket")
+        {
+            if (signingResponse.GetData("ApImg4Ticket") is not { Length: > 0 } ticket) throw new InvalidDataException("Missing AP ticket.");
+            await wire.SendAsync(new PlistDictionary { ["RootTicketData"] = ticket }, token).ConfigureAwait(false);
+            return;
+        }
+        if (type is not ("KernelCache" or "DeviceTree" or "PersonalizedBootObjectV3"))
+        {
+            await HandleDataRequestAsync(request, channel, progress, token).ConfigureAwait(false);
+            return;
+        }
+        string? name = type == "PersonalizedBootObjectV3" ? args?.GetString("ImageName") : type;
+        if (name == null || !components.ContainsKey(name)) throw new InvalidDataException("Unknown personalized component.");
+        await using var data = await openPersonalized(name, token).ConfigureAwait(false);
+        if (type == "PersonalizedBootObjectV3")
+        {
+            await SendBootObjectAsync(data, channel, progress, token).ConfigureAwait(false);
+            return;
+        }
+        if (!data.CanSeek || data.Length - data.Position is <= 0 or > 40 * 1024 * 1024)
+            throw new InvalidDataException("Invalid personalized component size.");
+        var bytes = new byte[checked((int)(data.Length - data.Position))];
+        await data.ReadExactlyAsync(bytes, token).ConfigureAwait(false);
+        await wire.SendAsync(new PlistDictionary { [name + "File"] = bytes }, token).ConfigureAwait(false);
+    }
+
+    internal static async Task SendBootObjectAsync(Stream data, Stream channel, IProgress<long>? progress, CancellationToken token)
+    {
+        var binary = new PlistServiceWire(channel, PlistFormat.Binary);
+        byte[] chunk = new byte[8192];
+        long total = 0;
+        while (true)
+        {
+            int n = await data.ReadAtLeastAsync(chunk, chunk.Length, false, token).ConfigureAwait(false);
+            if (n == 0) break;
+            if (total == 0 && chunk.AsSpan(0, n).StartsWith("AEA1"u8))
+                throw new NotSupportedException("Use the restore backend for AEA assets that require a separate URL service.");
+            await binary.SendAsync(new PlistDictionary { ["FileData"] = n == chunk.Length ? chunk : chunk[..n] }, token).ConfigureAwait(false);
+            total += n;
+            progress?.Report(total);
+        }
+        if (total == 0) throw new InvalidDataException("Empty boot object.");
+        await new PlistServiceWire(channel).SendAsync(new PlistDictionary { ["FileDataDone"] = true }, token).ConfigureAwait(false);
     }
 
     internal static ProcessStartInfo Command(string backend, ulong ecid, RestoreOperation operation, PlistDictionary identity,

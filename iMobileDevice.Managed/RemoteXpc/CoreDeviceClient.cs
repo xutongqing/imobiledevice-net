@@ -65,11 +65,11 @@ public sealed partial class CoreDeviceClient(RemoteServiceDiscoveryClient rsd)
         return new IOException($"CoreDevice request failed ({error?.GetValueOrDefault("code")}): {info?.GetValueOrDefault("NSLocalizedDescription") ?? "missing output"}");
     }
 
-    private async IAsyncEnumerable<object?> StreamAsync(string service, string feature, Map? input, [EnumeratorCancellation] CancellationToken token)
+    private async IAsyncEnumerable<object?> StreamAsync(string service, string feature, Map? input, [EnumeratorCancellation] CancellationToken token, string? action = null)
     {
         rsd.RequireFeature(Service(service), Feature(feature));
         Guid sideChannel = Guid.NewGuid();
-        var request = Request(feature, new Map { ["actualInput"] = input ?? new(), ["streamProxy"] = new Map { ["sideChannel"] = sideChannel } }, null);
+        var request = Request(feature, new Map { ["actualInput"] = input ?? new(), ["streamProxy"] = new Map { ["sideChannel"] = sideChannel } }, action);
         await using var session = await rsd.OpenMessageServiceAsync(Service(service), token).ConfigureAwait(false);
         await session.SendAsync(request, cancellationToken: token).ConfigureAwait(false);
         while (true)

@@ -1,10 +1,10 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.Services;
 
 using System.Text.Json.Nodes;
 
 // Translate requests that differ between Chromium and WebKit. Preserve native errors and unknown domains.
-internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<JsonObject>> send,
-    Func<CancellationToken, Task<JsonObject>>? resume = null)
+internal sealed partial class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<JsonObject>> send,
+    Func<CancellationToken, Task<JsonObject>>? resume = null, Func<JsonObject, Task>? emit = null)
 {
     private int context = 1;
     private readonly Dictionary<string, string> bootstrap = [];
@@ -90,6 +90,20 @@ internal sealed class WebKitCdp(Func<string, JsonNode?, CancellationToken, Task<
     {
         switch (method)
         {
+            case "Profiler.setSamplingInterval": return Error("WebKit sets the CPU sampling interval.");
+            case "Profiler.enable": case "Profiler.disable":
+                return Success();
+            case "Profiler.start": case "Profiler.stop": case "Tracing.start": case "Tracing.end":
+            case "HeapProfiler.takeHeapSnapshot": case "HeapProfiler.startTrackingHeapObjects": case "HeapProfiler.stopTrackingHeapObjects":
+                return await ProfileCommandAsync(method, parameters, token);
+            case "HeapProfiler.enable": return await send("Heap.enable", new JsonObject(), token);
+            case "HeapProfiler.disable": return await send("Heap.disable", new JsonObject(), token);
+            case "HeapProfiler.collectGarbage": return await send("Heap.gc", new JsonObject(), token);
+            case "HeapProfiler.getObjectByHeapObjectId":
+                if (!long.TryParse(parameters["objectId"]?.ToString(), out var heapId) || heapId < 0) return Error("Invalid heap object identifier.");
+                var heapArgs = new JsonObject { ["heapObjectId"] = heapId };
+                if (parameters["objectGroup"] != null) heapArgs["objectGroup"] = parameters["objectGroup"]!.DeepClone();
+                return await send("Heap.getRemoteObject", heapArgs, token);
             case "Runtime.runIfWaitingForDebugger":
                 return resume == null ? new JsonObject { ["result"] = new JsonObject() } : await resume(token);
             case "Page.addScriptToEvaluateOnNewDocument":

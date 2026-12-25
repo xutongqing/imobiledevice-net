@@ -15,10 +15,22 @@ public sealed partial class CoreDeviceClient
         return Convert.ToInt64(display?.GetValueOrDefault("displayId") ?? 1);
     }
 
-    internal Task<object> StartMediaAsync(bool video, string receiver, ushort port, string sender, long display, Guid session, CancellationToken token)
+    internal void RequireVideoStream()
     {
-        if (video && Version.TryParse(rsd.OsVersion, out var version) && version.Major < 27)
+        if (Version.TryParse(rsd.OsVersion, out var version) && version.Major < 27)
             throw new NotSupportedException("CoreDevice display video requires iOS 27 or later.");
+        rsd.RequireFeature(Service("displayservice"), Feature("startmediastream"));
+    }
+
+    /// <summary>Negotiate a stream for an already bound UDP receiver.</summary>
+    public Task<object> StartMediaAsync(bool video, string receiver, ushort port, string sender, long display, Guid session,
+        CancellationToken token = default, DisplayStreamOptions? settings = null, ulong timeoutSeconds = 20)
+    {
+        ArgumentOutOfRangeException.ThrowIfZero(port);
+        ArgumentOutOfRangeException.ThrowIfZero(timeoutSeconds);
+        if (!IPAddress.TryParse(receiver, out _) || !IPAddress.TryParse(sender, out _)) throw new ArgumentException("Expected sender and receiver IP addresses.");
+        if (session == Guid.Empty) throw new ArgumentException("Missing session identifier.", nameof(session));
+        if (video) RequireVideoStream();
         var options = new Map {
             ["AVCMediaStreamNegotiatorAccessNetworkType"] = new Map { ["int"] = 1L },
             ["AVCMediaStreamNegotiatorTransportProtocolType"] = new Map { ["int"] = 2L },
@@ -30,11 +42,23 @@ public sealed partial class CoreDeviceClient
             options["VideoStreamForDisplayID"] = new Map { ["int"] = display };
         }
         return InvokeAsync("displayservice", "startmediastream", new() {
-            ["clientSupportedFeatures"] = 140UL, ["direction"] = "output", ["negotiatorOffer"] = MediaStreamOffer.Build(video),
+            ["clientSupportedFeatures"] = 140UL, ["direction"] = "output", ["negotiatorOffer"] = MediaStreamOffer.Build(video, settings),
             ["options"] = options, ["receiverIP"] = receiver, ["receiverPort"] = (ulong)port,
-            ["senderIP"] = sender, ["timeout"] = 20UL, ["type"] = video ? "video" : "audio"
+            ["senderIP"] = sender, ["timeout"] = timeoutSeconds, ["type"] = video ? "video" : "audio"
         }, token, "mediastreamstart");
     }
+
+    internal static Map StopMediaInput(IEnumerable<uint>? identifiers)
+    {
+        if (identifiers == null) return new() { ["stopAll"] = true };
+        var ids = identifiers.Distinct().Select(n => (object)(ulong)n).ToArray();
+        if (ids.Length == 0) throw new ArgumentException("Specify at least one stream identifier.", nameof(identifiers));
+        return new() { ["stopAll"] = false, ["identifiers"] = ids };
+    }
+
+    /// <summary>Pass stream identifiers for a selective stop. Null explicitly stops all streams.</summary>
+    public Task<object> StopMediaAsync(IEnumerable<uint>? identifiers, CancellationToken token = default) =>
+        InvokeAsync("displayservice", "stopmediastream", StopMediaInput(identifiers), token, "mediastreamstop");
 
     /// <summary>Writes length-prefixed RTP datagrams from the device display or system audio to the destination.</summary>
     public async Task<long> CaptureMediaAsync(Stream destination, bool video, TimeSpan duration, long? displayId = null,
@@ -126,7 +150,7 @@ public sealed partial class CoreDeviceClient
             if (sharedSession == null || video)
             {
                 using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
-                try { await InvokeAsync("displayservice", "stopmediastream", new() { ["stopAll"] = true }, cleanup.Token, "mediastreamstop").ConfigureAwait(false); }
+                try { await StopMediaAsync(null, cleanup.Token).ConfigureAwait(false); }
                 catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or NotSupportedException) { }
             }
         }

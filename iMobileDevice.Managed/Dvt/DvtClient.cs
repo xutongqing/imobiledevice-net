@@ -6,7 +6,7 @@ using iMobileDevice.Managed.Tunnel;
 using iMobileDevice.Managed.Usbmuxd;
 
 /// <summary>
-/// Pure managed iOS 17+ / 18 DVT (Developer Tools) client over <c>com.apple.instruments.dtservicehub</c>,
+/// Managed DVT (Developer Tools) client over Lockdown or RSD,
 /// supporting screenshots, process monitoring and extensible DTX service channels.
 /// </summary>
 public sealed partial class DvtClient : IAsyncDisposable
@@ -18,7 +18,6 @@ public sealed partial class DvtClient : IAsyncDisposable
     private readonly DtxConnection dtx;
     private UserspaceTcpTunnel? ownedTunnel;
     private RemoteServiceDiscoveryClient? ownedRsd;
-    private int nextChannelCode;
     private uint? screenshotChannel;
 
     private DvtClient(DtxConnection dtx)
@@ -26,7 +25,7 @@ public sealed partial class DvtClient : IAsyncDisposable
         this.dtx = dtx;
     }
 
-    /// <summary>Opens an Instruments session on the specified paired USB device (iOS 17.4+).</summary>
+    /// <summary>Opens an Instruments session on the specified paired USB device.</summary>
     public static async Task<DvtClient> ConnectUsbAsync(string udid, CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(udid);
@@ -112,6 +111,7 @@ public sealed partial class DvtClient : IAsyncDisposable
             // Advertise 0 until DTX block decompression is implemented
             ["com.apple.private.DTXBlockCompression"] = 0,
             ["com.apple.private.DTXConnection"] = 1,
+            ["com.apple.instruments.client.processcontrol.capability.terminationCallback"] = 1,
         };
 
         await dtx.InvokeAsync(
@@ -122,25 +122,11 @@ public sealed partial class DvtClient : IAsyncDisposable
             cancellationToken: cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<uint> OpenChannelAsync(string serviceIdentifier, CancellationToken cancellationToken = default)
-    {
-        uint code = (uint)Interlocked.Increment(ref nextChannelCode);
-        await dtx.InvokeAsync(
-            channelCode: 0,
-            selector: "_requestChannelWithCode:identifier:",
-            args: new[]
-            {
-                DtxAuxArg.Int32((int)code),
-                DtxAuxArg.Archived(serviceIdentifier),
-            },
-            expectsReply: true,
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        return code;
-    }
+    public Task<uint> OpenChannelAsync(string serviceIdentifier, CancellationToken cancellationToken = default) =>
+        dtx.OpenChannelAsync(serviceIdentifier, cancellationToken);
 
     /// <summary>
-    /// Captures a live PNG screenshot from the connected iOS 17+ / 18 device.
+    /// Captures a live PNG screenshot from the connected device.
     /// </summary>
     public async Task<byte[]> TakeScreenshotAsync(CancellationToken cancellationToken = default)
     {

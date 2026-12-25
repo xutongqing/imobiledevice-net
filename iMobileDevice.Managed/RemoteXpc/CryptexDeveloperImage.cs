@@ -118,11 +118,26 @@ public sealed partial class CryptexClient
         return request;
     }
 
-    private async Task InstallFilesAsync(Map properties, (string Name, Stream Source)[] files, CancellationToken token)
+    /// <summary>Install five signed assets on a supported device. Input streams stay open and must start at offset zero.</summary>
+    public Task InstallAsync(Stream image, Stream trustCache, Stream ticket, Stream info, Stream volumeHash, Map properties,
+        long imageTypeIndex = 10, ulong persistence = 2, ulong noncePersistence = 1, ulong auth = 0, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(properties);
+        ArgumentOutOfRangeException.ThrowIfNegative(imageTypeIndex);
+        (string Name, Stream Source)[] files = [("image", image), ("trustcache", trustCache), ("im4m", ticket), ("info", info), ("volumehash", volumeHash)];
+        foreach (var (name, source) in files)
+            if (source is not { CanRead: true, CanSeek: true } || source.Position != 0 || source.Length == 0)
+                throw new ArgumentException("Expected a readable nonempty asset at offset zero.", name);
+        rsd.RequireFeature(Service, "CryptexInstall");
+        return InstallFilesAsync(properties, files, token, imageTypeIndex, persistence, noncePersistence, auth);
+    }
+
+    private async Task InstallFilesAsync(Map properties, (string Name, Stream Source)[] files, CancellationToken token,
+        long imageTypeIndex = 10, ulong persistence = 2, ulong noncePersistence = 1, ulong auth = 0)
     {
         var args = new Map {
-            ["auth"] = 0UL, ["client-version"] = 3UL, ["cryptex1-properties"] = properties,
-            ["image-type-index"] = 10L, ["nonce-persistence"] = 1UL, ["persistence"] = 2UL
+            ["auth"] = auth, ["client-version"] = 3UL, ["cryptex1-properties"] = properties,
+            ["image-type-index"] = imageTypeIndex, ["nonce-persistence"] = noncePersistence, ["persistence"] = persistence
         };
         for (int i = 0; i < files.Length; i++)
             args[files[i].Name] = new XpcFileTransfer((ulong)i + 1, new Map { ["s"] = (ulong)files[i].Source.Length });

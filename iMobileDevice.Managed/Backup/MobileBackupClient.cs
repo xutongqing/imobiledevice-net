@@ -156,8 +156,7 @@ public sealed class MobileBackupClient
         await link.HandshakeAsync(cancellationToken).ConfigureAwait(false);
         await using var sync = await BackupSync.AcquireAsync(lockdown, cancellationToken).ConfigureAwait(false);
         var info = await BackupInfo.CreateAsync(lockdown, sync.Afc, cancellationToken).ConfigureAwait(false);
-        await File.WriteAllBytesAsync(BackupStorage.Resolve(store.WorkingSnapshot, "Info.plist"),
-            PlistSerializer.WriteXml(info), cancellationToken).ConfigureAwait(false);
+        await BackupInfo.WriteAsync(store.WorkingSnapshot, info, full, completed: false, cancellationToken).ConfigureAwait(false);
         if (full)
         {
             var status = new PlistDictionary
@@ -175,6 +174,7 @@ public sealed class MobileBackupClient
         await link.RunAsync(progress, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         link.CleanDiscardedFiles();
+        await BackupInfo.WriteAsync(store.WorkingSnapshot, info, full, completed: true, cancellationToken).ConfigureAwait(false);
         if (editManifest != null) await editManifest(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
         store.Publish();

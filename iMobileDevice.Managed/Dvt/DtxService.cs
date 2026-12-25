@@ -7,7 +7,7 @@ public sealed class DtxService : IAsyncDisposable
 {
     private readonly DtxConnection connection;
     private readonly ChannelReader<DtxMessage> inbox;
-    private DvtClient? owner;
+    private bool ownsChannel;
     private int closed;
     public uint ChannelCode { get; }
     public Task Completion => inbox.Completion;
@@ -23,14 +23,35 @@ public sealed class DtxService : IAsyncDisposable
 
     public static async Task<DtxService> OpenAsync(DvtClient client, string identifier, int capacity = 256, CancellationToken token = default)
     {
+        return await OpenAsync(client.Connection, identifier, capacity, token).ConfigureAwait(false);
+    }
+
+    public static async Task<DtxService> OpenAsync(DtxConnection connection, string identifier, int capacity = 256, CancellationToken token = default)
+    {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(capacity);
-        var channel = await client.OpenChannelAsync(identifier, token).ConfigureAwait(false);
-        try { return new DtxService(client.Connection, channel, capacity) { owner = client }; }
+        var channel = await connection.OpenChannelAsync(identifier, token).ConfigureAwait(false);
+        try { return new DtxService(connection, channel, capacity) { ownsChannel = true }; }
         catch
         {
-            await client.CloseChannelAsync(channel).ConfigureAwait(false);
+            await CloseAsync(connection, channel).ConfigureAwait(false);
             throw;
         }
+    }
+
+    private static async Task CloseAsync(DtxConnection connection, uint channel)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+        try { await connection.CloseChannelAsync(channel, timeout.Token).ConfigureAwait(false); }
+        catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    /// <summary>Bind an interface containing DtxMethod-annotated asynchronous methods to this channel.</summary>
+    public T CreateProxy<T>() where T : class => DtxMethodProxy.Bind<T>(this);
+
+    public Task SendInvocationAsync(string selector, IReadOnlyList<DtxAuxArg>? arguments = null, CancellationToken token = default)
+    {
+        ObjectDisposedException.ThrowIf(closed != 0, this);
+        return connection.InvokeAsync(ChannelCode, selector, arguments, false, token);
     }
 
     public Task<DtxMessage> InvokeAsync(string selector, IReadOnlyList<DtxAuxArg>? arguments = null, CancellationToken token = default)
@@ -70,6 +91,6 @@ public sealed class DtxService : IAsyncDisposable
     {
         if (Interlocked.Exchange(ref closed, 1) != 0) return;
         connection.Unsubscribe(ChannelCode);
-        if (owner != null) await owner.CloseChannelAsync(ChannelCode).ConfigureAwait(false);
+        if (ownsChannel) await CloseAsync(connection, ChannelCode).ConfigureAwait(false);
     }
 }

@@ -47,7 +47,7 @@ public sealed partial class MobileImageMounterClient
         return response;
     }
 
-    private async Task<PlistArray?> CopyDevicesAsync(CancellationToken token)
+    public async Task<PlistArray?> CopyDevicesAsync(CancellationToken token = default)
     {
         await using var stream = await open(token).ConfigureAwait(false);
         var response = await new PlistServiceWire(stream).ExchangeDictionaryAsync(new() { ["Command"] = "CopyDevices" }, token).ConfigureAwait(false);
@@ -127,9 +127,18 @@ public sealed partial class MobileImageMounterClient
     public Task UnmountAsync(bool personalized, CancellationToken cancellationToken = default) =>
         ExchangeAsync(new() { ["Command"] = "UnmountImage", ["MountPath"] = personalized ? "/System/Developer" : "/Developer" }, cancellationToken);
 
+    public async Task CheckMountAllowedAsync(string imageType, CancellationToken token = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(imageType);
+        if (await IsMountedAsync(imageType, token).ConfigureAwait(false)) throw new IOException($"{imageType} image is already mounted.");
+        if (getVersion != null && Version.TryParse(await getVersion(token).ConfigureAwait(false), out var version) &&
+            version.Major >= 16 && !await GetDeveloperModeStatusAsync(token).ConfigureAwait(false))
+            throw new IOException("Enable Developer Mode before mounting the image.");
+    }
+
     public async Task MountDeveloperAsync(string imagePath, string signaturePath, CancellationToken cancellationToken = default)
     {
-        if (await IsMountedAsync("Developer", cancellationToken).ConfigureAwait(false)) throw new IOException("Developer image is already mounted.");
+        await CheckMountAllowedAsync("Developer", cancellationToken).ConfigureAwait(false);
         await using var image = File.OpenRead(imagePath);
         var signature = await File.ReadAllBytesAsync(signaturePath, cancellationToken).ConfigureAwait(false);
         await UploadAndMountAsync(image, "Developer", signature, new(), cancellationToken).ConfigureAwait(false);
@@ -139,17 +148,55 @@ public sealed partial class MobileImageMounterClient
     {
         await using var stream = await open(cancellationToken).ConfigureAwait(false);
         var wire = new PlistServiceWire(stream);
+        await UploadAsync(stream, wire, image, type, signature, cancellationToken).ConfigureAwait(false);
+        await MountAsync(wire, type, signature, mount, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Stage a signed image. Leaves the caller's image stream open.</summary>
+    public async Task UploadImageAsync(Stream image, string type, byte[] signature, CancellationToken token = default)
+    {
+        await using var channel = await open(token).ConfigureAwait(false);
+        await UploadAsync(channel, new PlistServiceWire(channel), image, type, signature, token).ConfigureAwait(false);
+    }
+
+    public async Task MountImageAsync(string type, byte[] signature, PlistDictionary? options = null, CancellationToken token = default)
+    {
+        await using var channel = await open(token).ConfigureAwait(false);
+        await MountAsync(new PlistServiceWire(channel), type, signature, options, token).ConfigureAwait(false);
+    }
+
+    private static async Task UploadAsync(Stream channel, PlistServiceWire wire, Stream image, string type, byte[] signature, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(type);
+        if (signature is not { Length: > 0 }) throw new ArgumentException("Expected an image signature.", nameof(signature));
+        if (image is not { CanRead: true, CanSeek: true } || image.Length <= image.Position)
+            throw new ArgumentException("Expected a readable, seekable nonempty image.", nameof(image));
+        long remaining = image.Length - image.Position;
         var response = await wire.ExchangeDictionaryAsync(new() { ["Command"] = "ReceiveBytes", ["ImageType"] = type,
-            ["ImageSignature"] = signature, ["ImageSize"] = image.Length }, cancellationToken).ConfigureAwait(false);
+            ["ImageSignature"] = signature, ["ImageSize"] = remaining }, token).ConfigureAwait(false);
         RequireStatus(response, "ReceiveBytesAck");
-        await image.CopyToAsync(stream, cancellationToken).ConfigureAwait(false);
-        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-        RequireStatus((await wire.ReceiveAsync(cancellationToken).ConfigureAwait(false)).AsDictionary(), "Complete");
+        var buffer = new byte[65536];
+        while (remaining > 0)
+        {
+            int n = await image.ReadAsync(buffer.AsMemory(0, (int)Math.Min(buffer.Length, remaining)), token).ConfigureAwait(false);
+            if (n == 0) throw new EndOfStreamException("Truncated developer image.");
+            await channel.WriteAsync(buffer.AsMemory(0, n), token).ConfigureAwait(false);
+            remaining -= n;
+        }
+        await channel.FlushAsync(token).ConfigureAwait(false);
+        RequireStatus((await wire.ReceiveAsync(token).ConfigureAwait(false)).AsDictionary(), "Complete");
+    }
+
+    private static async Task MountAsync(PlistServiceWire wire, string type, byte[] signature, PlistDictionary? options, CancellationToken token)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(type);
+        if (signature is not { Length: > 0 }) throw new ArgumentException("Expected an image signature.", nameof(signature));
+        var mount = new PlistDictionary();
+        if (options != null) foreach (var (key, value) in options) mount[key] = value;
         mount["Command"] = "MountImage";
         mount["ImageType"] = type;
         mount["ImageSignature"] = signature;
-        response = await wire.ExchangeDictionaryAsync(mount, cancellationToken).ConfigureAwait(false);
-        RequireStatus(response, "Complete");
+        RequireStatus(await wire.ExchangeDictionaryAsync(mount, token).ConfigureAwait(false), "Complete");
     }
 
     private static void RequireStatus(PlistDictionary response, string expected)

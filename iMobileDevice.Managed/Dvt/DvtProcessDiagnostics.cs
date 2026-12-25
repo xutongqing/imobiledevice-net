@@ -8,6 +8,13 @@ using System.Text.Json;
 public sealed record DeviceConnectionEndpoint(string? Address, ushort Port);
 public sealed record DeviceNetworkConnection(DeviceConnectionEndpoint Local, DeviceConnectionEndpoint Remote, long ProcessId, long InterfaceIndex);
 
+public abstract record DeviceNetworkEvent;
+public sealed record NetworkInterfaceDetected(long Index, string Name) : DeviceNetworkEvent;
+public sealed record NetworkConnectionDetected(DeviceNetworkConnection Connection, long ReceiveBufferSize, long ReceiveBufferUsed,
+    long SerialNumber, long Kind) : DeviceNetworkEvent;
+public sealed record NetworkConnectionUpdated(long RxPackets, long RxBytes, long TxPackets, long TxBytes,
+    long DuplicateRx, long RetransmittedTx, long MinimumRtt, long AverageRtt, long SerialNumber, long Time) : DeviceNetworkEvent;
+
 public sealed partial class DvtClient
 {
     /// <summary>Launch an installed app and optionally observe its stdout and stderr until cancellation.</summary>
@@ -94,6 +101,32 @@ public sealed partial class DvtClient
 
     public async IAsyncEnumerable<DeviceNetworkConnection> WatchConnectionsAsync([EnumeratorCancellation] CancellationToken token = default)
     {
+        await foreach (var item in WatchNetworkEventsAsync(token).ConfigureAwait(false))
+            if (item is NetworkConnectionDetected opened) yield return opened.Connection;
+    }
+
+    internal static DeviceNetworkEvent? DecodeNetworkEvent(object? payload)
+    {
+        if (payload is not IReadOnlyList<object?> { Count: >= 2 } frame ||
+            frame[1] is not IReadOnlyList<object?> fields) return null;
+        long Number(int i) => fields[i] switch
+        {
+            long n => n, int n => n, ulong n when n <= long.MaxValue => (long)n, uint n => n,
+            _ => throw new InvalidDataException("Invalid Instruments network counter.")
+        };
+        return frame[0] switch
+        {
+            0 or 0L or 0UL when fields.Count >= 2 && fields[1] is string name => new NetworkInterfaceDetected(Number(0), name),
+            1 or 1L or 1UL when fields.Count >= 8 && fields[0] is byte[] local && fields[1] is byte[] remote =>
+                new NetworkConnectionDetected(new(Address(local), Address(remote), Number(3), Number(2)), Number(4), Number(5), Number(6), Number(7)),
+            2 or 2L or 2UL when fields.Count >= 10 => new NetworkConnectionUpdated(Number(0), Number(1), Number(2), Number(3),
+                Number(4), Number(5), Number(6), Number(7), Number(8), Number(9)),
+            _ => null,
+        };
+    }
+
+    public async IAsyncEnumerable<DeviceNetworkEvent> WatchNetworkEventsAsync([EnumeratorCancellation] CancellationToken token = default)
+    {
         uint channel = await OpenChannelAsync("com.apple.instruments.server.services.networking", token).ConfigureAwait(false);
         var inbox = dtx.Subscribe(channel, capacity: 1024);
         try
@@ -101,10 +134,7 @@ public sealed partial class DvtClient
             await dtx.InvokeAsync(channel, "startMonitoring", expectsReply: false, cancellationToken: token).ConfigureAwait(false);
             await foreach (var message in inbox.ReadAllAsync(token).ConfigureAwait(false))
             {
-                if (message.Payload is not IReadOnlyList<object?> { Count: >= 2 } data || data[0] is not (1 or 1L or 1UL) ||
-                    data[1] is not IReadOnlyList<object?> { Count: >= 8 } fields ||
-                    fields[0] is not byte[] local || fields[1] is not byte[] remote) continue;
-                yield return new(Address(local), Address(remote), Convert.ToInt64(fields[3]), Convert.ToInt64(fields[2]));
+                if (DecodeNetworkEvent(message.Payload) is { } item) yield return item;
             }
         }
         finally

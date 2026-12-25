@@ -237,7 +237,7 @@ public partial class CoreDeviceCommandTests
     }
 
     private static async Task WithPeer(string service, object[] features, Func<RemoteServiceDiscoveryClient, CancellationToken, Task> client,
-        Func<Stream, CancellationToken, Task> handle)
+        Func<Stream, CancellationToken, Task>? handle = null)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
         var ct = deadline.Token;
@@ -251,6 +251,11 @@ public partial class CoreDeviceCommandTests
             var port = (ulong)((IPEndPoint)listener.LocalEndpoint).Port;
             await Send(control.GetStream(), 1, new() { ["Properties"] = new Map { ["OSVersion"] = "27.3" }, ["Services"] = new Map {
                 [service] = new Map { ["Port"] = port, ["Properties"] = new Map { ["UsesRemoteXPC"] = true, ["Features"] = features } } } }, ct);
+            if (handle == null)
+            {
+                await control.GetStream().CopyToAsync(Stream.Null, ct);
+                return;
+            }
             using var connection = await listener.AcceptTcpClientAsync(ct);
             await Handshake(connection.GetStream(), ct);
             var stream = connection.GetStream();

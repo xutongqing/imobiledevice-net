@@ -36,8 +36,11 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
     {
         public readonly Channel<byte[]> Chunks = Channel.CreateUnbounded<byte[]>(new() { SingleReader = true });
         public long Buffered;
+        public bool Started;
     }
 
+    // Only the frame reader accesses preambles. They may precede the RPC announcing the file.
+    private readonly HashSet<uint> preambles = [];
     private readonly ConcurrentDictionary<uint, FileReceiver> fileReceivers = new();
     private readonly ConcurrentDictionary<uint, byte> activeUploads = new();
     private long lastUploadStream = ReplyStreamId;
@@ -394,8 +397,19 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                         if (len > 0)
                         {
                             // Deliver complete messages even when the peer closes immediately after its final DATA.
-                            if (fileReceivers.TryGetValue(streamId, out var receiver))
+                            fileReceivers.TryGetValue(streamId, out var receiver);
+                            bool preamble = (streamId & 1) == 0 && receiver?.Started != true &&
+                                !preambles.Contains(streamId) && IsFilePreamble(payload);
+                            if (preamble)
                             {
+                                if (receiver != null) receiver.Started = true;
+                                else if (preambles.Count < 256) preambles.Add(streamId);
+                                else throw new InvalidDataException("Too many unclaimed RemoteXPC file streams.");
+                            }
+                            else if (receiver != null)
+                            {
+                                receiver.Started = true;
+                                preambles.Remove(streamId);
                                 // Credit the stream only when consumed. Never block unrelated RPCs on a slow destination.
                                 if (Interlocked.Add(ref receiver.Buffered, len) > 1048576)
                                     throw new InvalidDataException("XPC file exceeded its receive window.");
@@ -404,7 +418,7 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
                             else if ((streamId & 1) != 0) OnDataReceived(streamId, payload);
                             // Late bytes on abandoned even streams are not XPC wrappers.
                             await CreditReceiveWindowAsync(0, len, cancellationToken).ConfigureAwait(false);
-                            if ((streamId & 1) != 0)
+                            if ((streamId & 1) != 0 || preamble)
                                 await CreditReceiveWindowAsync(streamId, len, cancellationToken).ConfigureAwait(false);
                         }
                         if ((flags & 1) != 0 && fileReceivers.TryGetValue(streamId, out var ended))
@@ -568,15 +582,22 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
         }
     }
 
+    private static bool IsFilePreamble(byte[] payload) =>
+        payload.Length == XpcSerializer.WrapperHeaderSize &&
+        BinaryPrimitives.ReadUInt32LittleEndian(payload) == XpcSerializer.WrapperMagic &&
+        BinaryPrimitives.ReadUInt64LittleEndian(payload.AsSpan(8)) == 0 &&
+        ((XpcWrapperFlags)BinaryPrimitives.ReadUInt32LittleEndian(payload.AsSpan(4)) & XpcWrapperFlags.FileTxStreamRequest) != 0;
+
     private void OnDataReceived(uint streamId, byte[] chunk)
     {
         MemoryStream buf = streamBuffers.GetOrAdd(streamId, _ => new MemoryStream());
         buf.Position = buf.Length;
         buf.Write(chunk, 0, chunk.Length);
 
-        byte[] raw = buf.ToArray();
+        // Inspect partial wrappers in place. A multi-frame reply must not be recopied on each DATA frame.
+        var raw = buf.GetBuffer().AsSpan(0, (int)buf.Length);
         int offset = 0;
-        while (offset < raw.Length && XpcSerializer.TryParseWrapper(raw.AsSpan(offset), out XpcMessage msg, out int consumed))
+        while (offset < raw.Length && XpcSerializer.TryParseWrapper(raw[offset..], out XpcMessage msg, out int consumed))
         {
             offset += consumed;
             trace?.Invoke($"XPC RX stream={streamId} flags=0x{(uint)msg.Flags:X8} msgId={msg.MessageId} bodyType={msg.Body?.GetType().Name ?? "null"}");
@@ -602,11 +623,9 @@ public sealed class RemoteXpcConnection : IAsyncDisposable
         if (offset > 0)
         {
             int remaining = raw.Length - offset;
-            buf.SetLength(0);
-            if (remaining > 0)
-            {
-                buf.Write(raw, offset, remaining);
-            }
+            raw[offset..].CopyTo(raw);
+            buf.SetLength(remaining);
+            if (remaining == 0 && buf.Capacity > 1024 * 1024) buf.Capacity = 0;
         }
     }
 

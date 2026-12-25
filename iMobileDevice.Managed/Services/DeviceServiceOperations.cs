@@ -14,12 +14,8 @@ public static class DeviceServiceOperations
         return response;
     }
 
-    public static async Task<PlistArray> ListCompanionsAsync(LockdownClient lockdown, CancellationToken cancellationToken = default)
-    {
-        await using var stream = await lockdown.ConnectToServiceAsync("com.apple.companion_proxy", cancellationToken: cancellationToken).ConfigureAwait(false);
-        var reply = await new PlistServiceWire(stream).ExchangeDictionaryAsync(new() { ["Command"] = "GetDeviceRegistry" }, cancellationToken).ConfigureAwait(false);
-        return reply.GetArray("PairedDevicesArray") ?? new();
-    }
+    public static Task<PlistArray> ListCompanionsAsync(LockdownClient lockdown, CancellationToken cancellationToken = default) =>
+        new CompanionProxyClient(lockdown).ListAsync(cancellationToken);
 
     public static async Task RunHeartbeatAsync(LockdownClient lockdown, CancellationToken cancellationToken = default)
     {

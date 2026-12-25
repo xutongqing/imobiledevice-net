@@ -1,10 +1,9 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemoteXpc;
 
 using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
-using iMobileDevice.Managed.RemoteXpc;
 
 internal static class VncDisplay
 {

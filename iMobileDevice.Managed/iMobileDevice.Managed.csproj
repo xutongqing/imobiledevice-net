@@ -22,6 +22,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Tunnel/NativePairing.m" LogicalName="NativePairing.m" />
     <EmbeddedResource Include="Services/*.plist" />
+    <EmbeddedResource Include="RemoteXpc/Mirror.html" LogicalName="Mirror.html" />
     <InternalsVisibleTo Include="iMobileDevice.Tools" />
     <InternalsVisibleTo Include="iMobileDevice.Managed.RemotePairing" />
     <InternalsVisibleTo Include="iMobileDevice.Managed.Tests" />

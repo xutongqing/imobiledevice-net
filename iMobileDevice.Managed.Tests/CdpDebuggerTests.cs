@@ -1,3 +1,4 @@
+using iMobileDevice.Managed.Services;
 namespace iMobileDevice.Managed.Tests;
 
 using System.Text.Json.Nodes;

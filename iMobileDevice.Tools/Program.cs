@@ -348,7 +348,7 @@ internal static class Program
                         ? DeviceOffset(await lockdown.GetValueAsync(key: "TimeZoneOffsetFromUTC", cancellationToken: token)) : 0, token);
                 break;
             case "webinspector cdp":
-                await SafariCdpDiscovery.RunAsync(args, ct => lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: ct), token);
+                await SafariCdpDiscovery.RunAsync(ct => lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: ct), args.Value("--host") ?? "127.0.0.1", args.Number("--port", 9222), token, Console.Error.WriteLine);
                 break;
             case "webinspector launch": case "webinspector opened-tabs": case "webinspector shell": case "webinspector js-shell":
                 await using (var stream = await lockdown.ConnectToServiceAsync(WebInspectorPages.ServiceName, cancellationToken: token))
@@ -469,7 +469,7 @@ internal static class Program
         }
         else if (args.Command == "remote auxiliary-metadata") DeviceCommands.Print(rsd.AuxiliaryMetadata);
         else if (args.Command == "webinspector cdp")
-            await SafariCdpDiscovery.RunAsync(args, ct => rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", ct), token);
+            await SafariCdpDiscovery.RunAsync(ct => rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", ct), args.Value("--host") ?? "127.0.0.1", args.Number("--port", 9222), token, Console.Error.WriteLine);
         else if (args.Command is "webinspector opened-tabs" or "webinspector launch" or "webinspector shell" or "webinspector js-shell")
         {
             await using var stream = await rsd.OpenCheckedServiceAsync(WebInspectorPages.ServiceName + ".shim.remote", token);
@@ -600,11 +600,7 @@ internal static class Program
         bool extract = args.Has("--extract") || folder == null && OperatingSystem.IsMacOS() && !args.Has("--cache-only");
         if (folder == null)
         {
-            if (string.IsNullOrEmpty(type) || string.IsNullOrEmpty(version)) throw new InvalidDataException("Missing device product or OS version.");
-            foreach (string segment in new[] { type, version, build ?? "" }.Where(s => s.Length != 0))
-                if (segment.IndexOfAny(['/', '\\', ':', '\0']) >= 0 || segment is "." or "..") throw new InvalidDataException("Invalid DeviceSupport path component.");
-            var support = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Developer", "Xcode",
-                "iOS DeviceSupport", $"{type} {version} ({build})");
+            var support = DeviceSupport.DefaultPath(type, version, build);
             folder = Path.Combine(support, "Symbols");
             if (!args.Has("--force") && File.Exists(Path.Combine(support, ".finalized")) &&
                 Directory.Exists(Path.Combine(folder, "System", "Library", "Frameworks"))) return;

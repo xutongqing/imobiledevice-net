@@ -82,7 +82,7 @@ internal sealed class BackupStorage : IDisposable
         ValidateComponent(id);
     }
 
-    private static void ValidateComponent(string name)
+    internal static void ValidateComponent(string name)
     {
         if (name is "" or "." or ".." || name.Any(c => c < ' ' || "<>:\"\\|?*".Contains(c)) ||
             name.EndsWith(' ') || name.EndsWith('.'))

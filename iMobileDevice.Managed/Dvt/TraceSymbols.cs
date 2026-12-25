@@ -1,11 +1,10 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.Dvt;
 
 using System.Text;
-using iMobileDevice.Managed.Dvt;
 using Map = System.Collections.Generic.Dictionary<string, object?>;
 
 // Index UUIDs eagerly. Read nlist entries only for images that occur in a sample.
-internal sealed class TraceSymbols
+public sealed class TraceSymbols
 {
     private sealed record Image(string Path, ulong Base, ulong Size, uint Offset, uint Count, uint Strings, uint Length)
     {
@@ -87,6 +86,15 @@ internal sealed class TraceSymbols
             if (addresses[mid] <= pc) left = mid + 1; else right = mid;
         }
         return left - 1;
+    }
+
+    /// <summary>Resolve the return address recorded in an os_trace log entry using its image UUID.</summary>
+    public (string Name, ulong Offset)? ResolveLog(Guid uuid, uint imageOffset)
+    {
+        if (imageOffset == 0 || !images.TryGetValue(uuid, out var image) || imageOffset > image.Size) return null;
+        var names = image.Symbols ??= ReadSymbols(image);
+        int symbol = Floor(names.Keys, imageOffset - 1);
+        return symbol < 0 ? null : (names.Values[symbol], imageOffset - names.Keys[symbol]);
     }
 
     public string? Resolve(KernelStackFrame frame, ulong? taskSlide = null)

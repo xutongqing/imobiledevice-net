@@ -5,6 +5,10 @@ using System.Security.Cryptography;
 using System.Text;
 using iMobileDevice.Managed.Plist;
 
+/// <summary>Negotiation options for the display service. Settings are offers, the device chooses the actual encoding.</summary>
+public sealed record DisplayStreamOptions(bool AllowRtcpFeedback = false, bool LongTermReferencePictures = false,
+    bool ForwardErrorCorrection = true, int TilesPerFrame = 1, string HevcFeatures = "FLS;SW:1;", string AvcFeatures = "FLS;SW:1;");
+
 internal static class MediaStreamOffer
 {
     private sealed class Message : MemoryStream
@@ -33,7 +37,7 @@ internal static class MediaStreamOffer
         public void Text(int field, string text) => Bytes(field, Encoding.UTF8.GetBytes(text));
     }
 
-    private static byte[] Codec(int payloadType, int count, ulong profile)
+    private static byte[] Codec(int payloadType, int count, ulong profile, string features)
     {
         var bank = new Message();
         bank.Number(1, (ulong)payloadType);
@@ -46,23 +50,28 @@ internal static class MediaStreamOffer
             size.Number(4, 0);
             bank.Bytes(2, size.ToArray());
         }
-        bank.Text(3, "FLS;SW:1;");
+        bank.Text(3, features);
         bank.Number(4, profile);
         return bank.ToArray();
     }
 
-    public static byte[] Build(bool video)
+    public static byte[] Build(bool video, DisplayStreamOptions? options = null)
     {
+        options ??= new();
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(options.TilesPerFrame);
+        ArgumentNullException.ThrowIfNull(options.HevcFeatures);
+        ArgumentNullException.ThrowIfNull(options.AvcFeatures);
         var settings = new Message();
         settings.Number(1, BitConverter.ToUInt32(RandomNumberGenerator.GetBytes(4)), 5);
-        settings.Number(2, 0);
+        settings.Number(2, video && options.AllowRtcpFeedback ? 1UL : 0UL);
         if (video)
         {
-            settings.Bytes(3, Codec(123, 4, 1));
-            settings.Bytes(3, Codec(100, 2, 14));
-            settings.Number(7, 0);
+            settings.Bytes(3, Codec(123, 4, 1, options.HevcFeatures));
+            settings.Bytes(3, Codec(100, 2, 14, options.AvcFeatures));
+            if (options.TilesPerFrame != 1) settings.Number(6, (ulong)options.TilesPerFrame);
+            settings.Number(7, options.LongTermReferencePictures ? 1UL : 0UL);
             settings.Number(8, 63);
-            settings.Number(10, 1);
+            if (options.ForwardErrorCorrection) settings.Number(10, 1);
             settings.Number(12, 1);
         }
         else

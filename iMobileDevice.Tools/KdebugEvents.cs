@@ -25,6 +25,16 @@ internal static class KdebugEvents
 
     internal static Dictionary<ulong, string> TraceNames() => LoadCatalog().ToDictionary(e => (ulong)e.Code, e => e.Name);
 
+    private static readonly Lazy<Dictionary<ulong, string>> Catalog = new(TraceNames);
+
+    internal static string? SandboxArgument(string operation, string argument)
+    {
+        if (operation != "syscall" || !uint.TryParse(argument, NumberStyles.None, CultureInfo.InvariantCulture, out uint id) ||
+            id > 0x3fff || !Catalog.Value.TryGetValue(0x040c0000u | (id << 2), out var name) ||
+            !name.StartsWith("BSC_", StringComparison.Ordinal)) return null;
+        return name[4..];
+    }
+
     internal static string[] ResolveSyscall(string name, ISet<string> catalog)
     {
         var stems = name.StartsWith("sys_", StringComparison.Ordinal) ? new[] { name } : [name, "sys_" + name];
