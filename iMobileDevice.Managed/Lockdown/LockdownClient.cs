@@ -51,7 +51,7 @@ public sealed partial class LockdownClient : IAsyncDisposable
     private UsbmuxdDeviceInfo device;
     private readonly string label;
     private readonly string? networkHost;
-    private readonly Stream baseStream;
+    private Stream baseStream;
     private readonly SemaphoreSlim ioLock = new(1, 1);
     private Stream transport;
     private X509Certificate2? sessionCert;
@@ -554,6 +554,21 @@ public sealed partial class LockdownClient : IAsyncDisposable
         await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            bool retry = RetryOptions.ReconnectOnRead && !string.IsNullOrEmpty(SessionId) &&
+                PairRecord != null && networkHost == null && request.GetString("Request") is "QueryType" or "GetValue";
+            if (!retry) return await RequestLockedAsync(request, cancellationToken).ConfigureAwait(false);
+
+            if (!transportFaulted)
+            {
+                try { return await RequestLockedAsync(request, cancellationToken).ConfigureAwait(false); }
+                catch (Exception error) when (LockdownRetryOptions.IsTransient(error))
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                }
+            }
+            await ReconnectLockedAsync(cancellationToken).ConfigureAwait(false);
+            // One replay only, even when the replacement connection also fails.
             return await RequestLockedAsync(request, cancellationToken).ConfigureAwait(false);
         }
         finally

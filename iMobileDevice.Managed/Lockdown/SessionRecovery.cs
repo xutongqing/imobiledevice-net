@@ -1,0 +1,62 @@
+namespace iMobileDevice.Managed.Lockdown;
+
+using iMobileDevice.Managed.Usbmuxd;
+
+public sealed partial class LockdownClient
+{
+    /// <summary>Reopen an established paired Lockdown session. Open service streams are not resumed.</summary>
+    public async Task ReconnectAsync(CancellationToken cancellationToken = default)
+    {
+        await ioLock.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            await ReconnectLockedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally { ioLock.Release(); }
+    }
+
+    private async Task ReconnectLockedAsync(CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (networkHost != null || PairRecord is not { } record || string.IsNullOrEmpty(SessionId))
+            throw new InvalidOperationException("An established paired usbmux session is required.");
+        var previous = device;
+        var expected = UsbmuxdClient.NormalizeUdid(previous.SerialNumber);
+        bool requireTls = IsSslEnabled;
+        transportFaulted = true;
+        // Closing the stale channel releases the previous device session before starting another.
+        await baseStream.DisposeAsync().ConfigureAwait(false);
+        await using var replacement = await RetryOptions.RunAsync(async ct =>
+        {
+            var route = await usbmuxd.SelectDeviceAsync(previous.SerialNumber, previous.ConnectionType, ct).ConfigureAwait(false)
+                ?? throw new LockdownException("The original device is no longer attached.", "DeviceNotFound");
+            var fresh = await ConnectAsync(usbmuxd, route, label: label, pairRecord: record, cancellationToken: ct).ConfigureAwait(false);
+            try
+            {
+                if (string.IsNullOrEmpty(fresh.SessionId) || (requireTls && !fresh.IsSslEnabled))
+                    throw new LockdownException("The replacement session did not preserve authentication.", "InvalidSession");
+                // Never recurse if the identity probe itself is interrupted.
+                fresh.RetryOptions = RetryOptions with { ReconnectOnRead = false };
+                string? actual = await fresh.GetStringValueAsync("UniqueDeviceID", cancellationToken: ct).ConfigureAwait(false);
+                if (!string.Equals(UsbmuxdClient.NormalizeUdid(actual), expected, StringComparison.OrdinalIgnoreCase))
+                    throw new LockdownException("The replacement session belongs to a different device.", "DeviceMismatch");
+                return fresh;
+            }
+            catch
+            {
+                await fresh.DisposeAsync().ConfigureAwait(false);
+                throw;
+            }
+        }, token).ConfigureAwait(false);
+
+        // Transfer ownership while holding ioLock. The temporary client releases the old TLS resources.
+        (baseStream, replacement.baseStream) = (replacement.baseStream, baseStream);
+        (transport, replacement.transport) = (replacement.transport, transport);
+        (sessionCert, replacement.sessionCert) = (replacement.sessionCert, sessionCert);
+        device = replacement.device with { SerialNumber = previous.SerialNumber };
+        SessionId = replacement.SessionId;
+        replacement.SessionId = null;
+        transportFaulted = false;
+    }
+}
