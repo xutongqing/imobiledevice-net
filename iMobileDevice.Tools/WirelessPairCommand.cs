@@ -1,5 +1,6 @@
 namespace iMobileDevice.Tools;
 
+using iMobileDevice.Managed.RemotePairing;
 using System.Net.Sockets;
 using iMobileDevice.Managed.Bonjour;
 using iMobileDevice.Managed.Lockdown;

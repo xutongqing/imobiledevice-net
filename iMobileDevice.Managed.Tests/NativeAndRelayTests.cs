@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using iMobileDevice.Tools;
+using iMobileDevice.Managed.Tunnel;
 using Xunit;
 
 public class NativeAndRelayTests
@@ -12,9 +13,9 @@ public class NativeAndRelayTests
     public void NativeSelectionIsBoundToTheDeviceInterfaceAndAddress()
     {
         string table = "fe80::1%anri0 aa anri0 permanent R\nfe80::2%anri0 bb anri0 2s R\nfe80::3%en0 dd en0 2s R";
-        Assert.Equal("fe80::2%anri0", Assert.Single(NativeDevices.Neighbors(table, "anri0")));
+        Assert.Equal("fe80::2%anri0", Assert.Single(NativeRemotedTunnel.Neighbors(table, "anri0")));
         string sample = "tcp6 fd00::2.123<->fd00::1.54321,utun3\ntcp6 fd00::2.42<->fd00::8.42,utun3";
-        Assert.Equal(54321, Assert.Single(NativeDevices.Ports(sample, IPAddress.Parse("fd00::1"))));
+        Assert.Equal(54321, Assert.Single(NativeRemotedTunnel.Ports(sample, IPAddress.Parse("fd00::1"))));
     }
 
     [Fact]

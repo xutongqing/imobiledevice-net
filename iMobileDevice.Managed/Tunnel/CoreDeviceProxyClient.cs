@@ -33,12 +33,27 @@ public sealed class CoreDeviceProxyClient : IAsyncDisposable
     }
 
     public CoreDeviceTunnelParameters Parameters { get; }
+    public string? RemoteIdentifier { get; private set; }
+
+    /// <summary>Start the userspace packet pump. The returned tunnel takes ownership of this proxy.</summary>
+    public UserspaceTcpTunnel StartTcpTunnel() => new(this);
+
+    /// <summary>Use an authenticated RemotePairing transport. The proxy takes ownership of the stream.</summary>
+    public static async Task<CoreDeviceProxyClient> OpenPairedTransportAsync(Stream stream, string udid,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        ArgumentException.ThrowIfNullOrWhiteSpace(udid);
+        var proxy = await OpenAsync(stream, cancellationToken).ConfigureAwait(false);
+        proxy.RemoteIdentifier = udid;
+        return proxy;
+    }
 
     public static async Task<CoreDeviceProxyClient> ConnectAsync(LockdownClient lockdown, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(lockdown);
         Stream serviceStream = await lockdown.ConnectToServiceAsync(ServiceName, cancellationToken: cancellationToken).ConfigureAwait(false);
-        return await OpenAsync(serviceStream, cancellationToken).ConfigureAwait(false);
+        return await OpenPairedTransportAsync(serviceStream, lockdown.Device.SerialNumber, cancellationToken).ConfigureAwait(false);
     }
 
     internal static async Task<CoreDeviceProxyClient> OpenAsync(Stream serviceStream, CancellationToken cancellationToken, int requestedMtu = 16000)
@@ -94,6 +109,10 @@ public sealed class CoreDeviceProxyClient : IAsyncDisposable
         if (mtu < 1280 || mtu > requestedMtu) throw new InvalidDataException("Invalid negotiated tunnel MTU.");
         IPAddress serverAddr = IPAddress.Parse(root.GetProperty("serverAddress").GetString()!);
         ushort rsdPort = root.GetProperty("serverRSDPort").GetUInt16();
+
+        if (rsdPort == 0 || clientAddr.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6 ||
+            serverAddr.AddressFamily != System.Net.Sockets.AddressFamily.InterNetworkV6)
+            throw new InvalidDataException("Expected IPv6 addresses and a nonzero RSD port.");
 
         return new CoreDeviceTunnelParameters(clientAddr, serverAddr, rsdPort, mtu, netmask);
     }

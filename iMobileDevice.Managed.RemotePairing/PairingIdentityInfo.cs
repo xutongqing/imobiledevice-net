@@ -1,4 +1,4 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemotePairing;
 
 using System.Buffers.Binary;
 using System.Text;

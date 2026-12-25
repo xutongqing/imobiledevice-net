@@ -52,6 +52,7 @@ jobs:
           fi
           dotnet pack iMobileDevice.Managed/iMobileDevice.Managed.csproj -c Release -o managed-feed "${version_args[@]}"
 
+          dotnet pack iMobileDevice.Managed.RemotePairing -c Release -o pairing-feed "${version_args[@]}"
           dotnet pack iMobileDevice.Collect/iMobileDevice.Collect.csproj -c Release -o collector-feed "${version_args[@]}"
           dotnet pack iMobileDevice.Tools/iMobileDevice.Tools.csproj -c Release -o tools-feed "${version_args[@]}"
           cat > "$RUNNER_TEMP/collector.config" <<EOF
@@ -61,6 +62,12 @@ jobs:
           "$RUNNER_TEMP/imobile-tools/imobiledevice" --help
           dotnet tool install iMobileDevice.Collect --tool-path "$RUNNER_TEMP/imobile-tools" --configfile "$RUNNER_TEMP/collector.config" --prerelease
           "$RUNNER_TEMP/imobile-tools/imobile-collect" --help
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: imobiledevice-remote-pairing-nupkg
+          path: pairing-feed/*.nupkg
+          if-no-files-found: error
 
       - uses: actions/upload-artifact@v4
         with:

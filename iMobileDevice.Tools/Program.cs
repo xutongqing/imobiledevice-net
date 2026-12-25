@@ -103,7 +103,7 @@ internal static class Program
                 var native = new List<iMobileDevice.Managed.Bonjour.RsdDevice>();
                 if (args.Toggle("--native", OperatingSystem.IsMacOS()))
                 {
-                    try { native = await NativeDevices.UsbAsync(limit, token); }
+                    try { native = await iMobileDevice.Managed.Tunnel.NativeRemotedTunnel.DiscoverUsbAsync(limit, token); }
                     catch (Exception ex) when (!args.Has("--native") && ex is IOException or System.ComponentModel.Win32Exception)
                     { Console.Error.WriteLine(ex.Message); }
                 }

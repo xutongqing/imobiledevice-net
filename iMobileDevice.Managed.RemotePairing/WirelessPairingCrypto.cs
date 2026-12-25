@@ -1,4 +1,4 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemotePairing;
 
 using System.Security.Cryptography;
 using System.Text;
@@ -10,7 +10,7 @@ using Org.BouncyCastle.Crypto.Signers;
 using Org.BouncyCastle.Math;
 using Org.BouncyCastle.Security;
 
-internal sealed class WirelessPairingCrypto : IWirelessPairingCrypto
+public sealed class WirelessPairingCrypto : IWirelessPairingCrypto
 {
     public WirelessPairingProof Begin(string pin, byte[] salt, byte[] peerKey)
     {

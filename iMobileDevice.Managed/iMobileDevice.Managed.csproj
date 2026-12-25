@@ -20,8 +20,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="Tunnel/NativePairing.m" LogicalName="NativePairing.m" />
     <EmbeddedResource Include="Services/*.plist" />
     <InternalsVisibleTo Include="iMobileDevice.Tools" />
+    <InternalsVisibleTo Include="iMobileDevice.Managed.RemotePairing" />
     <InternalsVisibleTo Include="iMobileDevice.Managed.Tests" />
     <None Include="../LICENSE.txt" Pack="true" PackagePath="/" />
     <None Update="README.md" Pack="true" PackagePath="/" />

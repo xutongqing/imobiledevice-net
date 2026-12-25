@@ -1,5 +1,6 @@
 namespace iMobileDevice.Tools;
 
+using iMobileDevice.Managed.RemotePairing;
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
@@ -10,15 +11,7 @@ using iMobileDevice.Managed.Bonjour;
 
 internal static class RemotePinCommands
 {
-    internal static string HostIdentifier()
-    {
-        // uuid3(NAMESPACE_DNS, hostname), as used by the Python pairing record.
-        byte[] ns = new Guid("6ba7b810-9dad-11d1-80b4-00c04fd430c8").ToByteArray(bigEndian: true);
-        byte[] hash = MD5.HashData([.. ns, .. Encoding.UTF8.GetBytes(Dns.GetHostName())]);
-        hash[6] = (byte)((hash[6] & 0x0f) | 0x30);
-        hash[8] = (byte)((hash[8] & 0x3f) | 0x80);
-        return new Guid(hash, bigEndian: true).ToString().ToUpperInvariant();
-    }
+    internal static string HostIdentifier() => RemotePairingTransport.HostIdentifier();
 
     internal static async Task PairUsbAsync(iMobileDevice.Managed.Lockdown.LockdownClient lockdown, bool remoteUnlock, CancellationToken token)
     {

@@ -1,5 +1,6 @@
 namespace iMobileDevice.Managed.Tests;
 
+using iMobileDevice.Managed.RemotePairing;
 using System.Buffers.Binary;
 using System.Net;
 using System.Net.Sockets;
@@ -128,8 +129,8 @@ public class WirelessTunnelTests
             }
         }, ct);
         var transport = new TlsClientProtocol(client.GetStream());
-        await Task.Run(() => transport.Connect(new WirelessTunnel.TunnelClient(key.ToArray())), ct);
-        await using var proxy = await WirelessTunnel.OpenTlsProxyAsync(transport, ct);
+        await Task.Run(() => transport.Connect(new RemotePairingTransport.TunnelClient(key.ToArray())), ct);
+        await using var proxy = await RemotePairingTransport.OpenTlsProxyAsync(transport, ct);
         Assert.Equal(1234, proxy.Parameters.ServerRsdPort);
         // Start the read first on every exchange. Scheduling it on a separate task can hide a
         // duplex deadlock if the write happens to win the race for Stream's async I/O gate.

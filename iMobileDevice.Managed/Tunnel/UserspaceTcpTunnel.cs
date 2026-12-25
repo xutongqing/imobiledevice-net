@@ -44,6 +44,8 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
         pumpTask = Task.Run(() => ReceiveLoopAsync(pumpCts.Token));
     }
 
+    public Task Completion => pumpTask;
+    public string? RemoteIdentifier => proxy.RemoteIdentifier;
     public CoreDeviceTunnelParameters Parameters => proxy.Parameters;
 
     internal MediaDatagramReceiver BindMediaReceiver(ushort requested)
@@ -77,6 +79,7 @@ public sealed class UserspaceTcpTunnel : IAsyncDisposable
 
         try
         {
+            if (pumpTask.IsCompleted) throw new EndOfStreamException("Device tunnel closed.");
             await stream.HandshakeAsync(cancellationToken).ConfigureAwait(false);
             return stream;
         }

@@ -1,4 +1,4 @@
-namespace iMobileDevice.Tools;
+namespace iMobileDevice.Managed.RemotePairing;
 
 using System.Text.Json;
 using System.Text.Json.Nodes;
