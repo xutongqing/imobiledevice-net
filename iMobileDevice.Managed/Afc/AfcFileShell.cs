@@ -39,7 +39,7 @@ public sealed class AfcFileShell
 
     internal async Task<bool> ExecuteAsync(List<string> args, Stream output, TextWriter errors, CancellationToken token)
     {
-        const string commands = "pwd cd ls walk stat info mkdir mv rm link cat head hexdump touch truncate sha1sum pull push exit";
+        const string commands = "pwd cd ls walk stat info mkdir mv rm link hardlink cat head hexdump touch truncate sha1sum pull push exit";
         using var writer = new StreamWriter(output, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
         string Arg(int i) => i < args.Count ? args[i] : throw new ArgumentException("Missing argument.");
         string Remote(string path) => Resolve(cwd, path);
@@ -47,7 +47,7 @@ public sealed class AfcFileShell
         switch (args[0])
         {
             case "quit": case "exit": return true;
-            case "help": writer.WriteLine(commands + (crash == null ? "" : " parse parse-latest clear")); break;
+            case "help": writer.WriteLine(commands + (crash == null ? "" : " parse parse-latest clear\nparse FILE | parse-latest [DIR] [--match REGEX] [--count N]\n--process NAME_OR_PID --running --all --symbols DIR --kernelcache FILE --kernel-signatures DIR --symbol-server URL --raw")); break;
             case "pwd": writer.WriteLine(cwd); break;
             case "cd":
                 var next = args.Count == 1 ? "/" : Remote(Arg(1));
@@ -88,6 +88,7 @@ public sealed class AfcFileShell
                 }
                 break;
             case "mv": await afc.RenamePathAsync(Remote(Arg(1)), Remote(Arg(2)), token); break;
+            case "hardlink": await afc.CreateHardLinkAsync(Remote(Arg(1)), Remote(Arg(2)), token); break;
             case "link": await afc.CreateSymbolicLinkAsync(Remote(Arg(1)), Remote(Arg(2)), token); break;
             case "rm": foreach (var path in args.Skip(1)) await afc.RemovePathAndContentsAsync(Remote(path), token); break;
             case "cat": await afc.CopyFileToAsync(Remote(Arg(1)), output, token); break;
@@ -117,8 +118,11 @@ public sealed class AfcFileShell
                     progress ? new Progress<AfcTransferProgress>(p => errors.WriteLine(p)) : null, token);
                 break;
             case "push": await afc.PushAsync(Arg(1), Remote(Arg(2)), cancellationToken: token); break;
-            case "parse" when crash != null: writer.WriteLine(JsonSerializer.Serialize(await crash.ParseReportAsync(Remote(Arg(1)), token))); break;
-            case "parse-latest" or "parse_latest" when crash != null: writer.WriteLine(JsonSerializer.Serialize(await crash.ParseLatestAsync(args.ElementAtOrDefault(1), cwd, token))); break;
+            case "parse" or "parse-latest" or "parse_latest" when crash != null:
+                bool latest = args[0] != "parse";
+                var (query, reportPath) = CrashReportQuery.FromShell(args.Skip(1), latest);
+                await query.RenderAsync(crash, reportPath == null ? cwd : Remote(reportPath), latest, writer, token);
+                break;
             case "clear" when crash != null:
                 string root = args.Count == 1 ? "/" : Remote(Arg(1));
                 if (root == "/") await crash.ClearAsync(token);

@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>设备隧道 · iMobileDevice</title>
+<style>
+body{font:16px/1.65 system-ui,sans-serif;margin:auto;padding:6vh 5%;max-width:960px;background:#f2f5f7;color:#172a3a}
+header,article{display:flex;gap:1em;align-items:center;justify-content:space-between;flex-wrap:wrap}
+article{border:1px solid #d7e0e5;padding:1.4em;background:white;border-radius:14px;margin:.7em 0;overflow-wrap:anywhere}
+h1,h2,p{margin:0}h2{font-size:1.15rem}small,p,code{color:#536778}button{font:inherit;border:none;background:#125b63;color:white;padding:.45em 1em;border-radius:8px;cursor:pointer}
+strong{color:#126956}section{margin:2em auto}code{display:block;user-select:all;font-size:.85em}
+</style>
+<header><div><small>iMobileDevice / tunneld</small><h1>设备隧道</h1></div><button id="refresh">检查设备</button></header>
+<p>仅手动检查会连接设备，可能中断当前会话。检查结果缓存 60 秒。</p>
+<section id="list" aria-live="polite"></section><h2>上游服务</h2><div id="servers"></div>
+<script>
+const el=(parent,tag,text)=>{const e=document.createElement(tag);e.textContent=text;parent.append(e);return e};
+const states={unchecked:'未检查',checking:'检查中',responding:'正常','not-responding':'无响应'};
+const label=b=>b==null?'未知':b?'是':'否';
+const list=document.getElementById('list'),servers=document.getElementById('servers');
+let timer;
+async function load(check=false){
+ clearTimeout(timer);
+ try{
+  const [rows,up]=await Promise.all([check?'/?refresh=true':'/','/upstream/status'].map(async url=>{
+   const r=await fetch(url,{cache:'no-store'});if(!r.ok)throw Error();return r.json()}));
+  list.replaceChildren();servers.replaceChildren();
+  for(const [id,paths] of Object.entries(rows))for(const route of paths){
+   const info=route['device-info']||{},card=el(list,'article',''),box=el(card,'div','');
+   el(box,'h2',[info['display-name']||info['product-type']||'Apple 设备',info['product-version'],info['build-version']].filter(Boolean).join(' · '));
+   el(box,'strong',states[info.status]||'未检查');
+   el(box,'small',info['checked-seconds-ago']==null?'':' · '+info['checked-seconds-ago']+' 秒前');
+   el(box,'p','开发者模式 '+label(info['developer-mode'])+' · 镜像已挂载 '+label(info['ddi-mounted']));
+   el(box,'p',[route.interface,route['tunnel-address'],route['tunnel-port'],route.origin].filter(Boolean).join(' · '));
+   const command='--tunnel '+id+'@'+location.host;
+   el(box,'code',command);
+   const button=el(card,'button','复制参数');
+   button.onclick=async()=>{try{await navigator.clipboard.writeText(command);button.textContent='已复制'}catch{button.textContent='请手动复制'}};
+  }
+  if(!list.children.length)el(list,'p','尚未发现设备');
+  for(const entry of up)el(servers,'p',entry.url+(entry.answering?' · 在线':' · 等待响应'));
+  if(!up.length)el(servers,'p','未添加上游服务');
+ }catch{list.textContent='无法连接本地服务，正在重试'}
+ timer=setTimeout(load,4000);
+}
+document.getElementById('refresh').onclick=()=>load(true);load();
+</script></html>

@@ -90,13 +90,30 @@ internal static class ScreenCaptureSources
         if (fps is < 1 or > 30) throw new ArgumentOutOfRangeException(nameof(fps), "Use a rate from 1 to 30.");
     }
 
-    internal static ScreenCaptureSource Instruments(RemoteServiceDiscoveryClient rsd, int fps)
+    internal static ScreenCaptureSource Instruments(RemoteServiceDiscoveryClient rsd, int fps,
+        Func<CancellationToken, Task<Tunnel.RsdTunnel>>? reopen = null)
     {
         ValidateFps(fps);
         return async (publish, token) =>
         {
-            await using var client = await DvtClient.ConnectAsync(rsd, token).ConfigureAwait(false);
-            await CaptureAsync(client, fps, publish, token).ConfigureAwait(false);
+            bool started = false;
+            try
+            {
+                await using var client = await DvtClient.ConnectAsync(rsd, token).ConfigureAwait(false);
+                await CaptureAsync(client, fps, frame => { started = true; return publish(frame); }, token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (reopen != null && !started && !token.IsCancellationRequested &&
+                e is IOException or System.Net.Sockets.SocketException or System.Threading.Channels.ChannelClosedException)
+            {
+                // Native USB capture can reset the previous device tunnel as it releases
+                // its interface. Reopen only before the first frame, on the pinned phone.
+                await Task.Delay(750, token).ConfigureAwait(false);
+                await using var fresh = await reopen(token).ConfigureAwait(false);
+                if (!Tunnel.RsdTunnel.Matches(fresh.Rsd.UniqueDeviceId, rsd.UniqueDeviceId!))
+                    throw new InvalidDataException("The screen capture target changed.");
+                await using var retry = await DvtClient.ConnectAsync(fresh.Rsd, token).ConfigureAwait(false);
+                await CaptureAsync(retry, fps, publish, token).ConfigureAwait(false);
+            }
         };
     }
 

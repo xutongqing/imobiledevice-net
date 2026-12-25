@@ -105,7 +105,8 @@ public static class DisplayMirror
         log?.Invoke($"Open {url} to view the device display.");
         using var end = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var html = new StreamReader(typeof(DisplayMirror).Assembly.GetManifestResourceStream("Mirror.html")!);
-        string page = await html.ReadToEndAsync(token);
+        bool offerHevc = writeFrames == null && settings?.BrowserHevc != false;
+        string page = (await html.ReadToEndAsync(token)).Replace("__HEVC__", offerHevc ? "true" : "false");
         Task? viewer = null, sound = null;
         Guid session = default;
         CancellationTokenSource? viewerLifetime = null;
@@ -174,7 +175,7 @@ public static class DisplayMirror
                         response.ContentLength64 = body.Length;
                         await response.OutputStream.WriteAsync(body, token);
                     }
-                    else if (context.Request.Url?.AbsolutePath == "/stream.mjpg")
+                    else if (request.Url?.AbsolutePath == "/stream.mjpg" || offerHevc && request.Url?.AbsolutePath == "/stream.hevc")
                     {
                         if (viewer is { IsCompleted: false }) response.StatusCode = 409;
                         else
@@ -185,7 +186,7 @@ public static class DisplayMirror
                             viewerLifetime?.Dispose();
                             viewerLifetime = CancellationTokenSource.CreateLinkedTokenSource(end.Token);
                             session = Guid.NewGuid();
-                            viewer = SendVideoAsync(response, input, session, viewerLifetime);
+                            viewer = SendVideoAsync(response, input, session, viewerLifetime, request.Url!.AbsolutePath == "/stream.hevc");
                             continue;
                         }
                     }
@@ -218,20 +219,25 @@ public static class DisplayMirror
             finally { AbortResponse(response); }
         }
 
-        async Task SendVideoAsync(HttpListenerResponse response, MirrorInput? controls, Guid id, CancellationTokenSource lifetime)
+        async Task SendVideoAsync(HttpListenerResponse response, MirrorInput? controls, Guid id, CancellationTokenSource lifetime, bool hevc)
         {
             try
             {
-                response.ContentType = "multipart/x-mixed-replace; boundary=frame";
+                await using var inputSession = controls;
+                response.ContentType = hevc ? "application/octet-stream" : "multipart/x-mixed-replace; boundary=frame";
                 response.SendChunked = true;
                 if (writeFrames != null)
                 {
                     await writeFrames(response.OutputStream, lifetime.Token);
                     return;
                 }
+                if (hevc)
+                {
+                    await DisplayVideo.WriteBrowserAsync(device!, response.OutputStream, display, id, lifetime.Token, settings);
+                    return;
+                }
                 await WithDecoderAsync(device!, display, true, async (frames, ct) =>
                 {
-                    await using var inputSession = controls;
                     await frames.CopyToAsync(response.OutputStream, ct);
                 }, lifetime.Token, id, lowLatency, settings);
             }

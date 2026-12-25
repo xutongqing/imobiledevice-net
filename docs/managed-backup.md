@@ -2,6 +2,12 @@
 
 `iMobileDevice.Managed.Backup.MobileBackupClient` 使用已配对的 Lockdown 会话启动 `com.apple.mobilebackup2`，协商 DeviceLink 与 MobileBackup2 2.0/2.1。文件内容按块传输。Windows USB 需要 Apple Mobile Device Service。库和独立 NuGet 使用 .NET 8，自身无需 Python、SQLite 或 libimobiledevice 动态库。
 
+## 备份加密选项
+
+`imobiledevice backup2 encryption --udid UDID` 只查询加密状态。`backup2 encryption` 和 `backup2 change-password` 都接受 `--backup-directory DIR` 或 `-b DIR`。写操作在所选目录下使用独立工作区，省略时使用临时目录。改密前先检查 `WillEncrypt`，未开启加密时停止。请避免在共享终端或日志中暴露口令。
+
+`backup2 restore` 支持 `--reboot` / `--no-reboot` 与 `--settings` / `--no-settings`，两项默认开启。重复指定时以最后一个为准。恢复会修改设备数据。
+
 ## 创建备份
 
 终端运行 `imobiledevice backup2 backup ./backups --full` 时会提示保持连接和在手机上确认。进度写入标准错误流，重定向后可用 `--progress` 显式开启。设备可能在准备时长时间不报告百分比。传输到达 100% 后仍需等待设备返回成功并完成本地快照发布。只有看到 `Backup snapshot saved.` 才表示新快照已保存。`--check-space` 仅查询空间，输出仍为 JSON。

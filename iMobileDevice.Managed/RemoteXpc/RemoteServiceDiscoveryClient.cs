@@ -185,15 +185,20 @@ public sealed class RemoteServiceDiscoveryClient : IAsyncDisposable
         await RemoteXpcConnection.OpenAsync(await ConnectToServiceAsync(name, token).ConfigureAwait(false), true, token).ConfigureAwait(false);
 
     /// <summary>Connects to a Lockdown-compatible RSD service and consumes both check-in acknowledgements.</summary>
-    public async Task<Stream> OpenCheckedServiceAsync(string serviceName, CancellationToken cancellationToken = default)
+    public Task<Stream> OpenCheckedServiceAsync(string serviceName, CancellationToken cancellationToken = default) =>
+        OpenCheckedServiceAsync(serviceName, cancellationToken, null);
+
+    internal async Task<Stream> OpenCheckedServiceAsync(string serviceName, CancellationToken cancellationToken, byte[]? escrow)
     {
         var stream = await ConnectToServiceAsync(serviceName, cancellationToken).ConfigureAwait(false);
         try
         {
             var wire = new PlistServiceWire(stream);
-            var checkin = await wire.ExchangeDictionaryAsync(new PlistDictionary {
+            var request = new PlistDictionary {
                 ["Label"] = "iMobileDevice.Managed", ["ProtocolVersion"] = "2", ["Request"] = "RSDCheckin"
-            }, cancellationToken).ConfigureAwait(false);
+            };
+            if (escrow is { Length: > 0 }) request["EscrowBag"] = escrow;
+            var checkin = await wire.ExchangeDictionaryAsync(request, cancellationToken).ConfigureAwait(false);
             Validate(checkin, "RSDCheckin");
             Validate((await wire.ReceiveAsync(cancellationToken).ConfigureAwait(false)).AsDictionary(), "StartService");
             return stream;

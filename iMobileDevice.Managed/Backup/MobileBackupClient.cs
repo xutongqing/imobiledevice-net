@@ -227,14 +227,27 @@ public sealed class MobileBackupClient
     }
 
     /// <summary>Enables, changes, or disables device backup encryption. Supply the existing password when set.</summary>
-    public async Task ChangePasswordAsync(string? oldPassword, string? newPassword, CancellationToken cancellationToken = default)
+    public Task ChangePasswordAsync(string? oldPassword, string? newPassword, CancellationToken cancellationToken = default) =>
+        ChangePasswordAsync(oldPassword, newPassword, null, cancellationToken);
+
+    /// <summary>Uses a private working area under backupDirectory, or a temporary directory when omitted.</summary>
+    public async Task ChangePasswordAsync(string? oldPassword, string? newPassword, string? backupDirectory, CancellationToken cancellationToken)
     {
         if (string.IsNullOrEmpty(oldPassword) && string.IsNullOrEmpty(newPassword))
             throw new ArgumentException("Provide the current or new password.");
+        if (!string.IsNullOrEmpty(oldPassword) && !string.IsNullOrEmpty(newPassword) &&
+            !await GetWillEncryptAsync(cancellationToken).ConfigureAwait(false))
+            throw new InvalidOperationException("Backup encryption is disabled. Enable it before changing the password.");
         var request = Request("ChangePassword");
         if (!string.IsNullOrEmpty(oldPassword)) request["OldPassword"] = oldPassword;
         if (!string.IsNullOrEmpty(newPassword)) request["NewPassword"] = newPassword;
-        await ExecuteTemporaryAsync(request, cancellationToken).ConfigureAwait(false);
+        if (backupDirectory == null)
+            await ExecuteTemporaryAsync(request, cancellationToken).ConfigureAwait(false);
+        else
+        {
+            using var store = new BackupStorage(backupDirectory, Target);
+            await ExecuteAsync(store.WorkRoot, request, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     public Task SetCloudBackupAsync(bool enabled, CancellationToken cancellationToken = default)

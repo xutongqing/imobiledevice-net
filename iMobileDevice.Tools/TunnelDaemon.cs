@@ -6,10 +6,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Security.Authentication;
-using System.Text.Json;
-using iMobileDevice.Managed.Bonjour;
 using iMobileDevice.Managed.RemoteXpc;
-using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Tunnel;
 using iMobileDevice.Managed.Usbmuxd;
@@ -21,26 +18,18 @@ internal static partial class TunnelDaemon
     internal static async Task RunAsync(Arguments args, UsbmuxdClient mux, CancellationToken token)
     {
         var pin = QuicPacketStream.ParseProtocol(args, out bool quic);
-        var connection = (args.Value("--connection-type") ?? "usb").ToLowerInvariant();
-        if (connection is not ("usb" or "network" or "wifi" or "wi-fi"))
-            throw new ArgumentException("Select usb, network or wifi.");
+        var connection = args.Value("--connection-type")?.ToLowerInvariant();
         var udid = UsbmuxdClient.NormalizeUdid(args.Value("--udid"));
-        bool wifi = args.Toggle("--wifi", connection is "wifi" or "wi-fi");
-        bool usb = args.Toggle("--usb", connection == "usb" && !args.Has("--wifi") && !args.Has("--mobdev2"));
-        bool network = args.Toggle("--usbmux", connection == "network");
-        bool mobdev = args.Toggle("--mobdev2", false);
+        var (usb, muxUsb, muxNetwork, wifi, mobdev) = Sources(args, connection);
         bool userspace = args.Has("--userspace");
         var upstreams = args.Values("--upstream").Select(Upstream).Distinct().ToArray();
-        if (!usb && !wifi && !network && !mobdev && upstreams.Length == 0)
-            throw new ArgumentException("Enable a device source or specify --upstream.");
-        if (!wifi && quic) throw new NotSupportedException("QUIC requires --connection-type wifi.");
-        if ((wifi || mobdev) && udid == null) throw new ArgumentException("Specify --udid for automatic Wi-Fi reconnection.");
+        if (!wifi && !usb && quic) throw new NotSupportedException("QUIC requires USB RSD or Wi-Fi.");
         string host = args.Value("--host") ?? "127.0.0.1";
         if (host == "localhost") host = "127.0.0.1";
         if (!IPAddress.TryParse(host, out var address)) throw new ArgumentException("Expected a local IP address for --host.");
         int port = args.Number("--port", 49151);
         if (port is < 1 or > 65535) throw new ArgumentOutOfRangeException("--port");
-        bool bridge = args.Has("--websocket") || userspace || upstreams.Length > 0;
+        bool bridge = IPAddress.IsLoopback(address) || args.Has("--websocket") || userspace || upstreams.Length > 0;
         if (bridge && !IPAddress.IsLoopback(address)) throw new ArgumentException("--websocket requires a loopback address.");
         if (args.Has("--daemonize")) { await ForwardCommand.StartBackgroundAsync(token); return; }
         string? ready = ForwardCommand.DetachIfRequested();
@@ -51,7 +40,7 @@ internal static partial class TunnelDaemon
         server.Prefixes.Add(address.Equals(IPAddress.Any) || address.Equals(IPAddress.IPv6Any) ? $"http://*:{port}/" : prefix);
         server.Start();
         await ForwardCommand.SignalReadyAsync(ready, token);
-        Console.Error.WriteLine($"{connection} tunnel listing at {prefix}");
+        Console.Error.WriteLine($"Tunnel listing at {prefix}");
         var sources = new List<Directory>();
         var monitors = new List<Task>();
         Directory Source()
@@ -60,12 +49,14 @@ internal static partial class TunnelDaemon
             sources.Add(source);
             return source;
         }
-        if (usb) monitors.Add(MonitorAsync(mux, udid, UsbmuxdConnectionType.Usb, Source(), lifetime.Token, userspace));
-        if (network) monitors.Add(MonitorAsync(mux, udid, UsbmuxdConnectionType.Network, Source(), lifetime.Token, userspace));
-        if (wifi) monitors.Add(MonitorWifiAsync(udid!, Source(), lifetime.Token, quic, pin, QuicPacketStream.IdleMilliseconds(args)));
-        if (mobdev) monitors.Add(MonitorMobdevAsync(udid!, Source(), userspace, lifetime.Token));
-        foreach (var upstream in upstreams)
-            monitors.Add(MonitorUpstreamAsync(upstream, udid, Source(), lifetime.Token));
+        if (muxUsb) monitors.Add(MonitorAsync(mux, udid, UsbmuxdConnectionType.Usb, Source(), lifetime.Token, userspace));
+        if (muxNetwork) monitors.Add(MonitorAsync(mux, udid, UsbmuxdConnectionType.Network, Source(), lifetime.Token, userspace));
+        if (usb) monitors.Add(DiscoverAsync("usb", udid, Source(), args, lifetime.Token, quic, pin));
+        if (wifi) monitors.Add(DiscoverAsync("wifi", udid, Source(), args, lifetime.Token, quic, pin));
+        if (mobdev) monitors.Add(DiscoverAsync("mobdev2", udid, Source(), args, lifetime.Token, false, null));
+        await using var federation = new Federation(udid, lifetime.Token);
+        foreach (var upstream in upstreams) federation.Add(upstream);
+        monitors.Add(Task.Delay(Timeout.Infinite, lifetime.Token));
         var monitor = Task.WhenAny(monitors);
         try
         {
@@ -73,9 +64,12 @@ internal static partial class TunnelDaemon
             {
                 var accept = server.GetContextAsync().WaitAsync(lifetime.Token);
                 if (await Task.WhenAny(accept, monitor) == monitor) { await await monitor; break; }
-                var routes = sources.SelectMany(s => s.Values).GroupBy(r => r.Id, StringComparer.OrdinalIgnoreCase)
-                    .ToDictionary(g => g.Key, g => g.DistinctBy(r => r.Host).ToArray(), StringComparer.OrdinalIgnoreCase);
                 var context = await accept;
+                int hops = int.TryParse(context.Request.Headers["x-tunneld-hops-remaining"], out int n) ? Math.Clamp(n, 0, 4) : 4;
+                var routes = sources.SelectMany(s => s.Values).Concat(federation.Routes)
+                    .Where(r => r.Via.Length <= hops).GroupBy(r => r.Id, StringComparer.OrdinalIgnoreCase)
+                    .ToDictionary(g => g.Key, g => g.OrderBy(r => r.Via.Length).DistinctBy(r => (r.Host, r.Port, r.Name)).ToArray(),
+                        StringComparer.OrdinalIgnoreCase);
                 if (bridge && context.Request.IsWebSocketRequest && context.Request.Url?.AbsolutePath == "/connect")
                 {
                     sessions.RemoveAll(t => t.IsCompleted);
@@ -83,9 +77,9 @@ internal static partial class TunnelDaemon
                     else if (context.Request.Headers["Origin"] != null || context.Request.Headers["Host"] != new Uri(prefix).Authority)
                         context.Response.StatusCode = 403;
                     else if (Resolve(context.Request.QueryString["udid"], context.Request.QueryString["address"],
-                        context.Request.QueryString["port"], routes) is { } target)
+                        context.Request.QueryString["port"], routes, context.Request.QueryString["rsd-port"], context.Request.QueryString["interface"]) is { } target)
                     {
-                        sessions.Add(BridgeAsync(context, target.Route, target.Port, lifetime.Token));
+                        sessions.Add(BridgeAsync(context, target.Route, target.Port, hops, lifetime.Token));
                         continue;
                     }
                     else context.Response.StatusCode = 404;
@@ -94,17 +88,9 @@ internal static partial class TunnelDaemon
                 }
                 try
                 {
-                    if (context.Request.HttpMethod != "GET") context.Response.StatusCode = 405;
-                    else if (context.Request.Url?.AbsolutePath != "/") context.Response.StatusCode = 404;
-                    else
-                    {
-                        byte[] json = JsonSerializer.SerializeToUtf8Bytes(routes.ToDictionary(p => p.Key, p => p.Value.Select(r => r.Listing)));
-                        context.Response.ContentType = "application/json";
-                        context.Response.ContentLength64 = json.Length;
-                        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
-                        timeout.CancelAfter(TimeSpan.FromSeconds(5));
-                        await context.Response.OutputStream.WriteAsync(json, timeout.Token);
-                    }
+                    using var timeout = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+                    timeout.CancelAfter(TimeSpan.FromSeconds(5));
+                    await HandleAsync(context, routes, new Uri(prefix), federation, hops, lifetime.Token, timeout.Token);
                 }
                 catch (Exception e) when (e is HttpListenerException or IOException || e is OperationCanceledException && !lifetime.IsCancellationRequested) { }
                 finally { context.Response.Close(); }
@@ -120,26 +106,25 @@ internal static partial class TunnelDaemon
     }
 
     internal static (Route Route, ushort Port)? Resolve(string? id, string? address, string? port,
-        IReadOnlyDictionary<string, Route[]> routes)
+        IReadOnlyDictionary<string, Route[]> routes, string? rsdPort = null, string? name = null)
     {
         if (string.IsNullOrEmpty(id) || !routes.TryGetValue(id, out var paths)) return null;
-        foreach (var route in paths)
-        {
-            if (address != null && address != route.Host) continue;
-            if (ushort.TryParse(port ?? route.Port.ToString(), out var number) && number != 0)
-                return (route, number);
-        }
-        return null;
+        var matches = paths.Where(r => (address == null || address == r.Host) &&
+            (rsdPort == null || rsdPort == r.Port.ToString()) && (name == null || name == r.Name)).ToArray();
+        if (matches.Length == 0) return null;
+        var route = matches.FirstOrDefault(r => r.Port.ToString() == port) ?? matches[0];
+        return ushort.TryParse(port ?? route.Port.ToString(), out var number) && number != 0 ? (route, number) : null;
     }
 
-    private static async Task BridgeAsync(HttpListenerContext context, Route route, ushort port, CancellationToken token)
+    private static async Task BridgeAsync(HttpListenerContext context, Route route, ushort port, int hops, CancellationToken token)
     {
         try
         {
             using var socket = (await context.AcceptWebSocketAsync(null)).WebSocket;
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
             stop.CancelAfter(TimeSpan.FromSeconds(10));
-            await using var device = await route.Open(port, stop.Token);
+            await using var device = route.Forward == null ? await route.Open(port, stop.Token)
+                : await route.Forward(port, hops - 1, stop.Token);
             stop.CancelAfter(Timeout.Infinite);
             await RelayAsync(socket, device, stop.Token);
         }
@@ -174,39 +159,6 @@ internal static partial class TunnelDaemon
             stop.Cancel();
             try { await Task.WhenAll(read, write); }
             catch (Exception ex) when (ex is OperationCanceledException or WebSocketException or IOException) { }
-        }
-    }
-
-    private static async Task MonitorWifiAsync(string udid, Directory listings, CancellationToken token, bool quic, byte[]? pin, int idleMilliseconds)
-    {
-        var browser = new BonjourClient();
-        string? lastError = null, pinned = null;
-        while (true)
-        {
-            try
-            {
-                var endpoints = await browser.FindPairedRemoteDevicesAsync(token: token);
-                var device = WirelessTunnel.Select(endpoints, udid);
-                if (pinned != null && device.Identifier != pinned)
-                    throw new InvalidDataException("The paired device identifier changed during reconnect.");
-                pinned = device.Identifier;
-                string serial = string.IsNullOrEmpty(device.SavedUdid) ? device.Identifier : device.SavedUdid;
-                try
-                {
-                    await WirelessTunnel.RunAsync(device, (name, p) =>
-                    {
-                        listings[serial] = Local(serial, name, p);
-                        lastError = null;
-                    }, token, quic, pin, idleMilliseconds);
-                }
-                finally { listings.TryRemove(serial, out _); }
-            }
-            catch (Exception e) when (e is IOException or SocketException or TimeoutException)
-            {
-                if (lastError != e.Message) Console.Error.WriteLine(e.Message);
-                lastError = e.Message;
-            }
-            await Task.Delay(5000, token);
         }
     }
 

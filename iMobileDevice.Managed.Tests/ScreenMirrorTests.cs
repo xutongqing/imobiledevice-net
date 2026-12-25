@@ -227,6 +227,11 @@ public sealed class ScreenMirrorTests
             Assert.Contains("MediaRecorder", page);
             Assert.DoesNotContain("__CONTROL__", page);
             Assert.DoesNotContain("__COMPENSATE__", page);
+            Assert.DoesNotContain("__HEVC__", page);
+            Assert.Contains("VideoDecoder.isConfigSupported", page);
+            using var disabledHevc = await http.GetAsync("stream.hevc", ct);
+            Assert.Equal(HttpStatusCode.NotFound, disabledHevc.StatusCode);
+            Assert.Equal(0, captures);
             using var response = await http.GetAsync("stream.mjpg", HttpCompletionOption.ResponseHeadersRead, ct);
             Assert.True(response.Headers.CacheControl?.NoStore);
             Assert.Equal("multipart/x-mixed-replace", response.Content.Headers.ContentType?.MediaType);

@@ -20,14 +20,30 @@ button:not(:disabled):hover{background:#414a50}
 <header><strong>Device display</strong><span id="state">View only</span><button disabled id="snapshot">Screenshot</button><button disabled id="record" aria-pressed="false">Record</button><button hidden id="audio">Enable sound</button><button id="full">Full screen</button></header>
 <main><img id="screen" draggable="false" alt="Connecting to the device"></main>
 <script>
-const display=document.getElementById('screen'), state=document.getElementById('state');
+async function browserCodec(){
+  if(!__HEVC__||!window.isSecureContext||!window.VideoDecoder||!window.EncodedVideoChunk||
+     new URLSearchParams(location.search).get('video')==='mjpeg')return null;
+  for(const codec of ['hev1.1.6.L153.B0','hvc1.1.6.L153.B0','hev1.1.6.L120.B0']){
+    try{
+      const config={codec,optimizeForLatency:true};
+      if((await VideoDecoder.isConfigSupported(config)).supported)return config;
+    }catch{}
+  }
+  return null;
+}
+async function show(config){
+const image=document.getElementById('screen'), state=document.getElementById('state');
+const display=config?document.createElement('canvas'):image;
+if(config){display.width=display.height=0;image.replaceWith(display)}
+const frameWidth=()=>config?display.width:image.naturalWidth;
+const frameHeight=()=>config?display.height:image.naturalHeight;
 // A moving CoreDevice stream may briefly pad a smaller picture with
 // uniform grey on the right and bottom. Require two matching edges with
 // the source aspect ratio before stretching. Keep the image as the input target.
 const compensate=__COMPENSATE__;
 let crop=1;
 function paint(ctx,x,y,w,h){
-  ctx.drawImage(display,0,0,Math.round(display.naturalWidth*crop),Math.round(display.naturalHeight*crop),x,y,w,h);
+  ctx.drawImage(display,0,0,Math.round(frameWidth()*crop),Math.round(frameHeight()*crop),x,y,w,h);
 }
 function activeRatio(pixels,size){
   const grey=pixels[pixels.length-4];
@@ -56,15 +72,15 @@ if(compensate){
   overlay.hidden=true;display.after(overlay);
   let last=0;
   function correct(now){
-    if(display.naturalWidth&&now-last>=100){
+    if(frameWidth()&&now-last>=100){
       probe.drawImage(display,0,0,96,96);
       crop=activeRatio(probe.getImageData(0,0,96,96).data,96);
       overlay.hidden=crop===1;
       last=now;
     }
     if(!overlay.hidden){
-      if(overlay.width!==display.naturalWidth||overlay.height!==display.naturalHeight){
-        overlay.width=display.naturalWidth;overlay.height=display.naturalHeight;
+      if(overlay.width!==frameWidth()||overlay.height!==frameHeight()){
+        overlay.width=frameWidth();overlay.height=frameHeight();
       }
       paint(output,0,0,overlay.width,overlay.height);
     }
@@ -73,7 +89,72 @@ if(compensate){
   requestAnimationFrame(correct);
 }
 const ticket="__TICKET__";
-display.src='/stream.mjpg'+(ticket?'?viewer='+ticket:'');
+const viewer=ticket?'?viewer='+ticket:'';
+async function playHevc(){
+  const surface=display.getContext('2d',{alpha:false});
+  const cancel=new AbortController();
+  let closed=false;
+  window.addEventListener('pagehide',()=>{closed=true;cancel.abort()},{once:true});
+  let first=setTimeout(()=>cancel.abort(),12000);
+  let decoder;
+  try{
+    decoder=new VideoDecoder({
+      output:frame=>{
+        try{
+          clearTimeout(first);
+          if(display.width!==frame.displayWidth||display.height!==frame.displayHeight){
+            display.width=frame.displayWidth;display.height=frame.displayHeight;
+          }
+          surface.drawImage(frame,0,0);
+        }finally{frame.close()}
+      },
+      error:()=>cancel.abort()
+    });
+    decoder.configure(config);
+    const response=await fetch('/stream.hevc'+viewer,{signal:cancel.signal,cache:'no-store'});
+    if(!response.ok)throw Error('Video stream unavailable');
+    const reader=response.body.getReader();
+    let bytes=new Uint8Array(),offset=0;
+    async function read(count){
+      const data=new Uint8Array(count);
+      for(let used=0;used<count;){
+        if(offset===bytes.length){
+          const {value,done}=await reader.read();
+          if(done)throw Error('Video stream ended');
+          bytes=value;offset=0;
+        }
+        const n=Math.min(bytes.length-offset,count-used);
+        data.set(bytes.subarray(offset,offset+n),used);offset+=n;used+=n;
+      }
+      return data;
+    }
+    let last=null,ticks=0;
+    for(;;){
+      const h=new DataView((await read(9)).buffer);
+      const length=h.getUint32(0),stamp=h.getUint32(4),key=h.getUint8(8);
+      if(!length||length>33554432||key>1)throw Error('Invalid video chunk');
+      const data=await read(length);
+      if(last===null&&!key)continue;
+      if(last!==null)ticks+=((stamp-last)>>>0);
+      last=stamp;
+      while(decoder.decodeQueueSize>5&&!cancel.signal.aborted)
+        await new Promise(resolve=>setTimeout(resolve,5));
+      if(cancel.signal.aborted)break;
+      decoder.decode(new EncodedVideoChunk({type:key?'key':'delta',timestamp:Math.round(ticks*1000/90),data}));
+    }
+  }finally{
+    clearTimeout(first);cancel.abort();
+    if(decoder&&decoder.state!=='closed')decoder.close();
+    if(!closed){
+      finish();
+      state.textContent='Switching to MJPEG…';
+      const retry=new URL(location.href);retry.searchParams.set('video','mjpeg');
+      setTimeout(()=>location.replace(retry),1000);
+    }
+  }
+}
+if(config)playHevc().catch(e=>console.warn(e));
+else display.src='/stream.mjpg'+viewer;
 document.getElementById('full').onclick=()=>display.requestFullscreen?.();
 const snapshot=document.getElementById('snapshot'), record=document.getElementById('record');
 let recorder=null, timer=0, video=null;
@@ -87,16 +168,16 @@ function save(blob,extension){
 }
 function canvas(){
   const c=document.createElement('canvas');
-  c.width=display.naturalWidth;c.height=display.naturalHeight;
+  c.width=frameWidth();c.height=frameHeight();
   paint(c.getContext('2d'),0,0,c.width,c.height);
   return c;
 }
 const canRecord=!!(window.MediaRecorder&&HTMLCanvasElement.prototype.captureStream);
 if(!canRecord) record.title='Recording is unavailable in this browser';
 const ready=setInterval(()=>{
-  if(!display.naturalWidth)return;
+  if(!frameWidth())return;
   clearInterval(ready);snapshot.disabled=false;record.disabled=!canRecord;
-  if(!__CONTROL__)state.textContent=display.naturalWidth+' × '+display.naturalHeight+' · View only';
+  if(!__CONTROL__)state.textContent=frameWidth()+' × '+frameHeight()+(config?' · HEVC':'')+' · View only';
 },200);
 snapshot.onclick=()=>canvas().toBlob(blob=>save(blob,'png'),'image/png');
 function finish(){
@@ -131,9 +212,9 @@ record.onclick=()=>{
     timer=setInterval(()=>{
       const seconds=Math.floor((performance.now()-start)/1000);
       if(seconds>=900){finish();return}
-      if(!display.naturalWidth)return;
-      const ratio=Math.min(c.width/display.naturalWidth,c.height/display.naturalHeight);
-      const w=display.naturalWidth*ratio,h=display.naturalHeight*ratio;
+      if(!frameWidth())return;
+      const ratio=Math.min(c.width/frameWidth(),c.height/frameHeight());
+      const w=frameWidth()*ratio,h=frameHeight()*ratio;
       ctx.fillRect(0,0,c.width,c.height);
       paint(ctx,(c.width-w)/2,(c.height-h)/2,w,h);
       record.textContent='Stop '+seconds+'s';
@@ -208,13 +289,13 @@ if(__CONTROL__&&ticket){
   }
   function point(e){
     const r=display.getBoundingClientRect();
-    const scale=Math.min(r.width/display.naturalWidth,r.height/display.naturalHeight);
-    const w=display.naturalWidth*scale,h=display.naturalHeight*scale;
+    const scale=Math.min(r.width/frameWidth(),r.height/frameHeight());
+    const w=frameWidth()*scale,h=frameHeight()*scale;
     const norm=n=>Math.round(Math.min(1,Math.max(0,n))*65535);
     return {x:norm((e.clientX-r.left-(r.width-w)/2)/w),y:norm((e.clientY-r.top-(r.height-h)/2)/h)};
   }
   display.onpointerdown=e=>{
-    if(pointer!==null||e.button!==0||!display.naturalWidth) return;
+    if(pointer!==null||e.button!==0||!frameWidth()) return;
     pointer=e.pointerId;display.setPointerCapture(pointer);
     last=point(e);send({...last,down:true});
   };
@@ -229,5 +310,7 @@ if(__CONTROL__&&ticket){
     }
   };
 }
+}
+browserCodec().then(show);
 </script>
 </html>

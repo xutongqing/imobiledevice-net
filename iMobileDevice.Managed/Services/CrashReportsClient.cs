@@ -124,7 +124,10 @@ public sealed partial class CrashReportsClient : IAsyncDisposable
     internal static bool IsCrashReportFile(string path) =>
         path.EndsWith(".ips", StringComparison.OrdinalIgnoreCase)
         || path.EndsWith(".crash", StringComparison.OrdinalIgnoreCase)
-        || path.EndsWith(".ips.synced", StringComparison.OrdinalIgnoreCase);
+        || path.EndsWith(".ips.synced", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".panic", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".spindump", StringComparison.OrdinalIgnoreCase)
+        || path.EndsWith(".stackshot", StringComparison.OrdinalIgnoreCase);
 
     public async Task ClearAsync(CancellationToken cancellationToken = default)
     {

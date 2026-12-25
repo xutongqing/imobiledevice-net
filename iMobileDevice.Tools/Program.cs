@@ -18,21 +18,34 @@ using iMobileDevice.Managed.Usbmuxd;
 
 namespace iMobileDevice.Tools;
 
-internal static class Program
+internal static partial class Program
 {
+    internal static void CheckIdentity(string? expected, string? actual)
+    {
+        if (string.IsNullOrWhiteSpace(actual) || expected != null &&
+            !string.Equals(UsbmuxdClient.NormalizeUdid(expected), UsbmuxdClient.NormalizeUdid(actual), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("The connection did not confirm the device UDID.");
+    }
+
     internal static void Json(object? value) => Console.WriteLine(JsonSerializer.Serialize(value));
 
     public static async Task<int> Main(string[] argv)
     {
         if (argv.Length == 0 || argv.Contains("--help") || argv.Contains("-h"))
         {
-            Console.WriteLine("imobiledevice COMMAND [--udid UDID]\n  Use --rsd HOST PORT or --tunnel UDID[:PORT] / UDID@HOST[:PORT] for an existing tunnel. Repeat --only, --only-regex, --filter or --key to combine them.");
+            Console.WriteLine("imobiledevice [--reconnect] COMMAND [--udid UDID]\n  Device transports: --userspace, --native, --remotepairing, --remotepairing-host HOST[:PORT], --mobdev2, --mobdev2-host HOST\n  Use --rsd HOST PORT or --tunnel UDID[:PORT] / UDID@HOST[:PORT] for an existing tunnel. Repeat --only, --only-regex, --filter or --key to combine them.");
             foreach (var (name, spec) in Arguments.Commands) Console.WriteLine($"  {name} {spec}".TrimEnd());
             return 0;
         }
         using var stop = new CancellationTokenSource();
         Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
-        try { return await RunAsync(new Arguments(argv), stop.Token); }
+        try
+        {
+            if (argv[0] != "--reconnect") return await RunAsync(new Arguments(argv), stop.Token);
+            var args = new Arguments(argv[1..]);
+            args.EnableReconnect();
+            return await SubscribeAsync(args, RunAsync, stop.Token);
+        }
         catch (OperationCanceledException) when (stop.IsCancellationRequested) { return 130; }
         catch (Exception ex) { Console.Error.WriteLine(ex.Message); return 1; }
     }
@@ -43,6 +56,8 @@ internal static class Program
         if ((args.Value("--usbmux-address") ?? args.Value("--usbmux")) is { } address) Environment.SetEnvironmentVariable("USBMUXD_SOCKET_ADDRESS",
             !Path.IsPathRooted(address) && !address.StartsWith("UNIX:", StringComparison.OrdinalIgnoreCase) &&
             !address.StartsWith("TCP:", StringComparison.OrdinalIgnoreCase) && address.Contains(':') ? "TCP:" + address : address);
+        if (args.CommonTransport && Arguments.Transports.Any(args.Has))
+            return await SelectedTransportAsync(args, token);
         if (args.Value("--tunnel") is { } selector)
         {
             var (daemon, id) = TunnelDaemonClient.FromSelector(selector);
@@ -158,9 +173,7 @@ internal static class Program
             var parts = endpoint.Split(',');
             if (parts.Length != 2) throw new ArgumentException("Expected --rsd HOST PORT.");
             await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(parts[0], ushort.Parse(parts[1]), token);
-            if (UsbmuxdClient.NormalizeUdid(args.Value("--udid")) is { } expected &&
-                !string.Equals(expected, UsbmuxdClient.NormalizeUdid(rsd.UniqueDeviceId), StringComparison.OrdinalIgnoreCase))
-                throw new InvalidDataException("RSD did not confirm the requested device UDID.");
+            CheckIdentity(args.Value("--udid"), rsd.UniqueDeviceId);
             await RemoteAsync(args, rsd, token);
             return 0;
         }
@@ -196,9 +209,21 @@ internal static class Program
             await ServeDisplayAsync(args, mux, token);
             return 0;
         }
-        var device = DeviceSelection.RequiresUniqueTarget(args)
-            ? DeviceSelection.ForDataChange(args, await mux.ListDevicesAsync(token))
-            : await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
+        UsbmuxdDeviceInfo device;
+        try
+        {
+            device = args.Reconnecting || DeviceSelection.RequiresUniqueTarget(args)
+                ? DeviceSelection.ForDataChange(args, await mux.ListDevicesAsync(token))
+                : await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: token) ?? throw new IOException("No matching device.");
+        }
+        catch (Exception e) when (e is IOException or System.Net.Sockets.SocketException or UsbmuxdException &&
+            CanDiscoverRemote(args))
+        {
+            // No command has been issued. Keep the requested UDID on all fallback routes.
+            await RunWithoutMuxAsync(args, token);
+            return 0;
+        }
+        args.Pin(device.SerialNumber);
         if (command.StartsWith("developer wda ") || command == "developer dvt xcuitest") { await WdaCommands.RunAsync(args, mux, device, token); return 0; }
         if (command == "lockdown save-pair-record")
         {
@@ -221,6 +246,13 @@ internal static class Program
         await using var lockdown = command.StartsWith("backup2 ", StringComparison.Ordinal)
             ? await DeviceSelection.ConnectBackupTargetAsync(mux, device, token)
             : await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown pair" or "lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
+        return await DispatchLockdownAsync(args, lockdown, mux, token);
+    }
+
+    private static async Task<int> DispatchLockdownAsync(Arguments args, LockdownClient lockdown, UsbmuxdClient mux, CancellationToken token)
+    {
+        string command = args.Command;
+        var device = lockdown.Device;
         switch (command)
         {
             case "lockdown pair":
@@ -384,9 +416,7 @@ internal static class Program
                 var symbolOs = await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: token);
                 if (Version.Parse(symbolOs ?? "1.0").Major >= 17)
                 {
-                    await using var symbolTunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token));
-                    await using var symbolRsd = await RemoteServiceDiscoveryClient.ConnectAsync(symbolTunnel, token);
-                    await RemoteAsync(args, symbolRsd, token);
+                    await RunViaProxyAsync(args, lockdown, token);
                 }
                 else
                 {
@@ -433,6 +463,12 @@ internal static class Program
                     await ServiceShell.RunAsync(instruments, token);
                 break;
             case var _ when command.StartsWith("developer "):
+                if (args.CommonTransport && Version.TryParse(await lockdown.GetStringValueAsync("ProductVersion", cancellationToken: token), out var ios)
+                    && ios.Major >= 17)
+                {
+                    await RunViaProxyAsync(args, lockdown, token);
+                    break;
+                }
                 await using (var dvt = await DvtClient.ConnectAsync(lockdown, token)) await DvtAsync(args, dvt, token, lockdown);
                 break;
             case var _ when command.StartsWith("backup2 "):
@@ -480,14 +516,30 @@ internal static class Program
 
     private static async Task RunViaProxyAsync(Arguments args, LockdownClient lockdown, CancellationToken token)
     {
-        await using var tunnel = new UserspaceTcpTunnel(await CoreDeviceProxyClient.ConnectAsync(lockdown, token));
-        await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tunnel, token);
-        await RemoteAsync(args, rsd, token);
+        await using var tunnel = await PreferredAsync(lockdown, token);
+        await RemoteAsync(args, tunnel.Rsd, token, lockdown);
     }
 
-    private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
+    private static async Task RemoteAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token,
+        LockdownClient? local = null)
     {
-        if (args.Command is "lockdown get" or "lockdown info")
+        args.Pin(rsd.UniqueDeviceId);
+        if (Arguments.RemoteLockdown.Contains(args.Command))
+        {
+            if (args.Has("--enable-post-restart") || args.Has("--reconnect"))
+                throw new ArgumentException("Post-restart waiting requires the original usbmux transport.");
+            await using var device = await LockdownClient.ConnectRemoteAsync(rsd, token);
+            if (DeviceSelection.RequiresUniqueTarget(args))
+            {
+                DeviceSelection.ForDataChange(args, [device.Device]);
+                string? id = await device.GetStringValueAsync("UniqueDeviceID", cancellationToken: token);
+                if (!rsd.Services.ContainsKey("com.apple.mobile.lockdown.remote.trusted") ||
+                    !string.Equals(UsbmuxdClient.NormalizeUdid(id), UsbmuxdClient.NormalizeUdid(rsd.UniqueDeviceId), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Trusted remote Lockdown did not confirm the target.");
+            }
+            await DispatchLockdownAsync(args, device, new UsbmuxdClient(), token);
+        }
+        else if (args.Command is "lockdown get" or "lockdown info")
         {
             const string trusted = "com.apple.mobile.lockdown.remote.trusted";
             string service = rsd.Services.ContainsKey(trusted) ? trusted : "com.apple.mobile.lockdown.remote.untrusted";
@@ -601,7 +653,7 @@ internal static class Program
             await using var dvt = args.Command == "developer shell"
                 ? await DvtClient.ConnectServiceAsync(rsd, args[0], token)
                 : await DvtClient.ConnectAsync(rsd, token);
-            await DvtAsync(args, dvt, token);
+            await DvtAsync(args, dvt, token, local);
         }
     }
 

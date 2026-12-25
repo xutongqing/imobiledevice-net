@@ -8,6 +8,8 @@ public enum MirrorDecoder { Auto, Av, VideoToolbox }
 public sealed record DisplayViewerOptions
 {
     public bool Https { get; init; }
+    /// <summary>Offer browser HEVC decoding for CoreDevice video. MJPEG remains available.</summary>
+    public bool BrowserHevc { get; init; } = true;
     public MirrorDecoder Decoder { get; init; }
     public DisplayStreamOptions Stream { get; init; } = new();
     public bool ReceiverControl { get; init; }

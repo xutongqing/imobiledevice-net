@@ -16,6 +16,7 @@
     <ProjectReference Include="../iMobileDevice.Managed.RemotePairing/iMobileDevice.Managed.RemotePairing.csproj" />
     <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Scripting" Version="4.11.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="8.0.34" />
+    <EmbeddedResource Include="Data/TunnelStatus.html" LogicalName="TunnelStatus.html" />
     <EmbeddedResource Include="Data/IosInterfaceTypes.txt" LogicalName="IosInterfaceTypes.txt" />
     <EmbeddedResource Include="Data/KdebugEvents.tsv.gz" LogicalName="KdebugEvents.tsv.gz" />
     <EmbeddedResource Include="Data/KdebugFields.tsv" LogicalName="KdebugFields.tsv" />

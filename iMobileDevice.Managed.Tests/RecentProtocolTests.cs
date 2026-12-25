@@ -124,9 +124,24 @@ public partial class CoreDeviceCommandTests
         Assert.Null(Accept(65535, false, 98,1,147,22));
         var frame = Accept(0, true, 98,1,83,23);
         Assert.Equal(new byte[] {0,0,0,1,64,1, 0,0,0,1,66,1, 0,0,0,1,68,1, 0,0,0,1,38,1,22,23}, frame);
+        Assert.True(frames.LastKey);
+        Assert.Equal(1u, frames.LastTimestamp);
         Assert.Null(Accept(2, true, 2,1,1));
         Assert.Null(Accept(3, true, 2,1,2));
         Assert.NotNull(Accept(4, true, 38,1,3));
+        Assert.True(frames.LastKey);
+        Assert.NotNull(Accept(5, true, 2,1,3));
+        Assert.False(frames.LastKey);
+    }
+
+    [Fact]
+    public async Task WebCodecsReceivesBoundedCompleteAccessUnitsWithRtpClocks()
+    {
+        using var output = new MemoryStream();
+        await DisplayVideo.WriteChunkAsync(output, new byte[] { 0, 0, 1, 38 }, 0x01020304, true, default);
+        await DisplayVideo.WriteChunkAsync(output, new byte[] { 0, 0, 1, 2 }, 0x0a0b0c0d, false, default);
+        Assert.Equal(new byte[] { 0,0,0,4, 1,2,3,4, 1, 0,0,1,38, 0,0,0,4, 10,11,12,13, 0, 0,0,1,2 }, output.ToArray());
+        await Assert.ThrowsAsync<InvalidDataException>(() => DisplayVideo.WriteChunkAsync(output, default, 1, true, default));
     }
 
     [Fact]

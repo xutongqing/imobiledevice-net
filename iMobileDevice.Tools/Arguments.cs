@@ -7,7 +7,7 @@ internal sealed class Arguments
     {
         ["developer core-device display start-video-stream"] = "OUTPUT --display-id=ID --duration=SECONDS --port=PORT --rsd=HOST,PORT",
         ["developer core-device display start-audio-stream"] = "OUTPUT --duration=SECONDS --port=PORT --rsd=HOST,PORT",
-        ["developer core-device display serve-web"] = "--https --ltrp --rtcp-fb --rctl --no-rctl --motion-idr --no-motion-idr --compensate --no-compensate --connection-type=TYPE --source=SOURCE --fps=FPS --low-latency --control --bind=ADDRESS --http-port=PORT --password=PASSWORD --display-id=ID --no-audio --rsd=HOST,PORT",
+        ["developer core-device display serve-web"] = "--mjpeg --https --ltrp --rtcp-fb --rctl --no-rctl --motion-idr --no-motion-idr --compensate --no-compensate --connection-type=TYPE --source=SOURCE --fps=FPS --low-latency --control --bind=ADDRESS --http-port=PORT --password=PASSWORD --display-id=ID --no-audio --rsd=HOST,PORT",
         ["developer core-device display serve-vnc"] = "--decoder=DECODER --ltrp --rtcp-fb --low-latency --share-clipboard --audio --control --bind=ADDRESS --port=PORT --password=PASSWORD --display-id=ID --rsd=HOST,PORT",
         ["developer dvt core-profile-session events"] = "[PATTERN] --bsc --dyld --class-filters=CLASS --subclass-filters=SUBCLASS --syscall=NAME --event=NAME --fs --net --proc --io --mem --signal --cred --sync --mach --xpc --dispatch --runloop",
         ["developer dvt core-profile-session live"] = "--count=N --bsc --class-filters=CLASS --subclass-filters=SUBCLASS --tid=TID --timestamp --no-timestamp --event-name --no-event-name --func-qual --no-func-qual --show-tid --no-show-tid --process-name --no-process-name --args --no-args --rsd=HOST,PORT",
@@ -213,7 +213,7 @@ internal sealed class Arguments
         ["developer core-device display get-media-stream-server-status"] = "--rsd=HOST,PORT",
         ["afc shell"] = "--tool=NAME", ["apps afc"] = "BUNDLE --documents --tool=NAME", ["crash shell"] = "--tool=NAME",
         ["backup2 backup"] = "DIRECTORY --check-space --progress --full --only=PRESET --only-regex=REGEX --patch-manifest --password=PASSWORD --password-stdin --unback",
-        ["backup2 restore"] = "DIRECTORY --source=UDID --password=PASSWORD --password-stdin --copy --system --no-reboot --no-settings --remove --skip-apps",
+        ["backup2 restore"] = "DIRECTORY --source=UDID --password=PASSWORD --password-stdin --copy --system --reboot --no-reboot --settings --no-settings --remove --skip-apps",
         ["backup2 list"] = "DIRECTORY --source=UDID --password=PASSWORD --password-stdin --offline",
         ["bonjour mobdev2"] = "--timeout=SECONDS --pair-records=PATH", ["bonjour remotepairing"] = "--timeout=SECONDS",
         ["bonjour remotepairing-manual-pairing"] = "--timeout=SECONDS",
@@ -244,11 +244,11 @@ internal sealed class Arguments
         ["backup2 info"] = "DIRECTORY --source=UDID --password=PASSWORD --password-stdin --offline",
         ["backup2 unback"] = "DIRECTORY --source=UDID --password=PASSWORD --password-stdin --offline",
         ["backup2 extract"] = "DOMAIN PATH DIRECTORY --output=FILE --source=UDID --password=PASSWORD --password-stdin --offline",
-        ["backup2 encryption"] = "[on|off] [PASSWORD]",
-        ["backup2 change-password"] = "OLD_PASSWORD NEW_PASSWORD",
+        ["backup2 encryption"] = "[on|off] [PASSWORD] --backup-directory=DIR",
+        ["backup2 change-password"] = "OLD_PASSWORD NEW_PASSWORD --backup-directory=DIR",
         ["crash clear"] = "[REMOTE] --flush --match=REGEX",
-        ["crash parse"] = "REMOTE --symbols=DIR --process=NAME_OR_PID --running --all --kernelcache=FILE --kernel-signatures=DIR --symbol-server=URL",
-        ["crash parse-latest"] = "[REMOTE] --symbols=DIR --process=NAME_OR_PID --running --all --kernelcache=FILE --kernel-signatures=DIR --symbol-server=URL --match=REGEX --match-insensitive=REGEX --count=N",
+        ["crash parse"] = "REMOTE --raw --symbols=DIR --process=NAME_OR_PID --running --all --kernelcache=FILE --kernel-signatures=DIR --symbol-server=URL",
+        ["crash parse-latest"] = "[REMOTE] --raw --symbols=DIR --process=NAME_OR_PID --running --all --kernelcache=FILE --kernel-signatures=DIR --symbol-server=URL --match=REGEX --match-insensitive=REGEX --count=N",
         ["crash pull"] = "OUT [REMOTE] --match=REGEX --ignore-errors --erase",
         ["crash ls"] = "[REMOTE] --depth=N",
         ["crash flush"] = "",
@@ -304,6 +304,43 @@ internal sealed class Arguments
         ["version"] = "",
     };
 
+    // These commands use the same service handlers over Lockdown or an RSD shim.
+    internal static readonly HashSet<string> RemoteLockdown = Commands.Where(pair =>
+        !pair.Value.Contains("--rsd=") &&
+        (pair.Key.Split(' ')[0] is "activation" or "amfi" or "afc" or "apps" or "backup2" or "crash" or "diagnostics"
+            or "lockdown" or "power-assertion" or "profile" or "provision" or "processes" or "springboard" or "syslog" or "companion"
+            || pair.Key.StartsWith("developer simulate-location ", StringComparison.Ordinal)) &&
+        pair.Key is not ("lockdown recovery" or "lockdown unpair" or "lockdown pair" or "lockdown pair-wireless"
+            or "lockdown pair-supervised" or "lockdown save-pair-record" or "profile create-keybag"))
+        .Select(pair => pair.Key).ToHashSet(StringComparer.Ordinal);
+
+    static Arguments()
+    {
+        foreach (var command in RemoteLockdown) Commands[command] = (Commands[command] + " --rsd=HOST,PORT").TrimStart();
+    }
+
+    internal static readonly string[] Transports = ["--userspace", "--native", "--remotepairing", "--remotepairing-host", "--mobdev2", "--mobdev2-host"];
+    internal bool CommonTransport => Commands[Command].Contains("--rsd=") && Command != "remote start-tunnel";
+    internal bool Reconnecting { get; private set; }
+    internal bool AppendOutput { get; set; }
+
+    internal void EnableReconnect()
+    {
+        if (Command is not ("syslog live" or "syslog live-old" or "syslog sandbox" or "crash watch" or
+            "diagnostics battery monitor" or "notification observe" or "notification observe-all")
+            && !Command.StartsWith("developer core-device monitor-", StringComparison.Ordinal))
+            throw new ArgumentException("Global --reconnect requires a read-only subscription. For one restart use diagnostics restart --reconnect.");
+        if (Values("--udid").Length > 1) throw new ArgumentException("Specify at most one --udid.");
+        Reconnecting = true;
+    }
+
+    internal void Pin(string? id)
+    {
+        if (!Reconnecting) return;
+        Program.CheckIdentity(Value("--udid"), id);
+        options["--udid"] = [id!];
+    }
+
     internal string Command { get; }
     private readonly List<string> positional = [];
     private readonly Dictionary<string,List<string>> options = new();
@@ -323,6 +360,12 @@ internal sealed class Arguments
         var spec = Commands[Command].Split(' ', StringSplitOptions.RemoveEmptyEntries);
         var allowed = spec.Where(s => s.StartsWith("--")).Append("--udid=UDID").ToDictionary(s => s.Split('=')[0]);
         if (allowed.ContainsKey("--rsd")) allowed.Add("--tunnel", "--tunnel=SELECTOR");
+        if (CommonTransport)
+        {
+            foreach (var name in Transports) allowed[name] = name.EndsWith("-host") ? name + "=HOST" : name;
+            allowed["--usbmux"] = "--usbmux=ENDPOINT";
+            allowed["--usbmux-address"] = "--usbmux-address=ENDPOINT";
+        }
         bool literal = false;
         for (int i = Command.Split(' ').Length; i < args.Length; i++)
         {
@@ -338,7 +381,8 @@ internal sealed class Arguments
                 "-p" when Command == "remote tunneld" => "--protocol",
                 "-m" when Command is "crash parse-latest" or "crash pull" or "crash clear" or "syslog live" || Command.EndsWith(" parse-live") => "--match",
                 "-v" when Command.EndsWith(" parse-live") => "--invert-match",
-                "-mi" when Command.EndsWith(" parse-live") => "--match-insensitive",
+                "-n" when Command == "crash parse-latest" => "--count",
+                "-mi" when Command == "crash parse-latest" || Command.EndsWith(" parse-live") => "--match-insensitive",
                 "-vi" when Command.EndsWith(" parse-live") => "--invert-match-insensitive",
                 "-r" when Command.EndsWith(" parse-live") => "--regex",
                 "-ri" when Command.EndsWith(" parse-live") => "--insensitive-regex",
@@ -347,6 +391,7 @@ internal sealed class Arguments
                 "-p" when Command == "remote start-tunnel" => "--protocol",
                 "-i" when Command == "pcap" => "--interface",
                 "-c" when Command == "developer debugserver lldb" => "--command",
+                "-b" when Command is "backup2 encryption" or "backup2 change-password" => "--backup-directory",
                 "-b" when Command == "developer debugserver lldb" => "--break",
                 "-c" when Command == "pcap" || Command.StartsWith("developer dvt core-profile-session ") => "--count",
                 "-f" when Command == "btlogger" => "--format",
@@ -393,11 +438,19 @@ internal sealed class Arguments
             if (key == "--rsd" && !v.Contains(',')) v += "," + (++i < args.Length ? args[i] : throw new ArgumentException("Expected --rsd HOST PORT."));
             list.Add(v);
         }
+        if (CommonTransport && Transports.Any(Has) &&
+            (Transports.Count(Has) > 1 || Transports.Any(k => Values(k).Length > 1) ||
+            Has("--rsd") || Has("--tunnel") || Has("--offline") || Has("--connection-type") || Values("--udid").Length > 1))
+            throw new ArgumentException("Select one device transport and at most one --udid.");
+        if (Has("--backup-directory") && (Values("--backup-directory").Length != 1 || string.IsNullOrWhiteSpace(Value("--backup-directory"))))
+            throw new ArgumentException("Expected a single --backup-directory.");
         if (Has("--max-idle-timeout") && (Has("--native") || !string.Equals(Value("--protocol"), "quic", StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("--max-idle-timeout requires --protocol quic.");
         if (Has("--tunnel") && (Has("--rsd") || Has("--native") || Has("--connection-type") ||
             Values("--tunnel").Length != 1 || Values("--udid").Length > 1))
             throw new ArgumentException("Specify a single --tunnel without --native, --rsd or --connection-type.");
+        if ((Has("--rsd") || Has("--tunnel")) && (Has("--offline") || Values("--udid").Length > 1 || Values("--rsd").Length > 1))
+            throw new ArgumentException("Choose a single online device and transport.");
         var parameters = spec.Where(s => !s.StartsWith("--")).ToArray();
         if (positional.Count < parameters.Count(p => !p.StartsWith('[')) || (positional.Count > parameters.Length && parameters.LastOrDefault()?.TrimEnd(']').EndsWith("...", StringComparison.Ordinal) != true))
             throw new ArgumentException($"Usage: {Command} {Commands[Command]}");

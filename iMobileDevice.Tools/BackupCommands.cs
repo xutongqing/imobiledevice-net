@@ -96,14 +96,14 @@ internal static class BackupCommands
             case "backup2 change-password":
                 ArgumentException.ThrowIfNullOrEmpty(args[0]);
                 ArgumentException.ThrowIfNullOrEmpty(args[1]);
-                await client.ChangePasswordAsync(args[0], args[1], token);
+                await client.ChangePasswordAsync(args[0], args[1], args.Value("--backup-directory"), token);
                 return;
             case "backup2 encryption":
                 bool current = await client.GetWillEncryptAsync(token);
                 if (args.Optional == null) { Console.WriteLine(current ? "on" : "off"); return; }
                 bool enable = DeviceCommands.OnOff(args[0]);
                 if (args.Positionals.Count != 2 || string.IsNullOrEmpty(args[1])) throw new ArgumentException("Expected on|off PASSWORD.");
-                if (current != enable) await client.ChangePasswordAsync(enable ? null : args[1], enable ? args[1] : null, token);
+                if (current != enable) await client.ChangePasswordAsync(enable ? null : args[1], enable ? args[1] : null, args.Value("--backup-directory"), token);
                 return;
             case "backup2 extract":
                 await ExtractToFileAsync(args, Path.Combine(args[2], Path.GetFileName(args[1])),
@@ -115,7 +115,7 @@ internal static class BackupCommands
             await client.RestoreAsync(args[0], new BackupRestoreOptions
             {
                 Password = password, SourceIdentifier = source, Copy = args.Has("--copy"), UseSourceInPlace = !args.Has("--copy"), RestoreSystemFiles = args.Has("--system"),
-                Reboot = !args.Has("--no-reboot"), PreserveSettings = !args.Has("--no-settings"),
+                Reboot = args.Toggle("--reboot", true), PreserveSettings = args.Toggle("--settings", true),
                 RemoveItemsNotRestored = args.Has("--remove"), ReinstallApplications = !args.Has("--skip-apps"),
             }, cancellationToken: token);
             return;

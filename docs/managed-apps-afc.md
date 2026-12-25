@@ -20,6 +20,12 @@ var download = await files.PullAsync(upload.DestinationPath, localOutputDirector
 
 目录上传和下载都会在目标目录下创建源目录的同名子目录，实际落点见 `DestinationPath`。单个文件可传入明确的目标文件名。媒体目录可通过 `AfcClient.ConnectAsync(device, token)` 获取，使用相同的传输 API。需要包含起始目录时给列举 API 传入 `AfcListOptions.IncludeRoot = true`。下载默认遇错终止，设置 `AfcPullOptions.IgnoreErrors = true` 可继续处理其他文件，逐项结果见 `Failures` 和 `CompletedFiles`。
 
+## 句柄和链接
+
+AFC 已打开的句柄可以传给 `TruncateAsync(ulong handle, long size)` 和 `LockFileAsync(handle, AfcFileLock.Exclusive)`。同样支持 `Shared` 和 `Unlock`。锁操作为非阻塞模式。使用 `finally` 解锁并关闭句柄。
+
+`CreateHardLinkAsync(target, link)` 和文件交互命令 `hardlink TARGET LINK` 会请求设备创建硬链接。设备可以拒绝此操作。iOS 18.7.12 的媒体目录测试返回 `OpNotSupported (15)`，客户端保留该状态，不会创建副本或符号链接。
+
 ## Windows USB 验收
 
 2026-11-27 在 Windows、`iPhone17,1`、iOS 27.3 上执行。集成提交 `8a5e210` 的 79 项无硬件回归均通过。下载 Actions 制品并核对 SHA-256 后，从隔离包源还原只引用 `iMobileDevice.Managed.0.1.0-ci.23.1` 的 .NET 8 程序，复跑下表中的真机操作。应用查询与同设备的 pymobiledevice3 11.57.0 对照，逐组比较完整 Bundle ID 集合。[Actions #23](https://github.com/xutongqing/imobiledevice-net/actions/runs/45965104872) · [真机实测的 NuGet 制品](https://github.com/xutongqing/imobiledevice-net/actions/runs/45965104872/artifacts/15182712002)

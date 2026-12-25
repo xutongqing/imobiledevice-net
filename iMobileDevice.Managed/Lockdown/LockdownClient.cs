@@ -494,6 +494,12 @@ public sealed partial class LockdownClient : IAsyncDisposable
 
     internal async Task<Stream> OpenServiceAsync(string serviceName, bool withEscrowBag, bool handshakeOnly, CancellationToken cancellationToken)
     {
+        if (remote != null)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var name = RemoteServiceName(serviceName, remote.Services);
+            return await remote.OpenCheckedServiceAsync(name, cancellationToken, withEscrowBag ? remoteEscrow : null).ConfigureAwait(false);
+        }
         LockdownServiceDescriptor descriptor = await StartServiceAsync(serviceName, withEscrowBag, cancellationToken).ConfigureAwait(false);
         Stream serviceStream = networkHost is null
             ? await usbmuxd.ConnectAsync(device.DeviceId, descriptor.Port, cancellationToken).ConfigureAwait(false)

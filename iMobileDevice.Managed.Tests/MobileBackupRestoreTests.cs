@@ -183,6 +183,73 @@ public class MobileBackupRestoreTests
         finally { root.Delete(true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task PasswordChangeRequiresEncryptionAndUsesPrivateWorkDirectory(bool enabled)
+    {
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        var token = deadline.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var mux = new UsbmuxdClient(listener.LocalEndpoint);
+        var root = Directory.CreateTempSubdirectory();
+        var record = new PairRecord { HostId = "host", SystemBuid = "buid", HostPrivateKey = [], HostCertificate = [],
+            RootPrivateKey = [], RootCertificate = [], DeviceCertificate = [], EscrowBag = [12] };
+
+        async Task Client()
+        {
+            await using var ld = await LockdownClient.ConnectAsync(mux, new(1, "target", 1, UsbmuxdConnectionType.Usb), pairRecord: record, cancellationToken: token);
+            var backup = new MobileBackupClient(ld);
+            var operation = backup.ChangePasswordAsync("old", "new", root.FullName, token);
+            if (enabled) await operation;
+            else await Assert.ThrowsAsync<InvalidOperationException>(() => operation);
+        }
+        async Task Device()
+        {
+            using var control = await AcceptMuxAsync(listener, token);
+            var ld = new BackupWire(control.GetStream());
+            async Task<PlistDictionary> Reply(string command, PlistDictionary response)
+            {
+                var request = (await ld.ReceiveAsync(token)).AsDictionary();
+                Assert.Equal(command, request.GetString("Request"));
+                await ld.SendAsync(response, token);
+                return request;
+            }
+            await Reply("QueryType", new() { ["Type"] = "com.apple.mobile.lockdown" });
+            await Reply("StartSession", new() { ["SessionID"] = "session" });
+            var get = await Reply("GetValue", new() { ["Value"] = enabled });
+            Assert.Equal("WillEncrypt",get.GetString("Key"));
+            if (!enabled)
+            {
+                await Reply("StopSession",new());
+                Assert.Empty(root.GetFileSystemInfos());
+                return;
+            }
+            var service = await Reply("StartService", new() { ["Port"] = 1001 });
+            Assert.Equal(MobileBackupClient.ServiceName, service.GetString("Service"));
+            using (var socket = await AcceptMuxAsync(listener, token))
+            {
+                var link = new BackupWire(socket.GetStream());
+                await link.SendAsync(new PlistArray { "DLMessageVersionExchange", 400, 0 }, token);
+                Assert.Equal("DLVersionsOk", (await link.ReceiveAsync(token)).AsArray()[1].AsString());
+                await link.SendAsync(new PlistArray { "DLMessageDeviceReady" }, token);
+                Assert.Equal("Hello", (await link.ReceiveAsync(token)).AsArray()[1].AsDictionary().GetString("MessageName"));
+                await link.SendAsync(MobileBackupTests.Result(new() { ["ProtocolVersion"] = 2.1 }), token);
+                var request = (await link.ReceiveAsync(token)).AsArray()[1].AsDictionary();
+                Assert.Equal("ChangePassword", request.GetString("MessageName"));
+                Assert.Equal("old", request.GetString("OldPassword"));
+                Assert.Equal("new", request.GetString("NewPassword"));
+                Assert.True(Directory.Exists(Path.Combine(root.FullName, ".imobiledevice-managed", "target", "work")));
+                await link.SendAsync(MobileBackupTests.Result(new()), token);
+                Assert.Equal("DLMessageDisconnect", (await link.ReceiveAsync(token)).AsArray()[0].AsString());
+            }
+            await Reply("StopSession", new());
+        }
+        try { await Task.WhenAll(Device(), Client()).WaitAsync(token); }
+        finally { root.Delete(true); }
+    }
+
     [Fact]
     public async Task BackupPreflightFullAndIncrementalRetryPreserveTheLastGoodSnapshot()
     {

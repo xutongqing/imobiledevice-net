@@ -21,11 +21,10 @@ using Xunit;
 public class WirelessTunnelTests
 {
     [Fact]
-    public async Task WirelessDaemonRequiresExplicitTargetBeforeBinding()
+    public async Task WirelessDaemonCanDiscoverPairedPhonesWithoutExplicitTarget()
     {
         var args = new Arguments(["remote", "tunneld", "--connection-type", "wifi"]);
-        var error = await Assert.ThrowsAsync<ArgumentException>(() => TunnelDaemon.RunAsync(args, new(), default));
-        Assert.Contains("--udid", error.Message);
+        Assert.Equal((false, false, false, true, false), TunnelDaemon.Sources(args, "wifi"));
         var quic = new Arguments(["remote", "start-tunnel", "--connection-type", "wifi", "--protocol", "quic"]);
         Assert.Null(QuicPacketStream.ParseProtocol(quic, out var enabled));
         Assert.True(enabled);

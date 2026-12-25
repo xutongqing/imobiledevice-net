@@ -2,6 +2,7 @@ namespace iMobileDevice.Tools;
 
 using System.Security.Cryptography.X509Certificates;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using iMobileDevice.Managed.Dvt;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.Plist;
@@ -10,6 +11,47 @@ using static DeviceCommands;
 
 internal static class ServiceCommands
 {
+    internal static Func<string, string, bool> LogLabelFilter(Arguments args)
+    {
+        var subsystems = args.Values("--subsystem").Select(Glob).ToArray();
+        var categories = args.Values("--category").Select(Glob).ToArray();
+        return (subsystem, category) =>
+            (subsystems.Length == 0 && categories.Length == 0) ||
+            ((subsystems.Length == 0 || !string.IsNullOrEmpty(subsystem) && subsystems.Any(r => r.IsMatch(subsystem))) &&
+             (categories.Length == 0 || !string.IsNullOrEmpty(category) && categories.Any(r => r.IsMatch(category))));
+
+        static Regex Glob(string glob)
+        {
+            var pattern = new System.Text.StringBuilder(@"\A");
+            for (int i = 0; i < glob.Length; i++)
+            {
+                char c = glob[i];
+                if (c == '[' && i + 1 < glob.Length)
+                {
+                    int start = i + 1;
+                    bool negate = glob[start] == '!';
+                    if (negate) start++;
+                    int end = glob.IndexOf(']', Math.Min(start + 1, glob.Length));
+                    if (end > start)
+                    {
+                        pattern.Append(negate ? "[^" : "[");
+                        for (int j = start; j < end; j++)
+                        {
+                            if (glob[j] is '\\' or ']' or '^' or '[') pattern.Append('\\');
+                            pattern.Append(glob[j]);
+                        }
+                        pattern.Append(']');
+                        i = end;
+                        continue;
+                    }
+                }
+                pattern.Append(c switch { '*' => ".*", '?' => ".", _ => Regex.Escape(c.ToString()) });
+            }
+            return new Regex(pattern.Append(@"\z").ToString(), RegexOptions.IgnoreCase | RegexOptions.CultureInvariant |
+                RegexOptions.Singleline | RegexOptions.NonBacktracking);
+        }
+    }
+
     internal static async Task DiagnosticsAsync(Arguments a, LockdownClient device, CancellationToken token)
     {
         await using var diagnostics = await DiagnosticsRelayClient.ConnectAsync(device, token);
@@ -195,12 +237,12 @@ internal static class ServiceCommands
                 var symbols = symbolDirectory == null ? null : new TraceSymbols(symbolDirectory);
                 bool showOffset = a.Has("--image-offset") || a.Has("--symbolicate") || symbols != null;
                 var matches = TraceProfileCommands.LineFilter(a);
-                bool Excluded(string key, string value) => a.Has(key) && !a.Values(key).Contains(value);
-                await using (var file = (a.Optional ?? a.Value("--out")) is { } output ? new StreamWriter(output) { AutoFlush = true } : null)
+                var keepLabel = LogLabelFilter(a);
+                await using (var file = (a.Optional ?? a.Value("--out")) is { } output ? new StreamWriter(output, a.AppendOutput) { AutoFlush = true } : null)
                 await foreach (var e in trace.WatchSyslogAsync(options, token))
                 {
                     if (e.IsActivity && !activities) continue;
-                    if (Excluded("--process-name", e.ProcessName) || Excluded("--subsystem", e.Subsystem) || Excluded("--category", e.Category) ||
+                    if ((a.Has("--process-name") && !a.Values("--process-name").Contains(e.ProcessName)) || !keepLabel(e.Subsystem, e.Category) ||
                         (a.Has("--no-debug") && e.Level == OsTraceLogLevel.Debug) || (a.Has("--no-info") && e.Level == OsTraceLogLevel.Info)) continue;
                     var symbol = symbols?.ResolveLog(e.ImageUuid, e.ImageOffset);
                     string location = symbol is { } resolved ? $" {e.ImageName} {resolved.Name}+0x{resolved.Offset:x}"

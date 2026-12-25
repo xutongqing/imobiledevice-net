@@ -19,6 +19,31 @@ public static class DisplayVideo
         }
     }
 
+    // WebCodecs needs exactly one complete Annex B access unit per chunk.
+    // The header contains length, 90 kHz RTP timestamp (both big endian), key flag.
+    internal static async Task WriteBrowserAsync(CoreDeviceClient device, Stream output, long? displayId,
+        Guid session, CancellationToken token, DisplayViewerOptions? viewer)
+    {
+        using var frames = new Frames();
+        await foreach (var packet in device.MirrorPacketsAsync(true, displayId, session, token, viewer).ConfigureAwait(false))
+        {
+            if (frames.Accept(packet.Span) is not byte[] data) continue;
+            await WriteChunkAsync(output, data, frames.LastTimestamp, frames.LastKey, token).ConfigureAwait(false);
+        }
+    }
+
+    internal static async Task WriteChunkAsync(Stream output, ReadOnlyMemory<byte> data, uint timestamp, bool key, CancellationToken token)
+    {
+        if (data.Length is 0 or > 32 * 1024 * 1024) throw new InvalidDataException("Invalid HEVC access unit.");
+        byte[] header = new byte[9];
+        BinaryPrimitives.WriteInt32BigEndian(header, data.Length);
+        BinaryPrimitives.WriteUInt32BigEndian(header.AsSpan(4), timestamp);
+        header[8] = key ? (byte)1 : (byte)0;
+        await output.WriteAsync(header, token).ConfigureAwait(false);
+        await output.WriteAsync(data, token).ConfigureAwait(false);
+        await output.FlushAsync(token).ConfigureAwait(false);
+    }
+
     internal sealed class Frames : IDisposable
     {
         private const int MaxFrame = 32 * 1024 * 1024;
@@ -26,6 +51,8 @@ public static class DisplayVideo
         private static ReadOnlySpan<byte> Trailer => [4, 240, 10, 192, 0, 0, 3, 0, 0, 4, 236, 10, 176, 3];
         private readonly MemoryStream access = new(), fragment = new();
         private readonly byte[]?[] parameters = new byte[3][];
+        internal uint LastTimestamp { get; private set; }
+        internal bool LastKey { get; private set; }
         private ushort? lastSeq;
         private uint? timestamp, source;
         private bool corrupt, key, haveSlice, waitingForKey = true;
@@ -68,6 +95,7 @@ public static class DisplayVideo
                 else if (!waitingForKey) result = access.ToArray();
             }
             if (corrupt || fragment.Length != 0) waitingForKey = true;
+            if (result != null) { LastTimestamp = ts; LastKey = key; }
             Reset();
             return result;
         }

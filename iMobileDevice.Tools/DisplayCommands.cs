@@ -5,7 +5,8 @@ using iMobileDevice.Managed.RemoteXpc;
 
 internal static class DisplayCommands
 {
-    internal static async Task RunAsync(Arguments args, CoreDeviceClient? device, CancellationToken token, string? targetUdid = null)
+    internal static async Task RunAsync(Arguments args, CoreDeviceClient? device, CancellationToken token, string? targetUdid = null,
+        Func<CancellationToken, Task<iMobileDevice.Managed.Tunnel.RsdTunnel>>? reopen = null)
     {
         string host = args.Value("--bind") ?? "127.0.0.1";
         var address = host == "localhost" ? IPAddress.Loopback : IPAddress.Parse(host);
@@ -13,6 +14,7 @@ internal static class DisplayCommands
         var settings = new DisplayViewerOptions
         {
             Https = args.Has("--https"),
+            BrowserHevc = !args.Has("--mjpeg"),
             Stream = new DisplayStreamOptions(args.Has("--rtcp-fb"), args.Has("--ltrp")),
             ReceiverControl = args.Toggle("--rctl", false),
             MotionKeyFrames = web && args.Toggle("--motion-idr", true),
@@ -49,7 +51,7 @@ internal static class DisplayCommands
             else
             {
                 if (options.Backend == MirrorBackend.Native) throw new ArgumentException("Native capture requires direct USB.");
-                var capture = ScreenCaptureSources.Instruments(device!.Discovery, options.MaxFramesPerSecond);
+                var capture = ScreenCaptureSources.Instruments(device!.Discovery, options.MaxFramesPerSecond, reopen);
                 await DisplayMirror.ServeFramesAsync(address, port, password, capture, token, Console.Error.WriteLine, settings: settings);
             }
             return;

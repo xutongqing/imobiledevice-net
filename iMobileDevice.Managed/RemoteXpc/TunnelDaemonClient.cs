@@ -9,6 +9,8 @@ using iMobileDevice.Managed.Usbmuxd;
 
 public sealed record TunnelEndpoint(string Udid, string Address, ushort Port, string? Interface, PlistDictionary Metadata)
 {
+    public JsonElement? DeviceInfo { get; init; }
+    internal string[] Via { get; init; } = [];
     internal bool IsFederated { get; init; }
     public bool RequiresBridge { get; init; }
 }
@@ -49,7 +51,7 @@ public sealed class TunnelDaemonClient
 
     public async Task<RemoteServiceDiscoveryClient> GetDeviceAsync(string? udid = null, CancellationToken token = default)
     {
-        var devices = await GetDevicesAsync(udid, token).ConfigureAwait(false);
+        var devices = await OpenDevicesAsync(udid, true, token).ConfigureAwait(false);
         if (devices.Count == 0) throw new IOException("No matching responsive device in tunneld.");
         bool ambiguous = devices.Select(d => UsbmuxdClient.NormalizeUdid(d.UniqueDeviceId))
             .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
@@ -60,6 +62,15 @@ public sealed class TunnelDaemonClient
 
     public async Task<IReadOnlyList<TunnelEndpoint>> ListAsync(CancellationToken token = default) =>
         Parse(await Http.GetByteArrayAsync(endpoint, token).ConfigureAwait(false));
+
+    internal async Task<IReadOnlyList<TunnelEndpoint>> ForwardListAsync(int refresh, CancellationToken token)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, refresh > 0 ? new Uri(endpoint, "?refresh=true") : endpoint);
+        request.Headers.Add("x-tunneld-hops-remaining", (refresh > 0 ? refresh - 1 : 3).ToString());
+        using var response = await Http.SendAsync(request, token).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return Parse(await response.Content.ReadAsByteArrayAsync(token).ConfigureAwait(false));
+    }
 
     internal static IReadOnlyList<TunnelEndpoint> Parse(byte[] json)
     {
@@ -77,6 +88,9 @@ public sealed class TunnelDaemonClient
                 results.Add(new(device.Name, address, port, Field("interface"),
                     RemoteServiceDiscoveryClient.DecodeAuxiliaryMetadata(Field("auxiliary-metadata")))
                 {
+                    DeviceInfo = item.TryGetProperty("device-info", out var info) && info.ValueKind == JsonValueKind.Object ? info.Clone() : null,
+                    Via = item.TryGetProperty("via", out var hops) && hops.ValueKind == JsonValueKind.Array
+                        ? hops.EnumerateArray().Take(5).Select(h => h.ToString()).ToArray() : [],
                     IsFederated = Field("origin") is not (null or "userspace"),
                     RequiresBridge = Field("origin") != null || item.TryGetProperty("bridge", out var flag) && flag.ValueKind == JsonValueKind.True
                 });
@@ -86,7 +100,10 @@ public sealed class TunnelDaemonClient
     }
 
     /// <summary>The caller owns each returned connection. A failure on one unreachable tunnel does not hide the others.</summary>
-    public async Task<IReadOnlyList<RemoteServiceDiscoveryClient>> GetDevicesAsync(string? udid = null, CancellationToken token = default)
+    public Task<IReadOnlyList<RemoteServiceDiscoveryClient>> GetDevicesAsync(string? udid = null, CancellationToken token = default) =>
+        OpenDevicesAsync(udid, false, token);
+
+    private async Task<IReadOnlyList<RemoteServiceDiscoveryClient>> OpenDevicesAsync(string? udid, bool onePerDevice, CancellationToken token)
     {
         var devices = new List<RemoteServiceDiscoveryClient>();
         string? wanted = UsbmuxdClient.NormalizeUdid(udid);
@@ -95,6 +112,9 @@ public sealed class TunnelDaemonClient
             foreach (var item in await ListAsync(token).ConfigureAwait(false))
             {
                 if (wanted != null && !string.Equals(wanted, UsbmuxdClient.NormalizeUdid(item.Udid), StringComparison.OrdinalIgnoreCase)) continue;
+                // Opening a second RSD session can evict the first on the same phone.
+                if (onePerDevice && devices.Any(d => string.Equals(UsbmuxdClient.NormalizeUdid(d.UniqueDeviceId),
+                    UsbmuxdClient.NormalizeUdid(item.Udid), StringComparison.OrdinalIgnoreCase))) continue;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(5));
                 try
@@ -124,14 +144,16 @@ public sealed class TunnelDaemonClient
     {
         Scheme = endpoint.Scheme == "https" ? "wss" : "ws",
         Path = "/connect",
-        Query = $"udid={Uri.EscapeDataString(item.Udid)}&address={Uri.EscapeDataString(item.Address)}&port={port}"
+        Query = $"udid={Uri.EscapeDataString(item.Udid)}&address={Uri.EscapeDataString(item.Address)}&port={port}&rsd-port={item.Port}" +
+            (item.Interface == null ? "" : "&interface=" + Uri.EscapeDataString(item.Interface))
     }.Uri;
 
-    internal async Task<Stream> OpenSocketAsync(TunnelEndpoint item, ushort port, CancellationToken token)
+    internal async Task<Stream> OpenSocketAsync(TunnelEndpoint item, ushort port, CancellationToken token, int? remaining = null)
     {
         var socket = new ClientWebSocket();
         try
         {
+            if (remaining.HasValue) socket.Options.SetRequestHeader("x-tunneld-hops-remaining", remaining.Value.ToString());
             await socket.ConnectAsync(BridgeUri(item, port), token).ConfigureAwait(false);
             return new BinaryStream(socket);
         }

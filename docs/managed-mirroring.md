@@ -68,6 +68,8 @@ imobiledevice developer core-device screen-capture record wifi.mp4 --connection-
 
 在 `developer core-device display serve-web` 后加 `--https` 可使用当前进程临时生成的自签名证书。浏览器会提示证书未受信任。工具不修改系统信任设置。截图流仍仅允许回环地址，输入控制同样限回环地址。服务端关闭后临时证书失效。
 
+支持 CoreDevice HEVC 视频的设备可由浏览器 WebCodecs 直接解码，不需要主机 FFmpeg。网页在安全上下文中检查浏览器的 HEVC 支持，按关键帧开始解码。浏览器不支持或解码失败时改用 MJPEG。可加 `--mjpeg` 或设置 `DisplayViewerOptions.BrowserHevc = false` 直接选择 MJPEG，该视频转换路径需要 FFmpeg。iOS 18 的截图流保持原有方式。原生 HEVC 播放已在 macOS Chrome 上用 VideoToolbox 生成的合成样本验证，尚未用支持新版视频流的手机验证。
+
 CoreDevice 视频模式可用 `--ltrp` 和 `--rtcp-fb` 请求长期参考帧和 RTCP 反馈，实际由设备协商。Web 端的 `--rctl` 开启逐帧回执及接收反馈，默认关闭。`--motion-idr` 会在持续运动时请求关键帧，`--compensate` 会检测右侧和底部的灰色填充并放大有效画面。两者默认开启，可用 `--no-motion-idr` 和 `--no-compensate` 分别关闭。
 
 VNC 支持 `--decoder auto`、`--decoder av` 和仅限 macOS 的 `--decoder vt`。均通过 FFmpeg 解码，自动模式在 macOS 使用 VideoToolbox，其他平台使用软件解码。SDK 可通过 `DisplayViewerOptions` 配置。以上视频选项不适用于普通截图流。

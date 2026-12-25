@@ -94,29 +94,18 @@ internal static class FileCommands
         var patterns = a.Values("--match").Select(p => new Regex(p, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))
             .Concat(a.Values("--match-insensitive").Select(p => new Regex(p, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(1)))).ToArray();
         bool Matches(string name) => patterns.All(p => p.IsMatch(name));
-        async Task PrintReportAsync(string path)
-        {
-            var report = await crash.ParseReportAsync(path, token);
-            if (!new[] { "--process", "--running", "--all", "--symbols", "--kernelcache", "--kernel-signatures", "--symbol-server" }.Any(a.Has))
-            {
-                Program.Json(report);
-                return;
-            }
-            var analysis = CrashAnalysis.Parse(report, a.Values("--process"), a.Has("--running"), a.Has("--all"));
-            Program.Json(await analysis.SymbolicateAsync(a.Value("--symbols"), a.Value("--kernelcache"), a.Value("--kernel-signatures"),
-                a.Value("--symbol-server") is string url ? new Uri(url) : null, token));
-        }
         switch (a.Command)
         {
             case "crash ls": await TransferAsync(a, crash.Afc, 0, false, token); break;
-            case "crash parse": await PrintReportAsync(a[0]); break;
+            case "crash parse":
             case "crash parse-latest":
-                int count = a.Number("--count", 1);
-                if (count < 1) throw new ArgumentOutOfRangeException("--count");
-                var latest = (await crash.ListAsync(a.Optional ?? "/", true, token))
-                    .Where(e => e.IsRegularFile && CrashReportsClient.IsCrashReportFile(e.Name) && Matches(e.Name))
-                    .OrderByDescending(e => e.Info.ModifyTime).ThenByDescending(e => e.Path, StringComparer.Ordinal).Take(count);
-                foreach (var entry in latest) await PrintReportAsync(entry.Path);
+                var query = new CrashReportQuery
+                {
+                    Raw = a.Has("--raw"), Processes = a.Values("--process"), Running = a.Has("--running"), All = a.Has("--all"),
+                    Symbols = a.Value("--symbols"), KernelCache = a.Value("--kernelcache"), Signatures = a.Value("--kernel-signatures"),
+                    Server = a.Value("--symbol-server"), Count = a.Number("--count", 1), Patterns = patterns
+                };
+                await query.RenderAsync(crash, a.Optional ?? "/", a.Command.EndsWith("-latest"), Console.Out, token);
                 break;
             case "crash pull":
                 if (a.Values("--match").Any(string.IsNullOrWhiteSpace)) throw new ArgumentException("Empty crash filter.");

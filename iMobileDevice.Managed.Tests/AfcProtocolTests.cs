@@ -26,6 +26,33 @@ public class AfcProtocolTests
     }
 
     [Fact]
+    public async Task HandleOperationsUseSeparateLittleEndianFieldsAndCanCloseAfterFailure()
+    {
+        byte[] Status(ulong i, ulong code = 0) => BuildAfcPacket(i, AfcOperation.Status, BitConverter.GetBytes(code), []);
+        using var wire = new ScriptedDuplexStream([.. Status(1), .. Status(2), .. Status(3), .. Status(4), .. Status(5, 10), .. Status(6)]);
+        await using var afc = new AfcClient(wire);
+        await afc.CreateHardLinkAsync("/a", "/b");
+        await afc.LockFileAsync(37, AfcFileLock.Shared);
+        await afc.TruncateAsync(37, 123);
+        await afc.LockFileAsync(37, AfcFileLock.Unlock);
+        await Assert.ThrowsAsync<AfcException>(() => afc.LockFileAsync(37, AfcFileLock.Exclusive));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => afc.TruncateAsync(37, -1));
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => afc.LockFileAsync(37, (AfcFileLock)9));
+        await afc.CloseFileHandleAsync(37);
+        var data = wire.Written;
+        ulong Field(int i) => BinaryPrimitives.ReadUInt64LittleEndian(data.AsSpan(i, 8));
+        Assert.Equal(1UL, Field(40));
+        Assert.Equal("/a\0/b\0", Encoding.UTF8.GetString(data, 48, 6));
+        Assert.Equal(37UL, Field(54 + 40));
+        Assert.Equal(5UL, Field(54 + 48));
+        Assert.Equal(0x15UL, Field(110 + 32));
+        Assert.Equal(123UL, Field(110 + 48));
+        Assert.Equal(12UL, Field(166 + 48));
+        Assert.Equal(6UL, Field(222 + 48));
+        Assert.Equal((ulong)AfcOperation.FileRefClose, Field(278 + 32));
+    }
+
+    [Fact]
     public async Task WaitForFileAndIdleEofShareThePacketReader()
     {
         var missing = BuildAfcPacket(1, AfcOperation.Status, BitConverter.GetBytes((ulong)AfcErrorCode.ObjectNotFound), []);
@@ -165,6 +192,7 @@ public class AfcProtocolTests
         public TaskCompletionSource Paused { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public TaskCompletionSource Resume { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public long BytesWritten => writeStream.Length;
+        public byte[] Written => writeStream.ToArray();
         public bool Closed { get; private set; }
 
         public ScriptedDuplexStream(byte[] scriptedReplies, int pauseAt = -1)

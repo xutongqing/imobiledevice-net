@@ -14,11 +14,15 @@ public sealed record CrashProcess(string Pid, string Name, IReadOnlyList<CrashTh
 /// <summary>Selected process stacks without the raw device report.</summary>
 public sealed record CrashAnalysis(string? FileName, string? BugType, string? Product, string? Build, IReadOnlyList<CrashProcess> Processes)
 {
+    public string? ExceptionType { get; init; }
+    public string? TerminationReason { get; init; }
+    public string? Panic { get; init; }
+
     public static CrashAnalysis Parse(IpsCrashReport report, IEnumerable<string>? processes = null, bool running = false, bool all = false)
     {
         var requested = new HashSet<string>(processes ?? [], StringComparer.Ordinal);
         var found = new List<CrashProcess>();
-        string? product = null, build = report.OsVersion;
+        string? product = null, build = report.OsVersion, panic = null;
         bool Include(string pid, string name) => requested.Count == 0 || requested.Contains(name) || requested.Contains(pid);
 
         void Add(string pid, string name, IEnumerable<CrashThread> threads)
@@ -38,6 +42,7 @@ public sealed record CrashAnalysis(string? FileName, string? BugType, string? Pr
         {
             using var document = JsonDocument.Parse(text);
             var body = document.RootElement;
+            panic = String(body, "panicString")?.Split('\n', 2)[0];
             product = String(body, "product") ?? String(body, "modelCode");
             build = String(Prop(body, "osVersion"), "build") ?? String(body, "build") ?? build;
             if (Prop(body, "stackshot") is { ValueKind: JsonValueKind.Object } nested) body = nested;
@@ -105,12 +110,14 @@ public sealed record CrashAnalysis(string? FileName, string? BugType, string? Pr
         }
         else
         {
+            if (text.StartsWith("panic(", StringComparison.OrdinalIgnoreCase)) panic = text.Split('\n', 2)[0];
             foreach (var process in ReadText(text, report)) Add(process.Pid, process.Name, process.Threads);
         }
         if (requested.Count > 0 && !found.Any() && !running) throw new ArgumentException("No matching process in crash report.");
         if (build != null && Regex.Match(build, @"\(([^)]+)\)\s*$", RegexOptions.NonBacktracking) is { Success: true } match)
             build = match.Groups[1].Value;
-        return new(report.FileName, report.BugType, product, build, found);
+        return new(report.FileName, report.BugType, product, build, found)
+        { ExceptionType = report.ExceptionType, TerminationReason = report.TerminationReason, Panic = panic };
     }
 
     private static JsonElement Prop(JsonElement value, string key) =>

@@ -47,14 +47,15 @@ internal static class WirelessTunnel
     }
 
     internal static async Task RunAsync(PairedRemoteEndpoint device, Action<string, CoreDeviceTunnelParameters> ready, CancellationToken token,
-        bool quic = false, byte[]? pin = null, int idleMilliseconds = 30000)
+        bool quic = false, byte[]? pin = null, int idleMilliseconds = 30000,
+        Func<CoreDeviceProxyClient, CancellationToken, Task>? useProxy = null)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
         deadline.CancelAfter(TimeSpan.FromSeconds(15));
         var ct = deadline.Token;
         await using var control = await ConnectControlAsync(device, TcpTransport.ConnectAsync, ct, token);
         using var session = new RemotePinSession(control, false, RemotePinCommands.HostIdentifier(), "", "", []);
-        await RunPairedAsync(session, device.Identifier, device.Address, ready, deadline, token, quic, pin, idleMilliseconds);
+        await RunPairedAsync(session, device.Identifier, device.Address, ready, deadline, token, quic, pin, idleMilliseconds, useProxy);
     }
 
     internal static async Task<Stream> ConnectControlAsync(PairedRemoteEndpoint device,
@@ -81,7 +82,8 @@ internal static class WirelessTunnel
         };
     }
 
-    internal static async Task RunUsbAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token)
+    internal static async Task RunUsbAsync(Arguments args, RemoteServiceDiscoveryClient rsd, CancellationToken token,
+        Func<CoreDeviceProxyClient, CancellationToken, Task>? useProxy = null, Action<string, CoreDeviceTunnelParameters>? publish = null)
     {
         var pin = QuicPacketStream.ParseProtocol(args, out bool quic);
         if (!string.Equals(args.Value("--connection-type") ?? "usb", "usb", StringComparison.OrdinalIgnoreCase))
@@ -95,15 +97,16 @@ internal static class WirelessTunnel
         if (hello.GetValueOrDefault("ServiceVersion") is not (long or ulong))
             throw new InvalidDataException("Missing RemotePairing XPC service version.");
         using var session = new RemotePinSession(new PairingChannel.Xpc(control), false, RemotePinCommands.HostIdentifier(), "", "", []);
-        await RunPairedAsync(session, id, address, (name, p) =>
+        await RunPairedAsync(session, id, address, publish ?? ((name, p) =>
         {
             if (!args.Has("--script-mode")) Console.Error.WriteLine($"USB RSD tunnel interface {name}.");
             Console.WriteLine($"{p.ServerAddress} {p.ServerRsdPort}");
-        }, deadline, token, quic, pin, QuicPacketStream.IdleMilliseconds(args));
+        }), deadline, token, quic, pin, QuicPacketStream.IdleMilliseconds(args), useProxy);
     }
 
     private static async Task RunPairedAsync(RemotePinSession session, string identifier, string address,
-        Action<string, CoreDeviceTunnelParameters> ready, CancellationTokenSource deadline, CancellationToken token, bool quic, byte[]? pin, int idleMilliseconds)
+        Action<string, CoreDeviceTunnelParameters> ready, CancellationTokenSource deadline, CancellationToken token, bool quic, byte[]? pin, int idleMilliseconds,
+        Func<CoreDeviceProxyClient, CancellationToken, Task>? useProxy)
     {
         var ct = deadline.Token;
         var key = new byte[32];
@@ -119,7 +122,8 @@ internal static class WirelessTunnel
                 await using var quicStream = new QuicPacketStream(remote, identity, pin, idleMilliseconds);
                 await using var quicTunnel = await CoreDeviceProxyClient.OpenAsync(quicStream, ct, 1420);
                 deadline.CancelAfter(Timeout.InfiniteTimeSpan);
-                await ExternalTunnel.RunAsync(quicTunnel, ready, token);
+                if (useProxy != null) await useProxy(quicTunnel, token);
+                else await ExternalTunnel.RunAsync(quicTunnel, ready, token);
                 return;
             }
             await using var socket = await TcpTransport.ConnectAsync(address, port, ct);
@@ -130,7 +134,8 @@ internal static class WirelessTunnel
             CryptographicOperations.ZeroMemory(key);
             await using var proxy = await RemotePairingTransport.OpenTlsProxyAsync(tls, ct);
             deadline.CancelAfter(Timeout.InfiniteTimeSpan);
-            await ExternalTunnel.RunAsync(proxy, ready, token, socket.Dispose);
+            if (useProxy != null) await useProxy(proxy, token);
+            else await ExternalTunnel.RunAsync(proxy, ready, token, socket.Dispose);
         }
         catch (Exception) when (token.IsCancellationRequested) { throw new OperationCanceledException(token); }
         catch (Exception ex) when (ct.IsCancellationRequested) { throw new TimeoutException("RemotePairing tunnel setup timed out.", ex); }
