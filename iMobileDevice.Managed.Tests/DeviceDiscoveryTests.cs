@@ -11,7 +11,7 @@ using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Usbmuxd;
 using Xunit;
 
-public class DeviceDiscoveryTests
+public partial class DeviceDiscoveryTests
 {
     private static PlistDictionary Route(int id, string serial, string type) => new()
     {
