@@ -6,10 +6,8 @@
     <Nullable>enable</Nullable>
     <PackAsTool>true</PackAsTool>
     <ToolCommandName>imobile-collect</ToolCommandName>
-    <VersionPrefix>0.1.0</VersionPrefix>
     <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
     <PackageReadmeFile>README.md</PackageReadmeFile>
-    <RepositoryUrl>https://github.com/xutongqing/imobiledevice-net</RepositoryUrl>
     <Description>Collect and verify paired iOS device data and generate offline timelines.</Description>
   </PropertyGroup>
   <ItemGroup>

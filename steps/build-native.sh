@@ -70,11 +70,13 @@ case "$rid" in
       cp -L "$f" "$STAGE_BIN/$(basename "$f")"
     done
     for f in "$STAGE"/*.so* "$STAGE_BIN"/*; do
-      [ -f "$f" ] && patchelf --set-rpath '$ORIGIN' "$f" || true
+      [ -f "$f" ] || continue
+      # The ZIP keeps bin/ and lib/ separate. NuGet flattens both into native/.
+      patchelf --set-rpath '$ORIGIN:$ORIGIN/../lib' "$f"
     done
     ls -la "$STAGE" "$STAGE_BIN"
-    LD_LIBRARY_PATH="$STAGE" "$STAGE_BIN/idevice_id" --version
-    LD_LIBRARY_PATH="$STAGE" "$STAGE_BIN/ideviceimagemounter" --version
+    "$STAGE_BIN/idevice_id" --version
+    "$STAGE_BIN/ideviceimagemounter" --version
     ;;
   win-x64)
     STAGE="$PWD/artifacts/libimobiledevice/$rid/bin"

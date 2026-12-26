@@ -3,8 +3,7 @@
   <PropertyGroup>
     <Description>.NET bindings for libimobiledevice, allows you to interact with devices running iOS, such as iPhones or iPads, using C# or VB.NET code</Description>
     <AssemblyTitle>.NET client for iOS devices (libimobiledevice-net)</AssemblyTitle>
-    <VersionPrefix>1.2.1</VersionPrefix>
-    <Authors>Quamotion</Authors>
+    <Authors>Quamotion; iMobileDevice.NET contributors</Authors>
     <TargetFrameworks Condition="'$(OS)' == 'Windows_NT'">netcoreapp3.0;netstandard2.0;net45</TargetFrameworks>
     <TargetFrameworks Condition="'$(OS)' != 'Windows_NT'">netcoreapp3.0;netstandard2.0</TargetFrameworks>
     <GenerateDocumentationFile>true</GenerateDocumentationFile>
@@ -13,15 +12,16 @@
     <SignAssembly>true</SignAssembly>
     <PackageId>iMobileDevice-net</PackageId>
     <PackageTags>libimobiledevice;ios;iphone;ipad;imobiledevice;netcore</PackageTags>
-    <PackageLicenseUrl>https://raw.githubusercontent.com/libimobiledevice-win32/imobiledevice-net/blob/master/LICENSE.txt</PackageLicenseUrl>
-    <RepositoryType>git</RepositoryType>
-    <PackageProjectUrl>http://github.com/libimobiledevice-win32/imobiledevice-net</PackageProjectUrl>
     <AllowedOutputExtensionsInPackageBuildOutputFolder>$(AllowedOutputExtensionsInPackageBuildOutputFolder);.pdb</AllowedOutputExtensionsInPackageBuildOutputFolder>
     <PublishRepositoryUrl>true</PublishRepositoryUrl>
+    <PackageLicenseFile>LICENSE.txt</PackageLicenseFile>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="NerdBank.GitVersioning" Version="3.4.244" PrivateAssets="all" />
+    <None Include="../README.md" Pack="true" PackagePath="/" />
+    <None Include="../LICENSE.txt" Pack="true" PackagePath="/" />
+    <None Include="../licenses/*.txt" Pack="true" PackagePath="licenses/" />
     <PackageReference Include="Microsoft.SourceLink.GitHub" Version="1.0.0" PrivateAssets="All" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="All" Condition="'$(TargetFramework)' == 'net45'" />
   </ItemGroup>
@@ -158,7 +158,7 @@
         <Text>  &lt;PropertyGroup&gt;</Text>
       </Line>
       <Line Include="line03">
-        <Text>    &lt;MobileDeviceDotNetNuGetVersion&gt;$(NuGetPackageVersion)&lt;/MobileDeviceDotNetNuGetVersion&gt;</Text>
+        <Text>    &lt;MobileDeviceDotNetNuGetVersion&gt;$(PackageVersion)&lt;/MobileDeviceDotNetNuGetVersion&gt;</Text>
       </Line>
       <Line Include="line04">
         <Text>  &lt;/PropertyGroup&gt;</Text>

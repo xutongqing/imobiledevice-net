@@ -272,13 +272,15 @@ DOTNET_ROLL_FORWARD=Major IMOBILEDEVICE_RUN_DEVICE_E2E=1 \
 
 ## 四、获取预编译 NuGet 包与原生产物
 
+[GitHub Releases](https://github.com/xutongqing/imobiledevice-net/releases) 提供 Windows x64、Linux x64 和 macOS ARM64 的自包含工具、五个 NuGet 包及 SHA-256 校验文件。可直接下载附件，也可在获得访问权限后通过 [GitHub Packages](https://github.com/xutongqing?tab=packages&repo_name=imobiledevice-net) 安装。[下载与使用说明](docs/downloads.md)
+
 [Device CI](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml) 按事件选择检查范围。也可在 **Actions → Device CI → Run workflow** 手动选择模式，默认运行 `verify`。
 
 | 模式 | 自动触发 | 检查范围 |
 | --- | --- | --- |
 | `quick` | 普通分支推送和合并后的 `main` 推送 | Linux 编译解决方案并运行生成器、Managed 离线回归测试 |
 | `verify` | 指向 `main` 的 PR、合并队列，或单独推送 `codex/verify-*` | Linux x64、Windows x64、macOS ARM64 各编译一次，运行离线回归、上游原生库与 CLI 构建、原生冒烟测试、NuGet 文件路径检查。Linux 还检查两个托管工具的启动 |
-| `package` | 推送 `v*` 版本标签 | 在三平台检查基础上生成 NuGet 包，验证实际安装、独立消费及归档内容，上传制品供下载。不会自动发布到 NuGet.org |
+| `package` | 推送 `codex/verify-release-*` 候选分支或 `v*` 版本标签 | 三平台验证、工具解压运行、NuGet 安装与独立消费、SHA-256 校验。只有匹配版本的标签推送能发布到 GitHub |
 
 macOS ARM64 在 macOS 26 上做合并前验证，打包仍使用 macOS 15 的运行器和依赖，以保持原生包的系统兼容范围。
 
@@ -292,7 +294,14 @@ macOS ARM64 在 macOS 26 上做合并前验证，打包仍使用 macOS 15 的运
 dotnet add package iMobileDevice.Managed --version <包版本> --source <本地包源目录>
 ```
 
-手动在分支打包的 Managed 版本为 `0.1.0-ci.<run>.<attempt>`，版本标签 `vX.Y.Z` 对应 `X.Y.Z`。[Managed 实施路线图](docs/managed-roadmap.md) · [pymobiledevice3 逐项对照](docs/managed-parity.md)
+### 发布版本
+
+1. 在 [Directory.Build.props](Directory.Build.props) 中设置共享的 `VersionPrefix` 和 `VersionSuffix`，稳定版清空后缀。手动选择 `package` 只生成带 `ci.<run>.<attempt>` 后缀的测试包。
+2. 将候选提交推送到 `codex/verify-release-*`，检查三平台结果及 `release-<version>` 制品。通过后将该提交快进合入 `main`。
+3. 为已合入的提交推送匹配的 `v<version>` 标签。工作流优先复用同仓库、同提交、相同版本的成功候选制品，没有可用制品时完整构建。标签与版本不符时停止发布。
+4. 发布任务重新检查文件和校验值，上传草稿附件，向 GitHub Packages 推送五个包，逐个回读比对后发布 Release。带后缀的版本标记为预发布。同名文件内容不一致会停止，不会覆盖。失败后可重跑失败的任务。此流程不会向 NuGet.org 推送。
+
+[Managed 实施路线图](docs/managed-roadmap.md) · [pymobiledevice3 逐项对照](docs/managed-parity.md)
 
 可下载的制品包括以下各项。
 

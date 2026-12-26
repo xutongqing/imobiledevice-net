@@ -34,8 +34,11 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       mode: ${{ steps.plan.outputs.mode }}
+      version: ${{ steps.plan.outputs.version }}
+      candidate: ${{ steps.plan.outputs.candidate }}
       platforms: ${{ steps.plan.outputs.platforms }}
     steps:
       - uses: actions/checkout@v6
@@ -53,7 +56,7 @@ jobs:
 
   build:
     needs: plan
-    if: needs.plan.outputs.mode != 'covered'
+    if: needs.plan.outputs.mode != 'covered' && !needs.plan.outputs.candidate
     strategy:
       fail-fast: false
       matrix:
@@ -63,6 +66,7 @@ jobs:
     timeout-minutes: 40
     env:
       MODE: ${{ needs.plan.outputs.mode }}
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
       RID: ${{ matrix.rid }}
       DOTNET_ROLL_FORWARD: Major
       IMOBILEDEVICE_RUN_DEVICE_E2E: '0'
@@ -92,15 +96,7 @@ jobs:
       - name: Build the solution once and run offline tests
         shell: bash
         run: |
-          args=()
-          if [[ "$MODE" == package && "$RID" == linux-x64 ]]; then
-            if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-              args=("-p:Version=${GITHUB_REF_NAME#v}")
-            else
-              args=("-p:VersionSuffix=ci.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT")
-            fi
-          fi
-          dotnet build iMobileDevice.NET.sln -c Release "${args[@]}"
+          dotnet build iMobileDevice.NET.sln -c Release "-p:Version=$RELEASE_VERSION"
           dotnet test iMobileDevice.Generator.Tests -c Release --no-build -- RunConfiguration.TargetPlatform="$RUNNER_ARCH"
           dotnet test iMobileDevice.Managed.Tests -c Release --no-build
 
@@ -191,11 +187,7 @@ jobs:
         if: env.MODE == 'package' && runner.os == 'Linux'
         shell: bash
         run: |
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
-            version_args=("-p:Version=${GITHUB_REF_NAME#v}")
-          else
-            version_args=(--version-suffix "ci.$GITHUB_RUN_NUMBER.$GITHUB_RUN_ATTEMPT")
-          fi
+          version_args=("-p:Version=$RELEASE_VERSION")
           dotnet pack iMobileDevice.Managed/iMobileDevice.Managed.csproj -c Release --no-build -o managed-feed "${version_args[@]}"
 
           dotnet pack iMobileDevice.Managed.RemotePairing -c Release --no-build -o pairing-feed "${version_args[@]}"
@@ -242,11 +234,26 @@ jobs:
           path: collector-feed/*.nupkg
           if-no-files-found: error
 
+      - name: Publish self-contained tools and smoke-test the extracted ZIP
+        if: env.MODE == 'package'
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} steps/release_platform.py "$RID" "$RELEASE_VERSION"
+      - uses: actions/upload-artifact@v6
+        if: env.MODE == 'package'
+        with:
+          name: platform-archive-${{ matrix.rid }}
+          path: platform-zips/*.zip
+          retention-days: 2
+          compression-level: 0
+          if-no-files-found: error
+
   pack-nuget:
     needs: [plan, build]
     if: needs.plan.outputs.mode == 'package'
     runs-on: windows-latest
     timeout-minutes: 20
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - *checkout
       - *dotnet
@@ -282,7 +289,7 @@ jobs:
           $env:SYSTEM_ARTIFACTSDIRECTORY = "$PWD/native-artifacts"
           dotnet restore iMobileDevice-net/iMobileDevice-net.csproj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet pack iMobileDevice-net/iMobileDevice-net.csproj -c Release --no-build -o nupkg
+          dotnet pack iMobileDevice-net/iMobileDevice-net.csproj -c Release --no-build -o nupkg "-p:Version=$env:RELEASE_VERSION"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-ChildItem nupkg
 
@@ -315,3 +322,56 @@ jobs:
           name: imobiledevice-net-nupkg
           path: nupkg/*.nupkg
           if-no-files-found: error
+
+      - name: Gather all NuGet packages
+        uses: actions/download-artifact@v7
+        with:
+          pattern: imobiledevice-*-nupkg
+          merge-multiple: true
+          path: release
+      - name: Gather verified platform ZIPs
+        uses: actions/download-artifact@v7
+        with:
+          pattern: platform-archive-*
+          merge-multiple: true
+          path: release
+      - name: Check release metadata and compute SHA-256
+        run: python steps/release_bundle.py --create
+      - uses: actions/upload-artifact@v6
+        with:
+          name: release-${{ env.RELEASE_VERSION }}
+          path: release/*
+          compression-level: 0
+          if-no-files-found: error
+
+  publish:
+    needs: [plan, pack-nuget]
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref_type == 'tag' &&
+      needs.plan.result == 'success' && needs.plan.outputs.mode == 'package' &&
+      (needs.pack-nuget.result == 'success' ||
+       (needs.pack-nuget.result == 'skipped' && needs.plan.outputs.candidate != ''))
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    concurrency: release-${{ github.ref }}
+    env:
+      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+    steps:
+      - *checkout
+      - *dotnet
+      - *sdk
+      - name: Download the validated release for this exact commit
+        uses: actions/download-artifact@v7
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ needs.plan.outputs.candidate || github.run_id }}
+          name: release-${{ env.RELEASE_VERSION }}
+          path: release
+      - name: Publish GitHub Packages and GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 steps/publish_release.py

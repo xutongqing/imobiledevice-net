@@ -1,0 +1,12 @@
+<Project>
+  <PropertyGroup>
+    <!-- Shared by the five release packages and both self-contained tools. -->
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <VersionSuffix Condition="'$(VersionSuffix)' == ''">beta.1</VersionSuffix>
+    <RepositoryUrl>https://github.com/xutongqing/imobiledevice-net</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageProjectUrl>$(RepositoryUrl)</PackageProjectUrl>
+    <Authors>iMobileDevice.NET contributors</Authors>
+    <PackageTags>ios;iphone;ipad;libimobiledevice;usbmuxd</PackageTags>
+  </PropertyGroup>
+</Project>
