@@ -29,8 +29,8 @@ class PlanTests(unittest.TestCase):
                                  ["linux-x64", "win-x64", "osx-arm64"],
                                  [p["rid"] for p in platforms(mode)])
 
-    def test_release_keeps_macos_15_runtime_compatibility(self):
-        self.assertEqual("macos-15", platforms("package")[-1]["runner"])
+    def test_mac_uses_the_same_runner_for_verification_and_packaging(self):
+        self.assertEqual("macos-26", platforms("package")[-1]["runner"])
         self.assertEqual("macos-26", platforms("verify")[-1]["runner"])
 
     def test_only_non_main_push_can_defer_to_pr(self):

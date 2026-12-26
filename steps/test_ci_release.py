@@ -11,6 +11,7 @@ from zipfile import ZipFile
 
 from ci_plan import select_mode, verified_candidate, version_for
 from publish_release import publish, verify_assets, verify_remote
+from release_platform import check_macos_target
 from release_bundle import PACKAGES, RIDS, check_package, digest, validate
 
 
@@ -32,6 +33,16 @@ class ReleaseTests(unittest.TestCase):
             result = subprocess.run(["bash", str(script), "linux-x64"], cwd=tmp, env=env,
                                     stdout=subprocess.PIPE)
             self.assertEqual(42, result.returncode)
+
+    @patch("release_platform.subprocess.check_output")
+    def test_macos_deployment_target(self, otool):
+        for version in ("11.0", "15.0", "15.0.0"):
+            otool.return_value = f"    minos {version}\n      sdk 26.0"
+            check_macos_target("example")
+        for text in ("", "minos 15.0.1", "minos 15.1", "minos 26.0"):
+            otool.return_value = text
+            with self.assertRaises(ValueError):
+                check_macos_target("example")
 
     def test_rehearsal_dispatch_and_tags(self):
         self.assertEqual("package", select_mode("push", "refs/heads/codex/verify-release-test", {}, self.fail))

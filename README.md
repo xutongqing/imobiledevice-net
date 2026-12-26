@@ -282,7 +282,7 @@ DOTNET_ROLL_FORWARD=Major IMOBILEDEVICE_RUN_DEVICE_E2E=1 \
 | `verify` | 指向 `main` 的 PR、合并队列，或单独推送 `codex/verify-*` | Linux x64、Windows x64、macOS ARM64 各编译一次，运行离线回归、上游原生库与 CLI 构建、原生冒烟测试、NuGet 文件路径检查。Linux 还检查两个托管工具的启动 |
 | `package` | 推送 `codex/verify-release-*` 候选分支或 `v*` 版本标签 | 三平台验证、工具解压运行、NuGet 安装与独立消费、SHA-256 校验。只有匹配版本的标签推送能发布到 GitHub |
 
-macOS ARM64 在 macOS 26 上做合并前验证，打包仍使用 macOS 15 的运行器和依赖，以保持原生包的系统兼容范围。
+macOS ARM64 在 macOS 26 运行器上验证与打包。原生库和 OpenSSL 均按 macOS 15.0 部署目标编译，打包时校验最低系统版本。
 
 合并前请检查 `build-linux-x64`、`build-win-x64` 和 `build-osx-arm64` 三项结果。使用 PR 时直接推送普通功能分支即可。若不走 PR，可将候选提交推送到专用的 `codex/verify-*` 分支，确认通过后快进合并同一提交。需要强制阻止未验证的合并时，可在 GitHub 的 `main` 分支规则中要求上述三项检查。
 

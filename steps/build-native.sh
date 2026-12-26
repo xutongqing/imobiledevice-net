@@ -23,7 +23,9 @@ case "$rid" in
     NPROC=$(nproc)
     ;;
   osx-arm64)
-    OPENSSL_PREFIX=$(brew --prefix openssl@3)
+    export MACOSX_DEPLOYMENT_TARGET=15.0
+    OPENSSL_PREFIX="$PWD/native-build/openssl"
+    bash steps/macos-openssl.sh "$OPENSSL_PREFIX"
     SDK=$(xcrun --show-sdk-path)
     export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:$OPENSSL_PREFIX/lib/pkgconfig"
     export CPPFLAGS="-I$PREFIX/include -I$OPENSSL_PREFIX/include"

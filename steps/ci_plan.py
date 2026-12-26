@@ -91,10 +91,7 @@ def platforms(mode):
     # GitHub evaluates the job condition before expanding its matrix.
     if mode not in ("verify", "package"):
         return X64_PLATFORMS[:1]
-    # Test on the current ARM64 image. Keep publishing on macOS 15 because
-    # Homebrew's prebuilt OpenSSL libraries inherit the runner's minimum OS.
-    macos = "macos-15" if mode == "package" else "macos-26"
-    return X64_PLATFORMS + [{"runner": macos, "rid": "osx-arm64"}]
+    return X64_PLATFORMS + [{"runner": "macos-26", "rid": "osx-arm64"}]
 
 
 if __name__ == "__main__":

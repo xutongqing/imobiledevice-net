@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -10,6 +11,13 @@ from pathlib import Path
 from zipfile import ZIP_DEFLATED, ZipFile
 
 TOOLS = {"imobiledevice": "iMobileDevice.Tools", "imobile-collect": "iMobileDevice.Collect"}
+
+
+def check_macos_target(path):
+    commands = subprocess.check_output(["otool", "-arch", "arm64", "-l", str(path)], text=True)
+    target = re.search(r"^\s*minos (\d+)\.(\d+)(?:\.(\d+))?\s*$", commands, re.MULTILINE)
+    if not target or tuple(map(int, target.groups("0"))) > (15, 0, 0):
+        raise ValueError(f"Missing ARM64 target or requires newer than macOS 15.0: {path}")
 
 
 def build(rid, version, folder):
@@ -26,6 +34,8 @@ def build(rid, version, folder):
             for name in ("COPYING", "COPYING.LESSER", "LICENSE", "LICENSE.md"):
                 if (repo / name).is_file():
                     shutil.copy(repo / name, folder / "licenses" / f"{repo.name}-{name}")
+    if rid == "osx-arm64":
+        sources.append(Path("native-src/openssl/source-url.txt").read_text().strip())
     (folder / "SOURCES.txt").write_text("\n".join(sources) + "\n", encoding="utf-8")
 
     ext = ".exe" if rid == "win-x64" else ""
@@ -52,6 +62,12 @@ def smoke(archive, rid, unpacked):
             out = Path(bundle.extract(item, unpacked))
             if os.name != "nt" and (item.external_attr >> 16) & 0o111:
                 out.chmod(0o755)
+    if rid == "osx-arm64":
+        binaries = list(unpacked.glob("bin/*")) + list(unpacked.rglob("*.dylib"))
+        binaries.extend(unpacked / tool / tool for tool in TOOLS)
+        for binary in binaries:
+            check_macos_target(binary)
+        print(f"Verified macOS deployment target on {len(binaries)} ARM64 binaries")
     ext = ".exe" if rid == "win-x64" else ""
     commands = [(f"{name}/{name}", "--help") for name in TOOLS]
     commands += [("bin/idevice_id", "--version"), ("bin/ideviceimagemounter", "--version")]
