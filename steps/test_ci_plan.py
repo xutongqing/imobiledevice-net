@@ -29,6 +29,10 @@ class PlanTests(unittest.TestCase):
                                  ["linux-x64", "win-x64", "osx-arm64"],
                                  [p["rid"] for p in platforms(mode)])
 
+    def test_release_keeps_macos_15_runtime_compatibility(self):
+        self.assertEqual("macos-15", platforms("package")[-1]["runner"])
+        self.assertEqual("macos-26", platforms("verify")[-1]["runner"])
+
     def test_only_non_main_push_can_defer_to_pr(self):
         for branch in ("topic", "codex/verify-dev"):
             self.assertEqual("covered", select_mode("push", "refs/heads/" + branch, {}, lambda _: True))

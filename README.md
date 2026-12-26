@@ -280,6 +280,8 @@ DOTNET_ROLL_FORWARD=Major IMOBILEDEVICE_RUN_DEVICE_E2E=1 \
 | `verify` | 指向 `main` 的 PR、合并队列，或单独推送 `codex/verify-*` | Linux x64、Windows x64、macOS ARM64 各编译一次，运行离线回归、上游原生库与 CLI 构建、原生冒烟测试、NuGet 文件路径检查。Linux 还检查两个托管工具的启动 |
 | `package` | 推送 `v*` 版本标签 | 在三平台检查基础上生成 NuGet 包，验证实际安装、独立消费及归档内容，上传制品供下载。不会自动发布到 NuGet.org |
 
+macOS ARM64 在 macOS 26 上做合并前验证，打包仍使用 macOS 15 的运行器和依赖，以保持原生包的系统兼容范围。
+
 合并前请检查 `build-linux-x64`、`build-win-x64` 和 `build-osx-arm64` 三项结果。使用 PR 时直接推送普通功能分支即可。若不走 PR，可将候选提交推送到专用的 `codex/verify-*` 分支，确认通过后快进合并同一提交。需要强制阻止未验证的合并时，可在 GitHub 的 `main` 分支规则中要求上述三项检查。
 
 同一仓库的分支、提交与已打开的目标为 `main` 的 PR 一致时，推送工作流只做调度检查，编译交给 PR。新提交会取消同一分支或同一 PR 过时的自动运行。标签、手动运行和合并队列互不取消。缓存按系统、架构和依赖配置隔离，只复用 NuGet 依赖。各平台在本次运行中复用已编译的程序集。普通检查不上传包。
