@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Run in the native shell on Unix and in MSYS2 on Windows.
 set -euo pipefail
+# libplist and its peers use this optional override in git-version-gen.
+# Never stamp third-party libraries with the SDK's release version.
+unset RELEASE_VERSION
 rid=${1:?expected a runtime identifier}
 PREFIX="$PWD/native-build/$rid"
 SRC="$PWD/native-src"

@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -13,6 +15,24 @@ from release_bundle import PACKAGES, RIDS, check_package, digest, validate
 
 
 class ReleaseTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("bash") and os.name != "nt", "requires a POSIX shell")
+    def test_native_build_keeps_upstream_versions(self):
+        script = Path(__file__).with_name("build-native.sh").resolve()
+        workflow = script.parents[1] / ".github/workflows/build-native-and-pack.yml"
+        self.assertNotRegex(workflow.read_text(), r"(?m)^\s*RELEASE_VERSION:")
+        with tempfile.TemporaryDirectory() as tmp:
+            # Stop at the first clone, before making any network request.
+            nproc = Path(tmp) / "nproc"
+            nproc.write_text("#!/bin/sh\necho 2\n")
+            nproc.chmod(0o755)
+            git = Path(tmp) / "git"
+            git.write_text('#!/bin/sh\ntest -z "$RELEASE_VERSION" && exit 42\nexit 1\n')
+            git.chmod(0o755)
+            env = dict(os.environ, RELEASE_VERSION="1.0.0-beta.1", PATH=tmp + ":" + os.environ["PATH"])
+            result = subprocess.run(["bash", str(script), "linux-x64"], cwd=tmp, env=env,
+                                    stdout=subprocess.PIPE)
+            self.assertEqual(42, result.returncode)
+
     def test_rehearsal_dispatch_and_tags(self):
         self.assertEqual("package", select_mode("push", "refs/heads/codex/verify-release-test", {}, self.fail))
         with tempfile.TemporaryDirectory() as tmp:
@@ -40,7 +60,7 @@ class ReleaseTests(unittest.TestCase):
                                json.dumps({"artifacts": [dict(name=name, expired=expired)]})]
             self.assertEqual(expected, verified_candidate("org/repo", "abc", "1.0.0"))
 
-    @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_SHA="abc", RELEASE_VERSION="1.0.0",
+    @patch.dict(os.environ, GITHUB_REPOSITORY="org/repo", GITHUB_SHA="abc", IMOBILEDEVICE_VERSION="1.0.0",
                 GITHUB_EVENT_NAME="workflow_dispatch", GITHUB_REF="refs/tags/v1.0.0")
     def test_manual_run_never_publishes(self):
         with self.assertRaisesRegex(ValueError, "tag push"):

@@ -66,7 +66,7 @@ jobs:
     timeout-minutes: 40
     env:
       MODE: ${{ needs.plan.outputs.mode }}
-      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      IMOBILEDEVICE_VERSION: ${{ needs.plan.outputs.version }}
       RID: ${{ matrix.rid }}
       DOTNET_ROLL_FORWARD: Major
       IMOBILEDEVICE_RUN_DEVICE_E2E: '0'
@@ -96,7 +96,7 @@ jobs:
       - name: Build the solution once and run offline tests
         shell: bash
         run: |
-          dotnet build iMobileDevice.NET.sln -c Release "-p:Version=$RELEASE_VERSION"
+          dotnet build iMobileDevice.NET.sln -c Release "-p:Version=$IMOBILEDEVICE_VERSION"
           dotnet test iMobileDevice.Generator.Tests -c Release --no-build -- RunConfiguration.TargetPlatform="$RUNNER_ARCH"
           dotnet test iMobileDevice.Managed.Tests -c Release --no-build
 
@@ -187,7 +187,7 @@ jobs:
         if: env.MODE == 'package' && runner.os == 'Linux'
         shell: bash
         run: |
-          version_args=("-p:Version=$RELEASE_VERSION")
+          version_args=("-p:Version=$IMOBILEDEVICE_VERSION")
           dotnet pack iMobileDevice.Managed/iMobileDevice.Managed.csproj -c Release --no-build -o managed-feed "${version_args[@]}"
 
           dotnet pack iMobileDevice.Managed.RemotePairing -c Release --no-build -o pairing-feed "${version_args[@]}"
@@ -237,7 +237,7 @@ jobs:
       - name: Publish self-contained tools and smoke-test the extracted ZIP
         if: env.MODE == 'package'
         shell: bash
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} steps/release_platform.py "$RID" "$RELEASE_VERSION"
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} steps/release_platform.py "$RID" "$IMOBILEDEVICE_VERSION"
       - uses: actions/upload-artifact@v6
         if: env.MODE == 'package'
         with:
@@ -253,7 +253,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 20
     env:
-      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      IMOBILEDEVICE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - *checkout
       - *dotnet
@@ -289,7 +289,7 @@ jobs:
           $env:SYSTEM_ARTIFACTSDIRECTORY = "$PWD/native-artifacts"
           dotnet restore iMobileDevice-net/iMobileDevice-net.csproj
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          dotnet pack iMobileDevice-net/iMobileDevice-net.csproj -c Release --no-build -o nupkg "-p:Version=$env:RELEASE_VERSION"
+          dotnet pack iMobileDevice-net/iMobileDevice-net.csproj -c Release --no-build -o nupkg "-p:Version=$env:IMOBILEDEVICE_VERSION"
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           Get-ChildItem nupkg
 
@@ -339,7 +339,7 @@ jobs:
         run: python steps/release_bundle.py --create
       - uses: actions/upload-artifact@v6
         with:
-          name: release-${{ env.RELEASE_VERSION }}
+          name: release-${{ env.IMOBILEDEVICE_VERSION }}
           path: release/*
           compression-level: 0
           if-no-files-found: error
@@ -359,7 +359,7 @@ jobs:
     timeout-minutes: 25
     concurrency: release-${{ github.ref }}
     env:
-      RELEASE_VERSION: ${{ needs.plan.outputs.version }}
+      IMOBILEDEVICE_VERSION: ${{ needs.plan.outputs.version }}
     steps:
       - *checkout
       - *dotnet
@@ -369,7 +369,7 @@ jobs:
         with:
           github-token: ${{ github.token }}
           run-id: ${{ needs.plan.outputs.candidate || github.run_id }}
-          name: release-${{ env.RELEASE_VERSION }}
+          name: release-${{ env.IMOBILEDEVICE_VERSION }}
           path: release
       - name: Publish GitHub Packages and GitHub Release
         env:

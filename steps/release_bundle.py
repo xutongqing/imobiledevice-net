@@ -77,5 +77,5 @@ def validate(root, version, repo, sha, create=False):
 
 
 if __name__ == "__main__":
-    validate(Path("release"), os.environ["RELEASE_VERSION"], os.environ["GITHUB_REPOSITORY"],
+    validate(Path("release"), os.environ["IMOBILEDEVICE_VERSION"], os.environ["GITHUB_REPOSITORY"],
              os.environ["GITHUB_SHA"], create=sys.argv[1:] == ["--create"])

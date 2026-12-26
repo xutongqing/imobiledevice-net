@@ -118,7 +118,7 @@ def verify_assets(assets, expected):
 
 def publish():
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
-    version = os.environ["RELEASE_VERSION"]
+    version = os.environ["IMOBILEDEVICE_VERSION"]
     tag = "v" + version
     if os.environ["GITHUB_EVENT_NAME"] != "push" or os.environ["GITHUB_REF"] != "refs/tags/" + tag:
         raise ValueError("Publishing requires a matching release tag push")
