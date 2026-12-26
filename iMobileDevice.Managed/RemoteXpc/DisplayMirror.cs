@@ -89,7 +89,7 @@ public static class DisplayMirror
             }, settings);
     }
 
-    private static async Task ServeWebCoreAsync(IPAddress address, int port, string? password, CoreDeviceClient? device,
+    internal static async Task ServeWebCoreAsync(IPAddress address, int port, string? password, CoreDeviceClient? device,
         long? display, bool control, CancellationToken token, bool audio, bool lowLatency, Action<string>? log, Func<Stream, CancellationToken, Task>? writeFrames, DisplayViewerOptions? settings)
     {
         using var server = new HttpListener();
@@ -105,7 +105,7 @@ public static class DisplayMirror
         log?.Invoke($"Open {url} to view the device display.");
         using var end = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var html = new StreamReader(typeof(DisplayMirror).Assembly.GetManifestResourceStream("Mirror.html")!);
-        bool offerHevc = writeFrames == null && settings?.BrowserHevc != false;
+        bool offerHevc = device != null && settings?.BrowserHevc != false;
         string page = (await html.ReadToEndAsync(token)).Replace("__HEVC__", offerHevc ? "true" : "false");
         Task? viewer = null, sound = null;
         Guid session = default;
@@ -132,6 +132,18 @@ public static class DisplayMirror
                     {
                         response.StatusCode = 401;
                         response.Headers["WWW-Authenticate"] = "Basic realm=\"Device display\", charset=\"UTF-8\"";
+                    }
+                    else if (offerHevc && request.HttpMethod == "POST" && request.Url?.AbsolutePath == "/release")
+                    {
+                        if (viewer == null || !AcceptInput(url, request.Headers["Origin"], active, request.Headers["X-Viewer"]))
+                            response.StatusCode = 403;
+                        else
+                        {
+                            viewerLifetime!.Cancel();
+                            await viewer.WaitAsync(token);
+                            active = null;
+                            response.StatusCode = 204;
+                        }
                     }
                     else if (control && request.HttpMethod == "POST" && request.Url?.AbsolutePath == "/input")
                     {
@@ -169,7 +181,7 @@ public static class DisplayMirror
                     else if (request.Url?.AbsolutePath == "/")
                     {
                         response.ContentType = "text/html; charset=utf-8";
-                        string ticket = control || audio ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : "";
+                        string ticket = control || audio || offerHevc ? Convert.ToHexString(RandomNumberGenerator.GetBytes(16)) : "";
                         pending = ticket;
                         byte[] body = Encoding.UTF8.GetBytes(page.Replace("__COMPENSATE__", writeFrames == null && settings?.Compensate != false ? "true" : "false").Replace("__TICKET__", ticket).Replace("__CONTROL__", control ? "true" : "false").Replace("__AUDIO__", audio ? "true" : "false"));
                         response.ContentLength64 = body.Length;
@@ -180,7 +192,7 @@ public static class DisplayMirror
                         if (viewer is { IsCompleted: false }) response.StatusCode = 409;
                         else
                         {
-                            active = (control || audio) && pending == request.QueryString["viewer"] ? pending : null;
+                            active = pending == request.QueryString["viewer"] ? pending : null;
                             pending = null;
                             input = control && active is { Length: 32 } ? MirrorInput.Create(device!, display) : null;
                             viewerLifetime?.Dispose();
@@ -226,7 +238,7 @@ public static class DisplayMirror
                 await using var inputSession = controls;
                 response.ContentType = hevc ? "application/octet-stream" : "multipart/x-mixed-replace; boundary=frame";
                 response.SendChunked = true;
-                if (writeFrames != null)
+                if (!hevc && writeFrames != null)
                 {
                     await writeFrames(response.OutputStream, lifetime.Token);
                     return;

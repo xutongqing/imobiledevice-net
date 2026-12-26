@@ -43,12 +43,20 @@ public sealed record IpsCrashReport(
         return ParseLegacyText(content, fileName);
     }
 
+    internal static (string Header, string Body) SplitReport(string raw)
+    {
+        string text = raw.Trim();
+        int newline = text.IndexOf('\n');
+        if (newline > 0 && text.StartsWith('{') && text[..newline].TrimEnd().EndsWith('}'))
+            return (text[..newline].TrimEnd(), text[(newline + 1)..].TrimStart());
+        // A lone JSON object contains both metadata and the crash body.
+        return (text, text);
+    }
+
     private static bool TryParseJsonIps(string trimmed, string? fileName, string rawText, out IpsCrashReport? report)
     {
         report = null;
-        int firstNewline = trimmed.IndexOf('\n');
-        string headerJson = firstNewline >= 0 ? trimmed[..firstNewline].Trim() : trimmed;
-        string bodyJson = firstNewline >= 0 ? trimmed[(firstNewline + 1)..].Trim() : string.Empty;
+        var (headerJson, bodyJson) = SplitReport(trimmed);
 
         try
         {

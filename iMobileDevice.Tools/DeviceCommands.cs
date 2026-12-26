@@ -145,10 +145,12 @@ internal static class DeviceCommands
                     await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
                     {
                         ownsTemp = true;
-                        await client.CaptureMediaAsync(output, video, TimeSpan.FromSeconds(duration),
+                        long packets = await client.CaptureMediaAsync(output, video, TimeSpan.FromSeconds(duration),
                             a.Value("--display-id") is string id ? long.Parse(id, CultureInfo.InvariantCulture) : null,
                             checked((ushort)a.Number("--port", 0)), token);
+                        if (packets == 0) throw new IOException("No media packets received. Output file was not replaced.");
                     }
+                    token.ThrowIfCancellationRequested();
                     File.Move(temp, target, overwrite: true);
                     ownsTemp = false;
                 }

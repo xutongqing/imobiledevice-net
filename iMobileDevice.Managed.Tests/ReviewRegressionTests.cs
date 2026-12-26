@@ -10,6 +10,43 @@ public class ReviewRegressionTests
     private static readonly UsbmuxdDeviceInfo A = new(1, "AA-01", 0, UsbmuxdConnectionType.Usb);
     private static readonly UsbmuxdDeviceInfo B = new(2, "BB-02", 0, UsbmuxdConnectionType.Usb);
 
+    [Theory]
+    [InlineData("lockdown unpair")]
+    [InlineData("lockdown recovery")]
+    [InlineData("activation deactivate")]
+    [InlineData("developer core-device remove-file documents file")]
+    [InlineData("developer dvt kill 1234")]
+    [InlineData("profile install-wifi-profile WPA2 Fake test")]
+    [InlineData("mounter umount-personalized")]
+    [InlineData("crash sysdiagnose dir --erase")]
+    [InlineData("afc shell")]
+    [InlineData("apps afc example")]
+    [InlineData("afc webdav")]
+    [InlineData("lockdown wifi-connections on")]
+    public void WriteRoutesRequireUnambiguousIdentity(string command)
+    {
+        var argv = command.Split(' ');
+        var args = new Arguments(argv);
+        Assert.True(DeviceSelection.RequiresUniqueTarget(args));
+        Assert.Throws<ArgumentException>(() => DeviceSelection.ForDataChange(args, [A, B]));
+        Assert.Throws<ArgumentException>(() => DeviceSelection.ForDataChange(args, [B, A]));
+        Assert.Throws<ArgumentException>(() => new Arguments([.. argv, "--udid", "AA01", "--udid", "BB02"]));
+        Assert.Equal(B, DeviceSelection.ForDataChange(new([.. argv, "--udid", "bb02"]), [A, B]));
+        Assert.Equal(A, DeviceSelection.ForDataChange(args, [A with { ConnectionType = UsbmuxdConnectionType.Network }, A]));
+    }
+
+    [Fact]
+    public void ForwardingTracksTheOriginalPhoneAcrossHotplug()
+    {
+        var args = new Arguments(["usbmux", "forward", "1234", "1235"]);
+        Assert.Throws<ArgumentException>(() => ForwardCommand.PinTarget(args, [A, B]));
+        var select = ForwardCommand.PinTarget(args, [A]);
+        Assert.Equal(A, select([A]));
+        Assert.Throws<IOException>(() => select([B]));
+        var returned = A with { DeviceId = 5, SerialNumber = "aa01" };
+        Assert.Equal(returned, select([B, returned]));
+    }
+
     [Fact]
     public void RestoreSourceDoesNotImplicitlySelectTheTarget()
     {

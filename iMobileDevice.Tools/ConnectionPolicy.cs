@@ -27,7 +27,7 @@ internal static partial class Program
                 int code = await run(args, token);
                 if (code != 0) return code;
             }
-            catch (Exception e) when (!token.IsCancellationRequested && e is SocketException or TimeoutException
+            catch (Exception e) when (!token.IsCancellationRequested && e is SocketException or TimeoutException or OperationCanceledException
                 or ChannelClosedException or WebSocketException or HttpRequestException or UsbmuxdException
                 or LockdownException { ErrorCode: "DeviceNotFound" or "InvalidConnection" }
                 or IOException and not (FileNotFoundException or DirectoryNotFoundException or PathTooLongException))
@@ -101,7 +101,17 @@ internal static partial class Program
         string? key = (string?)peer?["identifier"] ?? (string?)peer?["udid"];
         if (string.IsNullOrWhiteSpace(key) || !key.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
             throw new InvalidDataException("Invalid RemotePairing identity.");
-        return new(host, port, key) { SavedUdid = (string?)peer?["udid"] };
+        return new(host, port, key) { SavedUdid = RemotePairingRecords.SavedUdid(key) };
+    }
+
+    internal static void ConfirmWirelessIdentity(Arguments args, PairedRemoteEndpoint device, string? actual)
+    {
+        string? requested = args.Value("--udid");
+        string? saved = string.IsNullOrWhiteSpace(device.SavedUdid) ? null : device.SavedUdid;
+        if (saved != null) CheckIdentity(saved, actual);
+        if (saved == null || !RsdTunnel.Matches(requested, device.Identifier))
+            CheckIdentity(requested, actual);
+        args.PinVerifiedDevice(actual!);
     }
 
     private static async Task<int> SelectedTransportAsync(Arguments args, CancellationToken token)
@@ -136,7 +146,7 @@ internal static partial class Program
             {
                 await using var tcp = new UserspaceTcpTunnel(proxy);
                 await using var rsd = await RemoteServiceDiscoveryClient.ConnectAsync(tcp, ct);
-                CheckIdentity(id ?? device.SavedUdid, rsd.UniqueDeviceId);
+                ConfirmWirelessIdentity(args, device, rsd.UniqueDeviceId);
                 await RemoteAsync(args, rsd, ct);
             });
         }

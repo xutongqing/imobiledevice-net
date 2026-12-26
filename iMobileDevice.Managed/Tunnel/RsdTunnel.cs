@@ -100,17 +100,8 @@ public sealed class RsdTunnel : IAsyncDisposable
             routes.Add(async ct => await OpenUserspaceAsync(udid, await remote(udid, ct).ConfigureAwait(false), ct).ConfigureAwait(false));
         if (native && !options.PreferNative) routes.Add(Native);
         if (options.Daemon is { } daemon)
-            routes.Add(async ct =>
-            {
-                var devices = await daemon.GetDevicesAsync(udid, ct).ConfigureAwait(false);
-                if (devices.Count == 0) throw new IOException("No matching RSD tunnel from tunneld.");
-                try
-                {
-                    foreach (var extra in devices.Skip(1)) await extra.DisposeAsync().ConfigureAwait(false);
-                }
-                catch { await devices[0].DisposeAsync().ConfigureAwait(false); throw; }
-                return await AttachAsync(udid, RsdTransport.TunnelDaemon, null, _ => Task.FromResult(devices[0]), ct).ConfigureAwait(false);
-            });
+            routes.Add(ct => AttachAsync(udid, RsdTransport.TunnelDaemon, null,
+                cancel => daemon.GetDeviceAsync(udid, cancel), ct));
         return TryRoutesAsync(routes, options.AttemptTimeout, token);
     }
 
@@ -125,7 +116,7 @@ public sealed class RsdTunnel : IAsyncDisposable
             using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
             limit.CancelAfter(timeout);
             try { return await open(limit.Token).ConfigureAwait(false); }
-            catch (OperationCanceledException ex) when (limit.IsCancellationRequested)
+            catch (OperationCanceledException ex)
             {
                 token.ThrowIfCancellationRequested();
                 failures.Add(new TimeoutException("RSD connection attempt timed out.", ex));

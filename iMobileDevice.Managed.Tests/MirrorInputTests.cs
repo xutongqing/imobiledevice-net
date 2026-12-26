@@ -62,7 +62,8 @@ public partial class CoreDeviceCommandTests
                 using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { BaseAddress = new Uri($"http://127.0.0.1:{port}") };
                 var html = await http.GetStringAsync("/", deadline.Token);
                 Assert.DoesNotContain("__TICKET__", html);
-                Assert.Equal(!control, html.Contains("const ticket=\"\";"));
+                Assert.DoesNotContain("const ticket=\"\";", html);
+                Assert.Contains("await release()", html);
                 using var response = await http.PostAsync("/input", new StringContent("{}"), deadline.Token);
                 Assert.Equal(control ? HttpStatusCode.Forbidden : HttpStatusCode.MethodNotAllowed, response.StatusCode);
             }

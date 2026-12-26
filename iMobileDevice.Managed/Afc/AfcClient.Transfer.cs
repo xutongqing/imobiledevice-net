@@ -448,6 +448,21 @@ public sealed partial class AfcClient
         }
 
         var entryValidator = new DirectoryEntryValidator(rawEntries, remoteDisplayDir);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var spellings = new HashSet<string>(StringComparer.Ordinal);
+        void ClaimLocalName(string name, string path)
+        {
+            // The previous entry has been published by now. A distinct spelling that resolves
+            // to it must never be reported as a second completed download (crash pull --erase).
+            if (!spellings.Add(name)) throw new IOException($"Repeated AFC entry '{path}'.");
+            string normalizedName = name.Normalize();
+            if (names.Add(normalizedName) || !Path.Exists(path)) return;
+            // On case-sensitive volumes a second download can have two distinct existing files.
+            // Only allow an overwrite when both spellings actually exist as directory entries.
+            if (Directory.EnumerateFileSystemEntries(currentLocalDir)
+                .Count(entry => string.Equals(Path.GetFileName(entry).Normalize(), normalizedName, StringComparison.OrdinalIgnoreCase)) < 2)
+                throw new IOException($"Multiple AFC entries map to the same local destination '{path}'.");
+        }
 
         foreach (string rawEntry in rawEntries)
         {
@@ -503,6 +518,7 @@ public sealed partial class AfcClient
 
                     try
                     {
+                        ClaimLocalName(entryName, childLocalPath);
                         EnsureLocalDirectorySafe(localTreeRoot, childLocalPath);
                         state.RecordDirectoryCompleted(childRemoteDisplay, childLocalPath, childRelative);
 
@@ -525,6 +541,7 @@ public sealed partial class AfcClient
                 else if (resolved.Info.IsRegularFile)
                 {
                     if (options.FileFilter?.Invoke(entryName) == false) continue;
+                    ClaimLocalName(entryName, childLocalPath);
                     await PullSingleFileAsync(
                         resolved.Path,
                         childRemoteDisplay,
@@ -744,32 +761,56 @@ public sealed partial class AfcClient
             bufferSize: Math.Min(options.ChunkSize, 128 * 1024),
             FileOptions.Asynchronous | FileOptions.SequentialScan);
 
-        ulong handle = await OpenFileHandleAsync(remoteFilePath, AfcFileOpenMode.WriteOnly, cancellationToken).ConfigureAwait(false);
-        bool writeSucceeded = false;
-        byte[] buffer = ArrayPool<byte>.Shared.Rent(options.ChunkSize);
+        var target = remoteFilePath;
+        if (await TryGetFileInfoAsync(target, cancellationToken).ConfigureAwait(false) is { IsSymbolicLink: true })
+            target = (await ResolveRemoteEntryAsync(target, cancellationToken).ConfigureAwait(false)).Path;
+        var staged = JoinRemotePath(GetRemoteParentPath(target), $".afc-{Guid.NewGuid():N}.tmp");
         try
         {
-            while (true)
+            ulong handle = await OpenFileHandleAsync(staged, AfcFileOpenMode.WriteOnly, cancellationToken).ConfigureAwait(false);
+            bool writeSucceeded = false;
+            byte[] buffer = ArrayPool<byte>.Shared.Rent(options.ChunkSize);
+            try
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                int bytesRead = await input.ReadAsync(buffer.AsMemory(0, options.ChunkSize), cancellationToken).ConfigureAwait(false);
-                if (bytesRead == 0)
+                while (true)
                 {
-                    break;
+                    cancellationToken.ThrowIfCancellationRequested();
+                    int bytesRead = await input.ReadAsync(buffer.AsMemory(0, options.ChunkSize), cancellationToken).ConfigureAwait(false);
+                    if (bytesRead == 0)
+                    {
+                        break;
+                    }
+
+                    await WriteFileChunkAsync(handle, buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
+                    fileBytes += bytesRead;
+                    state.AddTransferredBytes(bytesRead);
+                    state.Report(AfcTransferStage.FileProgress, remoteFilePath, localFilePath, relativePath, fileBytes, expectedSize);
                 }
 
-                await WriteFileChunkAsync(handle, buffer.AsMemory(0, bytesRead), cancellationToken).ConfigureAwait(false);
-                fileBytes += bytesRead;
-                state.AddTransferredBytes(bytesRead);
-                state.Report(AfcTransferStage.FileProgress, remoteFilePath, localFilePath, relativePath, fileBytes, expectedSize);
+                writeSucceeded = true;
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
+                await CloseHandleBestEffortAsync(handle, throwOnError: writeSucceeded).ConfigureAwait(false);
             }
 
-            writeSucceeded = true;
+            if (fileBytes != expectedSize ||
+                (await GetFileInfoAsync(staged, cancellationToken).ConfigureAwait(false)).Size != fileBytes)
+                throw new IOException($"Incomplete AFC upload for '{remoteFilePath}'.");
+            cancellationToken.ThrowIfCancellationRequested();
+            // Never remove the old destination to work around servers which refuse replacement.
+            await RenamePathAsync(staged, target, cancellationToken).ConfigureAwait(false);
         }
-        finally
+        catch
         {
-            ArrayPool<byte>.Shared.Return(buffer);
-            await CloseHandleBestEffortAsync(handle, throwOnError: writeSucceeded).ConfigureAwait(false);
+            if (!IsClosed)
+            {
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                try { await RemovePathAsync(staged, cleanup.Token).ConfigureAwait(false); }
+                catch (Exception ex) when (ex is IOException or AfcException or ObjectDisposedException or OperationCanceledException) { }
+            }
+            throw;
         }
 
         state.RecordFileCompleted(remoteFilePath, localFilePath, relativePath, fileBytes);

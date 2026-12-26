@@ -15,7 +15,7 @@ internal sealed class ManagedXCTest(Instance configuration, TextWriter? output)
     private const int Protocol = 36;
     private readonly TaskCompletionSource<uint> driver = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly TaskCompletionSource finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
-    private bool failed;
+    private volatile bool failed;
 
     internal static string DeviceFileUrl(string path)
     {
@@ -50,6 +50,12 @@ internal sealed class ManagedXCTest(Instance configuration, TextWriter? output)
     internal object? Dispatch(DtxMessage request)
     {
         var args = request.Auxiliary;
+        // Some testmanagerd versions send only the terminal case/suite status.
+        // Failure is sticky across the control and execution channels.
+        bool CountFailed(int index) => index >= args.Count ||
+            !long.TryParse(args[index]?.ToString(), out var count) || count != 0;
+        bool CaseFailed(int index) => index >= args.Count ||
+            args[index]?.ToString()?.ToLowerInvariant() is not ("passed" or "skipped" or "expected failure" or "expectedfailure");
         switch (request.Payload)
         {
             case "_requestChannelWithCode:identifier:" when args.Count == 2 && args[1] is Driver:
@@ -69,6 +75,12 @@ internal sealed class ManagedXCTest(Instance configuration, TextWriter? output)
             case "_XCT_logMessage:": case "_XCT_logDebugMessage:":
                 output?.WriteLine(args.FirstOrDefault());
                 break;
+            case "_XCT_testCaseDidFinishForTestClass:method:withStatus:duration:" when CaseFailed(2):
+            case "_XCT_testCaseWithIdentifier:didFinishWithStatus:duration:" when CaseFailed(1):
+            case "_XCT_testSuite:didFinishAt:runCount:withFailures:unexpected:testDuration:totalDuration:"
+                when CountFailed(3) || CountFailed(4):
+            case "_XCT_testSuiteWithIdentifier:didFinishAt:runCount:skipCount:failureCount:expectedFailureCount:uncaughtExceptionCount:testDuration:totalDuration:"
+                when CountFailed(4) || CountFailed(6):
             case "_XCT_testCaseDidFailForTestClass:method:withMessage:file:line:":
             case "_XCT_testCaseWithIdentifier:didRecordIssue:":
                 failed = true;
@@ -173,17 +185,19 @@ public static partial class InstalledXCTestRunner
         await using var container = major >= 17 ? null : await AppContainer.OpenAsync(lockdown, runnerBundle, AppContainerScope.Container, token).ConfigureAwait(false);
         int? existing = await instruments.GetApplicationProcessIdAsync(runnerBundle, token).ConfigureAwait(false);
         int pid = 0;
+        bool completed = false;
         async Task<int> Launch(CancellationToken ct) => pid = await instruments.LaunchApplicationAsync(runnerBundle,
             ["-NSTreatUnknownArgumentsAsOpen", "NO", "-ApplePersistenceIgnoreState", "YES"], env, killExisting: false, token: ct).ConfigureAwait(false);
         try
         {
             if (container != null) await container.WriteAllBytesAsync(file, NsKeyedArchiver.Archive(config), token).ConfigureAwait(false);
             await run.RunAsync(control, test, id, major, Launch, token).ConfigureAwait(false);
+            completed = true;
         }
         finally
         {
             using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(4));
-            if (pid > 0 && pid != existing && token.IsCancellationRequested)
+            if (pid > 0 && pid != existing && !completed)
             {
                 try
                 {

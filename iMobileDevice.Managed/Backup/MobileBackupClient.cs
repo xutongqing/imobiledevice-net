@@ -139,7 +139,9 @@ public sealed class MobileBackupClient
         IProgress<double>? progress, CancellationToken cancellationToken,
         BackupSelection? selection = null, Func<string, CancellationToken, Task>? editManifest = null)
     {
-        using var store = new BackupStorage(directory, Target);
+        using var store = BackupStorage.ForBackup(directory, Target, selection);
+        // Never inherit unselected payloads or an incomplete incremental baseline.
+        if (selection is { IsEmpty: false }) full = true;
         if (seed != null) await seed(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
         else if (!full && Directory.Exists(store.Snapshot) && new[] { "Info.plist", "Manifest.plist", "Status.plist" }.All(name =>
             new FileInfo(BackupStorage.Resolve(store.Snapshot, name)) is { Exists: true, Length: > 0 }) &&
@@ -177,7 +179,7 @@ public sealed class MobileBackupClient
         await BackupInfo.WriteAsync(store.WorkingSnapshot, info, full, completed: true, cancellationToken).ConfigureAwait(false);
         if (editManifest != null) await editManifest(store.WorkingSnapshot, cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        store.Publish();
+        store.PublishBackup(selection);
         await FinishAsync(link).ConfigureAwait(false);
         return store.Snapshot;
     }
@@ -189,7 +191,7 @@ public sealed class MobileBackupClient
         options ??= new();
         string source = options.SourceIdentifier ?? Target;
         using var store = new BackupStorage(directory, source);
-        var manifest = BackupStorage.ValidateSnapshot(store.Snapshot);
+        var manifest = BackupStorage.ValidateRestoreSource(store.Snapshot);
         var request = RestoreRequest(Target, source, manifest, options);
         BackupStorage.ValidateIdentifier(Target);
         using var targetLease = options.UseSourceInPlace && !string.Equals(source, Target, StringComparison.OrdinalIgnoreCase)

@@ -70,6 +70,7 @@ public sealed partial class CoreDeviceClient
         long count = 0;
         await foreach (var data in ReceiveMediaAsync(video, duration, displayId, port, token).ConfigureAwait(false))
         {
+            if (!HasRtpPayload(data.Span)) continue;
             BinaryPrimitives.WriteInt32BigEndian(size, data.Length);
             await destination.WriteAsync(size, token).ConfigureAwait(false);
             await destination.WriteAsync(data, token).ConfigureAwait(false);
@@ -86,6 +87,21 @@ public sealed partial class CoreDeviceClient
 
     internal IAsyncEnumerable<ReadOnlyMemory<byte>> MirrorPacketsAsync(bool video, long? display, Guid session, CancellationToken token, DisplayViewerOptions? viewer = null) =>
         ReceiveMediaAsync(video, null, display, 0, token, session, viewer);
+
+    internal static bool HasRtpPayload(ReadOnlySpan<byte> packet)
+    {
+        // Exclude RTCP, malformed CSRC/extension headers and padding-only packets.
+        if (packet.Length <= 12 || packet[0] >> 6 != 2 || (packet[1] & 127) is >= 64 and <= 95)
+            return false;
+        int start = 12 + (packet[0] & 15) * 4;
+        if ((packet[0] & 16) != 0)
+        {
+            if (packet.Length < start + 4) return false;
+            start += 4 + BinaryPrimitives.ReadUInt16BigEndian(packet[(start + 2)..]) * 4;
+        }
+        int padding = (packet[0] & 32) != 0 ? packet[^1] : 0;
+        return ((packet[0] & 32) == 0 || padding > 0) && packet.Length > start + padding;
+    }
 
     internal static byte[] ReceiverReport(uint local, uint remote, uint highest)
     {
@@ -114,12 +130,24 @@ public sealed partial class CoreDeviceClient
         uint Field(string key) => uint.TryParse(config?.GetValueOrDefault(key)?.ToString(), out var value) ? value : 0;
         uint portNumber = Field("SourcePort"), local = Field("RemoteSSRC"), remote = Field("LocalSSRC"), highest = 0;
         var feedback = video && viewer != null ? new DisplayFeedback(local, remote, viewer) : null;
-        long lastReport = Environment.TickCount64;
-        bool first = true;
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (duration.HasValue) deadline.CancelAfter(duration.Value);
+        Task? periodic = null;
+        // A still screen can stop producing RTP. Keep reporting the last sequence even then.
+        async Task ReportPeriodicallyAsync()
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
+            try
+            {
+                while (await timer.WaitForNextTickAsync(deadline.Token).ConfigureAwait(false))
+                    await receiver.ReportAsync((ushort)portNumber, ReceiverReport(local, remote, Volatile.Read(ref highest)),
+                        deadline.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (deadline.IsCancellationRequested) { }
+            catch { deadline.Cancel(); throw; }
+        }
         try
         {
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            if (duration.HasValue) deadline.CancelAfter(duration.Value);
             while (!deadline.IsCancellationRequested)
             {
                 ReadOnlyMemory<byte> data;
@@ -129,20 +157,15 @@ public sealed partial class CoreDeviceClient
                     data.Span[0] >> 6 == 2 && (data.Span[1] & 127) is not (>= 64 and <= 95))
                 {
                     ushort seq = BinaryPrimitives.ReadUInt16BigEndian(data.Span[2..]);
-                    if (first) { highest = seq; first = false; }
+                    if (periodic == null) { highest = seq; periodic = ReportPeriodicallyAsync(); }
                     else
                     {
                         ushort delta = unchecked((ushort)(seq - highest));
-                        if (delta < 32768) highest += delta;
+                        if (delta < 32768) Volatile.Write(ref highest, highest + delta);
                     }
                     if (feedback?.Observe(data.Span, Environment.TickCount64) is { } reports)
                         foreach (var report in reports)
                             await receiver.ReportAsync((ushort)portNumber, report, token).ConfigureAwait(false);
-                    if (Environment.TickCount64 - lastReport >= 1000)
-                    {
-                        await receiver.ReportAsync((ushort)portNumber, ReceiverReport(local, remote, highest), token).ConfigureAwait(false);
-                        lastReport = Environment.TickCount64;
-                    }
                 }
                 yield return data;
             }
@@ -150,6 +173,7 @@ public sealed partial class CoreDeviceClient
         }
         finally
         {
+            deadline.Cancel();
             // Only the video owner stops the shared mirror session.
             if (sharedSession == null || video)
             {
@@ -157,6 +181,7 @@ public sealed partial class CoreDeviceClient
                 try { await StopMediaAsync(null, cleanup.Token).ConfigureAwait(false); }
                 catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or NotSupportedException) { }
             }
+            if (periodic != null) await periodic.ConfigureAwait(false);
         }
     }
 }

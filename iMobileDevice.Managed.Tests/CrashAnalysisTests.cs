@@ -9,6 +9,34 @@ using Xunit;
 
 public class CrashAnalysisTests
 {
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("", "\n")]
+    [InlineData("", "\r\n")]
+    [InlineData("{\"bug_type\":\"309\"}\r\n", "\n")]
+    [InlineData("", "  \r\n\n")]
+    public void SingleObjectAndHeaderBodyReportsRetainThreads(string header, string ending)
+    {
+        const string json = """{"procName":"sample","pid":12,"threads":[{"id":21,"frames":[{"imageOffset":101}]}]}""";
+        foreach (var body in new[] { json, json.Replace("{", "{\n") })
+        {
+            var report = IpsCrashReport.Parse(header + body + ending);
+            Assert.Equal(12, report.Pid);
+            var process = Assert.Single(CrashAnalysis.Parse(report).Processes);
+            Assert.Equal("12", process.Pid);
+            var thread = Assert.Single(process.Threads);
+            Assert.Equal("21", thread.Id);
+            Assert.Equal(101UL, Assert.Single(thread.Frames).Offset);
+        }
+    }
+
+    [Fact]
+    public void DamagedCrashBodyIsNotSilentlyReducedToAnEmptyReport()
+    {
+        var report = IpsCrashReport.Parse("{\"bug_type\":\"309\"}\n{\"threads\":\n");
+        Assert.ThrowsAny<JsonException>(() => CrashAnalysis.Parse(report));
+    }
+
     private const string Report = """
         {"bug_type":"288","app_name":"Private"}
         {"product":"iPhone1,2","build":"iOS (23ABC)","binaryImages":[["00345678-0000-0000-0000-000000000abc",4096,"K"]],

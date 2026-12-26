@@ -32,12 +32,7 @@ public sealed record CrashAnalysis(string? FileName, string? BugType, string? Pr
             if (!running || subset.Length > 0) found.Add(new(pid, name, subset));
         }
 
-        var text = report.RawText.TrimStart();
-        if (text.StartsWith('{'))
-        {
-            int line = text.IndexOf('\n');
-            if (line > 0 && text[..line].TrimEnd().EndsWith('}')) text = text[(line + 1)..].TrimStart();
-        }
+        string text = IpsCrashReport.SplitReport(report.RawText).Body;
         if (text.StartsWith('{'))
         {
             using var document = JsonDocument.Parse(text);

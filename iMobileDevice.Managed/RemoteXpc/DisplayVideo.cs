@@ -25,10 +25,15 @@ public static class DisplayVideo
         Guid session, CancellationToken token, DisplayViewerOptions? viewer)
     {
         using var frames = new Frames();
-        await foreach (var packet in device.MirrorPacketsAsync(true, displayId, session, token, viewer).ConfigureAwait(false))
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(8));
+        bool started = false;
+        await foreach (var packet in device.MirrorPacketsAsync(true, displayId, session, deadline.Token, viewer).ConfigureAwait(false))
         {
-            if (frames.Accept(packet.Span) is not byte[] data) continue;
-            await WriteChunkAsync(output, data, frames.LastTimestamp, frames.LastKey, token).ConfigureAwait(false);
+            if (frames.Accept(packet.Span) is not byte[] data || (!started && !frames.LastKey)) continue;
+            await WriteChunkAsync(output, data, frames.LastTimestamp, frames.LastKey, deadline.Token).ConfigureAwait(false);
+            started = true;
+            deadline.CancelAfter(TimeSpan.FromSeconds(45));
         }
     }
 

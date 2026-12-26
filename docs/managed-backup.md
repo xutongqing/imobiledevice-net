@@ -102,6 +102,12 @@ Windows 11 x64（26H2，内部版本 26300）通过 USB 连接已配对的 `iPho
 
 `imobiledevice backup2 backup DIRECTORY` 支持重复传入 `--only` 和 `--only-regex`。预设包括 `sms`、`messages`、`contacts`、`bookmarks`、`call_history` 和 `whatsapp`。任一规则匹配即保留文件。未选中的负载会从传输流读完，设备仍可移动或复制其临时占位文件。`--patch-manifest` 强制全量备份，在发布快照前裁剪 SQLite 清单。加密清单需要备份密码。`--unback` 在本机按域和路径展开 SQLite 格式备份到 `<UDID>.unback`，使用筛选规则时还需开启清单裁剪。
 
+**筛选快照的路径已改变。** 使用筛选条件时，工具每次请求全量传输，只保留选中的内容。结果发布到 `DIRECTORY/.imobiledevice-selected/<UDID>`，CLI 会打印路径，SDK 返回该路径。同一目录中的下次筛选会更新这份筛选结果。如需同时保存不同筛选范围，请分别指定根目录。原有完整快照和正常增量备份继续使用 `DIRECTORY/<UDID>`。
+
+筛选结果带有 `.imobiledevice-selection.json`，工具拒绝将其用于整机恢复或常规增量备份。请保留该标记。未裁剪的清单仍可能列出未下载的文件。旧版本生成的筛选备份没有标记，无法自动识别。若曾在同一目录混用完整和筛选备份，请保留原文件，在新目录建立并验证完整备份。
+
+离线提取与展开明文文件时，如果 MBFile 提供了 `Size`，工具会核对实际长度。长度不符会中止发布。旧清单缺少该字段时仍允许读取，不能据此确认内容完整。
+
 CLI 的 `backup2 restore` 默认直接从来源目录服务设备请求，设备可以修改来源与目标目录。使用 `--copy` 可在私有工作目录执行并请求设备复制备份。SDK 的 `RestoreAsync` 默认保留本机快照，需要原地恢复时显式设置 `UseSourceInPlace = true`。旧版 MBDB 列举验证备份密码后使用只含元数据的工作副本，并保留可选的 MBDX 索引。
 
 ### 命令行如何选择目标设备

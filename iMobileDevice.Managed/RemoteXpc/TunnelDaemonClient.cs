@@ -4,6 +4,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Net.WebSockets;
 using System.Text.Json;
+using System.Threading.Channels;
 using iMobileDevice.Managed.Plist;
 using iMobileDevice.Managed.Usbmuxd;
 
@@ -22,6 +23,7 @@ public sealed class TunnelDaemonClient
         { Timeout = TimeSpan.FromSeconds(5), MaxResponseContentBufferSize = 4 * 1024 * 1024 };
     private readonly Uri endpoint;
     private readonly bool bridge;
+    internal string? PairingFolder { get; init; }
 
     public TunnelDaemonClient(Uri? endpoint = null, bool? bridge = null)
     {
@@ -51,8 +53,10 @@ public sealed class TunnelDaemonClient
 
     public async Task<RemoteServiceDiscoveryClient> GetDeviceAsync(string? udid = null, CancellationToken token = default)
     {
-        var devices = await OpenDevicesAsync(udid, true, token).ConfigureAwait(false);
-        if (devices.Count == 0) throw new IOException("No matching responsive device in tunneld.");
+        List<Exception> failures = [];
+        var devices = await OpenDevicesAsync(udid, true, token, failures).ConfigureAwait(false);
+        if (devices.Count == 0) throw new IOException("No matching responsive device in tunneld.",
+            failures.Count == 0 ? null : new AggregateException(failures));
         bool ambiguous = devices.Select(d => UsbmuxdClient.NormalizeUdid(d.UniqueDeviceId))
             .Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
         foreach (var device in devices.Skip(ambiguous ? 0 : 1)) await device.DisposeAsync().ConfigureAwait(false);
@@ -103,18 +107,33 @@ public sealed class TunnelDaemonClient
     public Task<IReadOnlyList<RemoteServiceDiscoveryClient>> GetDevicesAsync(string? udid = null, CancellationToken token = default) =>
         OpenDevicesAsync(udid, false, token);
 
-    private async Task<IReadOnlyList<RemoteServiceDiscoveryClient>> OpenDevicesAsync(string? udid, bool onePerDevice, CancellationToken token)
+    private async Task<IReadOnlyList<RemoteServiceDiscoveryClient>> OpenDevicesAsync(string? udid, bool onePerDevice, CancellationToken token, List<Exception>? failures = null)
     {
         var devices = new List<RemoteServiceDiscoveryClient>();
-        string? wanted = UsbmuxdClient.NormalizeUdid(udid);
+        string? wanted = RemotePairingRecords.ResolveSelector(udid, PairingFolder);
+        string? firstIdentity = null;
         try
         {
             foreach (var item in await ListAsync(token).ConfigureAwait(false))
             {
-                if (wanted != null && !string.Equals(wanted, UsbmuxdClient.NormalizeUdid(item.Udid), StringComparison.OrdinalIgnoreCase)) continue;
+                string key = UsbmuxdClient.NormalizeUdid(item.Udid)!;
+                string physical;
+                try { physical = RemotePairingRecords.SavedUdid(item.Udid, PairingFolder) ?? key; }
+                catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException or
+                    FormatException or ArgumentException or InvalidOperationException or System.Xml.XmlException)
+                {
+                    if (onePerDevice && wanted == null) throw new IOException("Cannot confirm tunnel identity.", ex);
+                    failures?.Add(ex);
+                    continue;
+                }
+                if (wanted != null && !string.Equals(wanted, key, StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(wanted, physical, StringComparison.OrdinalIgnoreCase)) continue;
+                // A failed handshake must not implicitly select another phone.
+                if (onePerDevice && !string.Equals(firstIdentity ??= physical, physical, StringComparison.OrdinalIgnoreCase))
+                    throw new ArgumentException("Multiple devices in tunneld. Specify a UDID.");
                 // Opening a second RSD session can evict the first on the same phone.
                 if (onePerDevice && devices.Any(d => string.Equals(UsbmuxdClient.NormalizeUdid(d.UniqueDeviceId),
-                    UsbmuxdClient.NormalizeUdid(item.Udid), StringComparison.OrdinalIgnoreCase))) continue;
+                    physical, StringComparison.OrdinalIgnoreCase))) continue;
                 using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
                 deadline.CancelAfter(TimeSpan.FromSeconds(5));
                 try
@@ -123,12 +142,12 @@ public sealed class TunnelDaemonClient
                     var device = await RemoteServiceDiscoveryClient.ConnectTunnelAsync(item, relay,
                         (port, ct) => relay ? OpenSocketAsync(item, port, ct) : TcpTransport.ConnectAsync(item.Address, port, ct),
                         deadline.Token).ConfigureAwait(false);
-                    if (string.Equals(UsbmuxdClient.NormalizeUdid(item.Udid), device.UniqueDeviceId?.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
+                    if (string.Equals(physical, device.UniqueDeviceId?.Replace("-", ""), StringComparison.OrdinalIgnoreCase))
                         devices.Add(device);
                     else await device.DisposeAsync().ConfigureAwait(false);
                 }
                 catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or InvalidDataException or
-                    SocketException or WebSocketException or OperationCanceledException or HttpRequestException) { }
+                    ChannelClosedException or SocketException or WebSocketException or OperationCanceledException or TimeoutException or HttpRequestException) { failures?.Add(ex); }
             }
             token.ThrowIfCancellationRequested();
             return devices;

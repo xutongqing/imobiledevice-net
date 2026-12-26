@@ -94,7 +94,10 @@ async function playHevc(){
   const surface=display.getContext('2d',{alpha:false});
   const cancel=new AbortController();
   let closed=false;
-  window.addEventListener('pagehide',()=>{closed=true;cancel.abort()},{once:true});
+  let releaseRequest;
+  const release=()=>releaseRequest??=fetch('/release',{method:'POST',headers:{'X-Viewer':ticket},keepalive:true,
+    signal:AbortSignal.timeout(5000)}).catch(()=>{});
+  window.addEventListener('pagehide',()=>{closed=true;cancel.abort();void release()},{once:true});
   let first=setTimeout(()=>cancel.abort(),12000);
   let decoder;
   try{
@@ -149,7 +152,8 @@ async function playHevc(){
       finish();
       state.textContent='Switching to MJPEG…';
       const retry=new URL(location.href);retry.searchParams.set('video','mjpeg');
-      setTimeout(()=>location.replace(retry),1000);
+      await release();
+      if(!closed)location.replace(retry);
     }
   }
 }

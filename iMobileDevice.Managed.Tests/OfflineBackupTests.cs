@@ -61,6 +61,44 @@ public sealed class OfflineBackupTests : IDisposable
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
+    public async Task EmptyAndLegacyPlaintextFilesRemainReadable(bool includeSize)
+    {
+        await CreateAsync(false);
+        using (var db = new SqliteConnection($"Data Source={Path.Combine(Snapshot, "Manifest.db")};Pooling=False"))
+        {
+            db.Open();
+            using var cmd = db.CreateCommand();
+            cmd.CommandText = "UPDATE Files SET file=@metadata WHERE flags=1";
+            cmd.Parameters.AddWithValue("@metadata", includeSize
+                ? NsKeyedArchiver.Archive(new NsKeyedArchiver.Instance("MBFile", new() { ["Size"] = 0L }))
+                : DBNull.Value);
+            cmd.ExecuteNonQuery();
+        }
+        if (includeSize) await File.WriteAllBytesAsync(Path.Combine(Snapshot, Id[..2], Id), []);
+        await using var backup = await OfflineBackup.OpenAsync(Snapshot, SqliteFactory.Instance);
+        using var output = new MemoryStream();
+        await backup.ExtractAsync(Domain, Relative, output);
+        Assert.Equal(includeSize ? Array.Empty<byte>() : Content, output.ToArray());
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(100)]
+    public async Task ExtractAndUnpackRejectIncorrectPlaintextSizeBeforePublishing(int size)
+    {
+        await CreateAsync(false);
+        await File.WriteAllBytesAsync(Path.Combine(Snapshot, Id[..2], Id), new byte[size]);
+        await using var backup = await OfflineBackup.OpenAsync(Snapshot, SqliteFactory.Instance);
+        using var output = new MemoryStream();
+        await Assert.ThrowsAsync<InvalidDataException>(() => backup.ExtractAsync(Domain, Relative, output));
+        Assert.Empty(output.ToArray());
+        await Assert.ThrowsAsync<InvalidDataException>(() => backup.UnpackAsync());
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
     public async Task ListExtractAndPublishDoNotModifySnapshot(bool encrypted)
     {
         await CreateAsync(encrypted);

@@ -28,9 +28,13 @@ public sealed class BackupSelection
     private readonly Rule[] rules;
     private readonly Regex[] expressions;
 
+    internal string[] PresetsUsed { get; }
+    internal IEnumerable<string> Patterns => expressions.Select(r => r.ToString());
+
     public BackupSelection(IEnumerable<string>? only = null, IEnumerable<string>? onlyRegex = null)
     {
-        rules = (only ?? []).SelectMany(name => Presets.TryGetValue(name, out var group) ? group
+        PresetsUsed = (only ?? []).ToArray();
+        rules = PresetsUsed.SelectMany(name => Presets.TryGetValue(name, out var group) ? group
             : throw new ArgumentException($"Unknown backup selection '{name}'. Expected one of {string.Join(", ", Presets.Keys)}.")).ToArray();
         expressions = (onlyRegex ?? []).Select(pattern => new Regex(pattern, RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2))).ToArray();
     }

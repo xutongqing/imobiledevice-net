@@ -232,6 +232,33 @@ public sealed class MobileBackupTests : IDisposable
         Assert.True(options.GetBoolean("RestoreSystemFiles"));
     }
 
+    [Theory]
+    [InlineData("sms")]
+    [InlineData(null)]
+    public void FilteredPublicationCannotReplaceOrSeedAFullSnapshot(string? preset)
+    {
+        var selection = preset == null ? new BackupSelection(onlyRegex: ["SMS"]) : new BackupSelection([preset]);
+        using var full = BackupStorage.ForBackup(root, "phone", new BackupSelection());
+        MakeSnapshot(full.WorkingSnapshot);
+        full.Publish();
+        string path;
+        using (var partial = BackupStorage.ForBackup(root, "phone", selection))
+        {
+            MakeSnapshot(partial.WorkingSnapshot);
+            File.WriteAllText(Path.Combine(partial.WorkingSnapshot, "Manifest.db"), "partial");
+            partial.PublishBackup(selection);
+            path = partial.Snapshot;
+        }
+        Assert.Equal("good", File.ReadAllText(Path.Combine(full.Snapshot, "Manifest.db")));
+        BackupStorage.ValidateRestoreSource(full.Snapshot);
+        Assert.Equal("partial", File.ReadAllText(Path.Combine(path, "Manifest.db")));
+        Assert.Throws<InvalidDataException>(() => BackupStorage.ValidateRestoreSource(path));
+        Assert.Throws<InvalidDataException>(() => BackupStorage.ForBackup(Path.GetDirectoryName(path)!, "phone", null));
+        using (var interrupted = BackupStorage.ForBackup(root, "phone", selection))
+            MakeSnapshot(interrupted.WorkingSnapshot);
+        Assert.Equal("partial", File.ReadAllText(Path.Combine(path, "Manifest.db")));
+    }
+
     [Fact]
     public void FailedPublicationKeepsCompletedSnapshotAndRetriesOnNextOpen()
     {

@@ -18,9 +18,17 @@ public class ManagedRunnerTests
     }
 
     [Theory]
-    [InlineData(16)]
-    [InlineData(18)]
-    public async Task ControlAndTestChannelsNegotiateRunnerAndReturnConfiguration(int major)
+    [InlineData(16, "passed", false)]
+    [InlineData(18, "passed", false)]
+    [InlineData(16, "failed", true)]
+    [InlineData(18, "failed", true)]
+    [InlineData(16, "suite", true)]
+    [InlineData(18, "suite", true)]
+    [InlineData(18, "exception", true)]
+    [InlineData(18, "issue", true)]
+    [InlineData(18, "skipped", false)]
+    [InlineData(18, "expected", false)]
+    public async Task ControlAndTestChannelsNegotiateRunnerAndReturnConfiguration(int major, string result, bool failure)
     {
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         var ct = deadline.Token;
@@ -63,8 +71,30 @@ public class ManagedRunnerTests
         Assert.Equal("org.test", map["targetApplicationBundleID"]);
         Assert.Equal(id.ToByteArray(true), Assert.IsType<byte[]>(Assert.IsType<Map>(map["sessionIdentifier"])["NS.uuidbytes"]));
         Assert.Equal(unchecked((uint)-7), await started.Task.WaitAsync(ct));
-        await device.InvokeAsync(7, "_XCT_didFinishExecutingTestPlan", expectsReply:false, cancellationToken:ct);
-        await task;
+        Task Report(string selector, params object[] args) => device.InvokeAsync(7, selector,
+            args.Select(DtxAuxArg.Archived).ToArray(), expectsReply: false, cancellationToken: ct);
+        if (result == "issue")
+            await Report("_XCT_testCaseWithIdentifier:didRecordIssue:", "sample", "failed");
+        else if (result is "suite" or "exception" or "expected")
+        {
+            if (major < 17)
+                await Report("_XCT_testSuite:didFinishAt:runCount:withFailures:unexpected:testDuration:totalDuration:",
+                    "sample", "time", 1, 1, 0, 0.1, 0.1);
+            else
+                await Report("_XCT_testSuiteWithIdentifier:didFinishAt:runCount:skipCount:failureCount:expectedFailureCount:uncaughtExceptionCount:testDuration:totalDuration:",
+                    "sample", "time", 1, 0, result == "suite" ? 1 : 0, result == "expected" ? 1 : 0,
+                    result == "exception" ? 1 : 0, 0.1, 0.1);
+        }
+        else if (major < 17)
+            await Report("_XCT_testCaseDidFinishForTestClass:method:withStatus:duration:", "sample", "test", result, 0.1);
+        else await Report("_XCT_testCaseWithIdentifier:didFinishWithStatus:duration:", "sample", result, 0.1);
+        await Report("_XCT_didFinishExecutingTestPlan");
+        if (failure)
+        {
+            var error = await Assert.ThrowsAsync<IOException>(() => task);
+            Assert.Contains("test failures", error.Message);
+        }
+        else await task;
         Assert.Contains("_IDE_authorizeTestSessionWithProcessID:", methods);
         Assert.Contains(major >= 17 ? "_IDE_initiateControlSessionWithCapabilities:" : "_IDE_initiateControlSessionWithProtocolVersion:", methods);
     }

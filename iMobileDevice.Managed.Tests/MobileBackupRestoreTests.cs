@@ -280,6 +280,18 @@ public class MobileBackupRestoreTests
             string db = Path.Combine(snapshot, "Manifest.db");
             Assert.Equal("full", File.ReadAllText(db));
             Assert.True(BackupStorage.ValidateSnapshot(snapshot).GetBoolean("IsEncrypted"));
+            // A selection in the same directory must have its own transaction and force a full
+            // device request, even when the caller asks for an incremental backup.
+            string partial = await client.BackupSelectedAsync(destination, new BackupSelection(["sms"]),
+                full: false, cancellationToken: token);
+            Assert.NotEqual(snapshot, partial);
+            Assert.True(BackupStorage.IsSelected(partial));
+            Assert.Equal("filtered", File.ReadAllText(Path.Combine(partial, "Manifest.db")));
+            Assert.False(File.Exists(Path.Combine(partial, "aa", "data")));
+            Assert.Equal("unchanged", File.ReadAllText(Path.Combine(snapshot, "aa", "data")));
+            Assert.Equal("full", File.ReadAllText(db));
+            await Assert.ThrowsAsync<InvalidDataException>(() => client.RestoreAsync(
+                Path.GetDirectoryName(partial)!, cancellationToken: token));
             var failure = await Assert.ThrowsAsync<MobileBackupException>(() =>
                 client.BackupAsync(destination, full: false, cancellationToken: token));
             Assert.Equal(105, failure.ErrorCode);
@@ -320,9 +332,9 @@ public class MobileBackupRestoreTests
             usage.Remove("AmountDataAvailable");
             await Reply("GetValue", new() { ["Value"] = usage });
 
-            foreach (string version in new[] { "full", "interrupted", "incremental" })
+            foreach (string version in new[] { "full", "filtered", "interrupted", "incremental" })
             {
-                bool full = version == "full", fail = version == "interrupted";
+                bool full = version is "full" or "filtered", fail = version == "interrupted";
                 using var backup = await Service(MobileBackupClient.ServiceName, 1001);
                 var link = new BackupWire(backup.GetStream());
                 await link.SendAsync(new PlistArray { "DLMessageVersionExchange", 400, 0 }, token);

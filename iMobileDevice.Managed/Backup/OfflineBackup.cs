@@ -129,7 +129,7 @@ public sealed class OfflineBackup : IAsyncDisposable
         await CopyAsync(entry, metadata, destination, cancellationToken).ConfigureAwait(false);
     }
 
-    private byte[]? Metadata(DbDataReader rows) => IsEncrypted && !rows.IsDBNull(3) ? (byte[])rows[3] : null;
+    private static byte[]? Metadata(DbDataReader rows) => !rows.IsDBNull(3) ? (byte[])rows[3] : null;
 
     private async Task CopyAsync(BackupFileEntry entry, byte[]? metadata, Stream output, CancellationToken token)
     {
@@ -139,6 +139,18 @@ public sealed class OfflineBackup : IAsyncDisposable
         await using var input = File.OpenRead(File.Exists(hashed) ? hashed : BackupStorage.Resolve(Snapshot, id));
         if (!IsEncrypted)
         {
+            if (metadata is { Length: > 0 } && NsKeyedArchiver.Unarchive(metadata) is Dictionary<string, object?> values &&
+                values.TryGetValue("Size", out var size))
+            {
+                long expected = size switch
+                {
+                    long n when n >= 0 => n,
+                    ulong n when n <= long.MaxValue => (long)n,
+                    _ => throw new InvalidDataException("Invalid file size in backup metadata.")
+                };
+                if (input.Length != expected)
+                    throw new InvalidDataException($"Backup file {id} has {input.Length} bytes, expected {expected}.");
+            }
             await input.CopyToAsync(output, token).ConfigureAwait(false);
             return;
         }

@@ -436,6 +436,39 @@ public sealed class AfcTransferTests : IDisposable
         Assert.Empty(Directory.GetFiles(treeOut, "*.afctmp", SearchOption.AllDirectories));
     }
 
+    [Theory]
+    [InlineData("App.ips", "app.ips")]
+    [InlineData("caf\u00e9.ips", "cafe\u0301.ips")]
+    public async Task CollidingPullNamesNeverProduceTwoDeletableCopiesForOneFile(string first, string second)
+    {
+        await using var server = new SimulatedAfcServer();
+        server.AddFile("/reports/" + first, "first"u8.ToArray());
+        server.AddFile("/reports/" + second, "second"u8.ToArray());
+        await using var afc = server.CreateClient();
+        var result = await afc.PullAsync("/reports", tempRoot, new AfcPullOptions { IgnoreErrors = true });
+        int written = Directory.GetFiles(tempRoot, "*", SearchOption.AllDirectories).Length;
+        Assert.Equal(written, result.CompletedFiles.Count);
+        Assert.Equal(written == 1, result.HasFailures);
+        Assert.Equal(2, result.Failures.Count + result.CompletedFiles.Count);
+        Assert.True(server.FileExists("/reports/" + first));
+        Assert.True(server.FileExists("/reports/" + second));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task StagedUploadProtectsExistingFileOnFailure(bool full)
+    {
+        await using var server = new SimulatedAfcServer { DiskFullOnWriteChunk = full ? 2 : null, RejectRename = !full };
+        server.AddFile("/file", "original"u8.ToArray());
+        var source = Path.Combine(tempRoot, "source");
+        await File.WriteAllTextAsync(source, "replacement");
+        await using var afc = server.CreateClient();
+        await Assert.ThrowsAsync<AfcTransferException>(() => afc.PushAsync(source, "/file", new AfcPushOptions { ChunkSize = 4 }));
+        Assert.Equal("original"u8.ToArray(), server.GetFileBytes("/file"));
+        Assert.DoesNotContain(await afc.ReadDirectoryAsync("/"), name => name.StartsWith(".afc-", StringComparison.Ordinal));
+    }
+
     [Fact]
     public async Task Push_CancelledMidChunk_StopsPromptlyAndClosesAfcTransport()
     {
@@ -448,7 +481,7 @@ public sealed class AfcTransferTests : IDisposable
         await using var server = new SimulatedAfcServer();
         var reachedSecondWrite = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var releaseServer = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        server.PauseWriteOnChunk("/upload/push_cancel_src/02_slow.bin", chunkIndexOneBased: 2, reachedSecondWrite, releaseServer);
+        server.PauseWriteOnChunk("/upload/push_cancel_src", chunkIndexOneBased: 2, reachedSecondWrite, releaseServer);
 
         await using var afc = server.CreateClient();
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
@@ -636,6 +669,7 @@ public sealed class AfcTransferTests : IDisposable
         public AfcErrorCode CloseError { get; set; } = AfcErrorCode.Success;
         public int ReadChunkCount { get; private set; }
         public int WriteChunkCount { get; private set; }
+        public bool RejectRename { get; init; }
         public int? DiskFullOnWriteChunk { get; init; }
         public List<string> ReadDirectoriesCalled { get; } = [];
 
@@ -862,6 +896,7 @@ public sealed class AfcTransferTests : IDisposable
 
                 case AfcOperation.RenamePath:
                 {
+                    if (RejectRename) return Status(AfcErrorCode.PermDenied);
                     var names = Encoding.UTF8.GetString(headerPayload).Split('\0');
                     string from = Canonical(names[0]), to = Canonical(names[1]);
                     if (!nodes.ContainsKey(from)) return Status(AfcErrorCode.ObjectNotFound);
@@ -981,7 +1016,7 @@ public sealed class AfcTransferTests : IDisposable
 
                     open.ChunkCounter++;
                     if (open.ChunkCounter == DiskFullOnWriteChunk) return Status(AfcErrorCode.NoSpaceLeft);
-                    if (writePauses.TryGetValue(open.Path, out var pause) && pause.ChunkIndex == open.ChunkCounter)
+                    if (writePauses.TryGetValue(AfcClient.GetRemoteParentPath(open.Path), out var pause) && pause.ChunkIndex == open.ChunkCounter)
                     {
                         pause.Reached.TrySetResult();
                         await pause.Release.Task.WaitAsync(ct).ConfigureAwait(false);

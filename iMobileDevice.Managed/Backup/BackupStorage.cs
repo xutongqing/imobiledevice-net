@@ -162,6 +162,45 @@ internal sealed class BackupStorage : IDisposable
         return PlistSerializer.Parse(File.ReadAllBytes(path)).AsDictionary();
     }
 
+    private const string SelectionMarker = ".imobiledevice-selection.json";
+
+    internal static BackupStorage ForBackup(string directory, string identifier, BackupSelection? selection)
+    {
+        bool selected = selection is { IsEmpty: false };
+        var store = new BackupStorage(selected ? Resolve(Path.GetFullPath(directory), ".imobiledevice-selected") : directory, identifier);
+        try
+        {
+            if (Directory.Exists(store.Snapshot) && selected != IsSelected(store.Snapshot))
+                throw new InvalidDataException("Full and filtered backups must use separate locations.");
+            return store;
+        }
+        catch
+        {
+            store.Dispose();
+            throw;
+        }
+    }
+
+    internal static bool IsSelected(string folder) => File.Exists(Resolve(folder, SelectionMarker));
+
+    internal static PlistDictionary ValidateRestoreSource(string folder)
+    {
+        if (IsSelected(folder))
+            throw new InvalidDataException("A filtered snapshot cannot be used for a device restore.");
+        return ValidateSnapshot(folder);
+    }
+
+    internal void PublishBackup(BackupSelection? selection)
+    {
+        if (selection is { IsEmpty: false })
+        {
+            using var file = File.Open(Resolve(WorkingSnapshot, SelectionMarker), FileMode.CreateNew, FileAccess.Write);
+            System.Text.Json.JsonSerializer.Serialize(file, new { filtered = true, selection.PresetsUsed, selection.Patterns });
+            file.Flush(true);
+        }
+        Publish();
+    }
+
     public static PlistDictionary ValidateSnapshot(string folder)
     {
         _ = ReadMetadata(folder, "Info.plist");

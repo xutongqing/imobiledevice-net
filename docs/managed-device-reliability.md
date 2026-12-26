@@ -2,6 +2,13 @@
 
 下文的 `UDID` 来自 `imobiledevice usbmux list --usb`。重启后等待设备时，工具按原来的连接类型与设备标识核对身份。
 
+### 选机及异常处理
+
+- 写操作、可写 WebDAV 和交互式服务要求目标唯一。重复指定 `--udid` 会被拒绝。同一物理设备有多条连接时优先使用 USB。多台设备并存时请显式选机。
+- `usbmux forward` 在监听前固定物理 UDID。原机离线时新连接失败，原机换 DeviceId 重连后可继续使用同一主机端口。
+- 首条 RSD 路由握手中断时尝试该设备的其他路径。无线记录标识与 UDID 不同的情况下，需要本机配对记录的 `peer_udid` 与 RSD 握手结果一致。远程目录中的设备信息不能替代本机记录。
+- 内部连接超时允许只读订阅重试。手动取消会停止订阅，日志文件打开或写入失败也会停止。
+
 ## 1. 日志和重连
 
 ```sh
@@ -72,6 +79,8 @@ imobiledevice crash parse /stacks.ips --process SpringBoard --running --udid UDI
 - 下载筛选匹配文件名，递归进入子目录。只有显式使用 `--erase` 并且没有传输失败时才删除成功下载的文件。
 - `crash parse`、`crash parse-latest` 和 `crash shell` 中的解析命令默认返回结构化分析，包含进程、线程和栈。`--raw` 可保留旧版带原文的报告。可重复 `--process NAME_OR_PID`，用 `--running` 筛选运行线程，用 `--all` 输出所有线程。不同类型的报告提供的字段不同，例如内存压力报告可能只有进程清单。
 - `--symbols DIR` 读取本地 Mach-O 符号，`--kernelcache FILE` 支持内核及其 fileset。压缩镜像和可选的 `--kernel-signatures DIR` 需要安装 ipsw。只有显式指定 `--symbol-server URL` 才向该服务的 `/functions` 接口提交机型、系统构建、镜像 UUID 和未解析的偏移或内核地址。SDK 入口为 `CrashAnalysis.Parse` 和 `SymbolicateAsync`。
+
+AFC 和应用容器上传先写入目标目录的临时文件，核对长度后通过改名发布。设备拒绝替换或空间不足时会报告失败，不会先删除旧文件。连接中断可能留下 `.afc-*.tmp`。下载时同一目录中多个名称映射到同一本地路径会触发错误。即使启用 `--ignore-errors`，出现失败记录也不会执行 `crash pull --erase` 的清理步骤。
 
 ## 4. 开发者镜像
 

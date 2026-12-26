@@ -12,6 +12,17 @@ internal static class ForwardCommand
 {
     private const string ReadyVariable = "IMOBILEDEVICE_FORWARD_READY_PIPE";
 
+    internal static Func<IReadOnlyList<UsbmuxdDeviceInfo>, UsbmuxdDeviceInfo> PinTarget(
+        Arguments args, IReadOnlyList<UsbmuxdDeviceInfo> initial)
+    {
+        var selected = DeviceSelection.ForDataChange(args, initial);
+        string id = UsbmuxdClient.NormalizeUdid(selected.SerialNumber)
+            ?? throw new IOException("Missing device identity.");
+        return devices => UsbmuxdClient.MatchingDevices(devices, id, null)
+            .OrderByDescending(d => d.ConnectionType == UsbmuxdConnectionType.Usb).FirstOrDefault()
+            ?? throw new IOException("The selected forwarding device is disconnected.");
+    }
+
     internal static async Task RunAsync(Arguments args, UsbmuxdClient mux, CancellationToken token)
     {
         if (args.Has("--daemonize"))
@@ -25,9 +36,10 @@ internal static class ForwardCommand
         var ip = IPAddress.TryParse(host, out var literal) ? literal : (await Dns.GetHostAddressesAsync(host, token)).First();
         ushort src = ushort.Parse(args[0]), dst = ushort.Parse(args[1]);
         if (src == 0 || dst == 0) throw new ArgumentException("Ports must be between 1 and 65535.");
+        var resolve = PinTarget(args, await mux.ListDevicesAsync(token));
         await using var forward = new PortForwarder(new IPEndPoint(ip, src), async ct =>
         {
-            var device = await mux.SelectDeviceAsync(args.Value("--udid"), cancellationToken: ct) ?? throw new IOException("No matching device.");
+            var device = resolve(await mux.ListDevicesAsync(ct));
             return await mux.ConnectAsync(device.DeviceId, dst, ct);
         }, token, ex => Console.Error.WriteLine(ex.Message));
         await SignalReadyAsync(ready, token);

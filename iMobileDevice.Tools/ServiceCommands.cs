@@ -11,6 +11,35 @@ using static DeviceCommands;
 
 internal static class ServiceCommands
 {
+    // Local disk errors must not look like transport failures to --reconnect.
+    internal sealed class LogDestination : IAsyncDisposable
+    {
+        private readonly StreamWriter? file;
+
+        internal LogDestination(string? path, bool append)
+        {
+            if (path == null) return;
+            try { file = new StreamWriter(path, append); }
+            catch (IOException ex) { throw new InvalidOperationException("Cannot open local log output.", ex); }
+        }
+
+        internal async Task WriteAsync(string line)
+        {
+            try
+            {
+                await (file ?? Console.Out).WriteLineAsync(line);
+                if (file != null) await file.FlushAsync();
+            }
+            catch (IOException ex) { throw new InvalidOperationException("Cannot write local log output.", ex); }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            try { if (file != null) await file.DisposeAsync(); }
+            catch (IOException ex) { throw new InvalidOperationException("Cannot close local log output.", ex); }
+        }
+    }
+
     internal static Func<string, string, bool> LogLabelFilter(Arguments args)
     {
         var subsystems = args.Values("--subsystem").Select(Glob).ToArray();
@@ -238,7 +267,7 @@ internal static class ServiceCommands
                 bool showOffset = a.Has("--image-offset") || a.Has("--symbolicate") || symbols != null;
                 var matches = TraceProfileCommands.LineFilter(a);
                 var keepLabel = LogLabelFilter(a);
-                await using (var file = (a.Optional ?? a.Value("--out")) is { } output ? new StreamWriter(output, a.AppendOutput) { AutoFlush = true } : null)
+                await using (var destination = new LogDestination(a.Optional ?? a.Value("--out"), a.AppendOutput))
                 await foreach (var e in trace.WatchSyslogAsync(options, token))
                 {
                     if (e.IsActivity && !activities) continue;
@@ -264,7 +293,7 @@ internal static class ServiceCommands
                         }
                         line = value.ToJsonString();
                     }
-                    await (file ?? Console.Out).WriteLineAsync(line);
+                    await destination.WriteAsync(line);
                 }
                 break;
             default: throw new ArgumentException(a.Command);

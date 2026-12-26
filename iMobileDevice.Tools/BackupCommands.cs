@@ -133,6 +133,7 @@ internal static class BackupCommands
         var snapshot = await client.BackupSelectedAsync(args[0], selection, args.Has("--full"),
             patch ? (folder, ct) => PruneAsync(folder, selection, password, ct) : null, progress, token);
         progress?.Published();
+        if (!selection.IsEmpty) Console.Error.WriteLine($"Filtered backup saved to {snapshot} (not restorable).");
         if (unpack) Console.WriteLine(await BackupUnpack.RunAsync(snapshot, password, token));
     }
 

@@ -62,9 +62,11 @@ internal static partial class Program
         {
             var (daemon, id) = TunnelDaemonClient.FromSelector(selector);
             var expected = UsbmuxdClient.NormalizeUdid(args.Value("--udid"));
+            await using var remote = await daemon.GetDeviceAsync(id ?? expected, token);
+            // GetDeviceAsync already resolved the directory key through local pairing data.
             if (expected != null && id != null && !string.Equals(expected, id, StringComparison.OrdinalIgnoreCase))
-                throw new ArgumentException("--udid and --tunnel identify different devices.");
-            await using var remote = await daemon.GetDeviceAsync(expected ?? id, token);
+                CheckIdentity(expected, remote.UniqueDeviceId);
+            args.PinVerifiedDevice(remote.UniqueDeviceId!);
             await RemoteAsync(args, remote, token);
             return 0;
         }
@@ -197,8 +199,9 @@ internal static partial class Program
             }
             if (connection is not ("usb" or "network") || quic)
                 throw new NotSupportedException("Select usb, network (usbmux) or wifi (RemotePairing). The Lockdown proxy requires TCP.");
-            var usb = await mux.SelectDeviceAsync(args.Value("--udid"), connection == "usb" ? UsbmuxdConnectionType.Usb : UsbmuxdConnectionType.Network, token)
-                ?? throw new IOException("No matching device on the selected connection.");
+            var source = connection == "usb" ? UsbmuxdConnectionType.Usb : UsbmuxdConnectionType.Network;
+            var usb = DeviceSelection.ForDataChange(args, (await mux.ListDevicesAsync(token))
+                .Where(d => d.ConnectionType == source).ToArray());
             await using var transport = await LockdownClient.ConnectAsync(mux, usb, cancellationToken: token);
             await ExternalTunnel.RunAsync(transport, args.Has("--script-mode"), token);
             return 0;
@@ -237,7 +240,10 @@ internal static partial class Program
             if (!args.Has("--reconnect") || timeout is < 1 or > 3600)
                 throw new ArgumentException("Use --reconnect with a timeout of 1 to 3600 seconds.");
             await using (var restart = await LockdownClient.ConnectAsync(mux, device, cancellationToken: token))
+            {
+                CheckIdentity(device.SerialNumber, await restart.GetStringValueAsync("UniqueDeviceID", cancellationToken: token));
                 await ServiceCommands.DiagnosticsAsync(args, restart, token);
+            }
             // The phone defers reboot until the requesting connections are closed.
             var online = await mux.WaitForReconnectAsync(device, TimeSpan.FromSeconds(timeout), token);
             Json(new { reconnected = true, online.DeviceId, online.ConnectionType });
@@ -246,6 +252,9 @@ internal static partial class Program
         await using var lockdown = command.StartsWith("backup2 ", StringComparison.Ordinal)
             ? await DeviceSelection.ConnectBackupTargetAsync(mux, device, token)
             : await LockdownClient.ConnectAsync(mux, device, handshake: command is not ("lockdown pair" or "lockdown unpair" or "lockdown pair-supervised"), cancellationToken: token);
+        if (DeviceSelection.RequiresUniqueTarget(args) && lockdown.SessionId != null &&
+            !command.StartsWith("backup2 ", StringComparison.Ordinal))
+            CheckIdentity(device.SerialNumber, await lockdown.GetStringValueAsync("UniqueDeviceID", cancellationToken: token));
         return await DispatchLockdownAsync(args, lockdown, mux, token);
     }
 

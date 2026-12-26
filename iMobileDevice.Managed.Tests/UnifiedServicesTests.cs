@@ -8,6 +8,7 @@ using System.Text.Json;
 using iMobileDevice.Managed.Lockdown;
 using iMobileDevice.Managed.RemoteXpc;
 using iMobileDevice.Managed.Services;
+using iMobileDevice.Managed.Tunnel;
 using iMobileDevice.Tools;
 using Xunit;
 using Cli = iMobileDevice.Tools.Program;
@@ -72,6 +73,53 @@ public class UnifiedServicesTests
         Assert.Equal(new[] {"userspace","remotepairing","tunneld"}, Cli.RouteOrder(null, false, new Version(17,4)));
         Assert.Equal("native", Cli.RouteOrder("NATIVE", true, new Version(18,2))[0]);
         Assert.Equal("tunneld", Cli.RouteOrder("tunneld", false, null)[0]);
+    }
+
+    [Fact]
+    public async Task ReconnectNeverRetriesAnUnwritableLocalLog()
+    {
+        var args = new Arguments(["syslog", "live"]);
+        args.EnableReconnect();
+        int calls = 0;
+        var temp = Directory.CreateTempSubdirectory();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        try
+        {
+            var output = Path.Combine(temp.FullName, "log");
+            using var locked = File.Open(output, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => Cli.SubscribeAsync(args, async (_, _) =>
+            {
+                calls++;
+                await using var file = new ServiceCommands.LogDestination(output, true);
+                await file.WriteAsync("entry");
+                return 0;
+            }, deadline.Token));
+            Assert.Equal(1, calls);
+        }
+        finally { temp.Delete(true); }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InternalTimeoutRetriesButUserCancellationStops(bool http)
+    {
+        Exception Deadline() => http ? new TaskCanceledException("http", new TimeoutException()) : new OperationCanceledException();
+        var args = new Arguments(["syslog", "live"]);
+        args.EnableReconnect();
+        int calls = 0;
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        Assert.Equal(17, await Cli.SubscribeAsync(args, (_, _) =>
+            ++calls == 1 ? Task.FromException<int>(Deadline()) : Task.FromResult(17), stop.Token));
+        Assert.Equal(2, calls);
+        bool triedNext = false;
+        await Assert.ThrowsAsync<IOException>(() => RsdTunnel.TryRoutesAsync([
+            _ => Task.FromException<RsdTunnel>(Deadline()),
+            _ => { triedNext = true; throw new IOException(); }
+        ], TimeSpan.FromSeconds(25), stop.Token));
+        Assert.True(triedNext);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            Cli.SubscribeAsync(args, (_, _) => { stop.Cancel(); throw new OperationCanceledException(stop.Token); }, stop.Token));
     }
 
     [Fact]

@@ -66,6 +66,10 @@ imobiledevice developer core-device screen-capture record wifi.mp4 --connection-
 
 ## HTTPS 与 CoreDevice 视频
 
+网页 HEVC 播放在 8 秒内未收到可输出的首个关键帧，或之后连续 45 秒没有输出帧，服务端会结束等待。浏览器切换 MJPEG 前会按本次观看凭据请求释放会话。收到首个 RTP 包后，即使画面静止，接收端仍定时发送 RTCP 接收报告。
+
+`display start-video-stream` 和 `display start-audio-stream` 仅把带有效负载的 RTP 包写入临时文件。若规定时间内没有收到有效包，命令失败并保留已有文件。收到 RTP 数据并不保证包含可解码的完整视频关键帧。
+
 在 `developer core-device display serve-web` 后加 `--https` 可使用当前进程临时生成的自签名证书。浏览器会提示证书未受信任。工具不修改系统信任设置。截图流仍仅允许回环地址，输入控制同样限回环地址。服务端关闭后临时证书失效。
 
 支持 CoreDevice HEVC 视频的设备可由浏览器 WebCodecs 直接解码，不需要主机 FFmpeg。网页在安全上下文中检查浏览器的 HEVC 支持，按关键帧开始解码。浏览器不支持或解码失败时改用 MJPEG。可加 `--mjpeg` 或设置 `DisplayViewerOptions.BrowserHevc = false` 直接选择 MJPEG，该视频转换路径需要 FFmpeg。iOS 18 的截图流保持原有方式。原生 HEVC 播放已在 macOS Chrome 上用 VideoToolbox 生成的合成样本验证，尚未用支持新版视频流的手机验证。

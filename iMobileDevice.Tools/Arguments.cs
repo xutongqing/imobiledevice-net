@@ -330,7 +330,6 @@ internal sealed class Arguments
             "diagnostics battery monitor" or "notification observe" or "notification observe-all")
             && !Command.StartsWith("developer core-device monitor-", StringComparison.Ordinal))
             throw new ArgumentException("Global --reconnect requires a read-only subscription. For one restart use diagnostics restart --reconnect.");
-        if (Values("--udid").Length > 1) throw new ArgumentException("Specify at most one --udid.");
         Reconnecting = true;
     }
 
@@ -338,7 +337,14 @@ internal sealed class Arguments
     {
         if (!Reconnecting) return;
         Program.CheckIdentity(Value("--udid"), id);
-        options["--udid"] = [id!];
+        PinVerifiedDevice(id!);
+    }
+
+    internal void PinVerifiedDevice(string id)
+    {
+        // Preserve the distinction between implicit selection and an explicit UDID for erase.
+        if (Reconnecting || (Has("--udid") && !Command.EndsWith(" erase-device", StringComparison.Ordinal)))
+            options["--udid"] = [id];
     }
 
     internal string Command { get; }
@@ -438,18 +444,20 @@ internal sealed class Arguments
             if (key == "--rsd" && !v.Contains(',')) v += "," + (++i < args.Length ? args[i] : throw new ArgumentException("Expected --rsd HOST PORT."));
             list.Add(v);
         }
+        if (Values("--udid").Length > 1)
+            throw new ArgumentException("Specify at most one --udid.");
         if (CommonTransport && Transports.Any(Has) &&
             (Transports.Count(Has) > 1 || Transports.Any(k => Values(k).Length > 1) ||
-            Has("--rsd") || Has("--tunnel") || Has("--offline") || Has("--connection-type") || Values("--udid").Length > 1))
+            Has("--rsd") || Has("--tunnel") || Has("--offline") || Has("--connection-type")))
             throw new ArgumentException("Select one device transport and at most one --udid.");
         if (Has("--backup-directory") && (Values("--backup-directory").Length != 1 || string.IsNullOrWhiteSpace(Value("--backup-directory"))))
             throw new ArgumentException("Expected a single --backup-directory.");
         if (Has("--max-idle-timeout") && (Has("--native") || !string.Equals(Value("--protocol"), "quic", StringComparison.OrdinalIgnoreCase)))
             throw new ArgumentException("--max-idle-timeout requires --protocol quic.");
         if (Has("--tunnel") && (Has("--rsd") || Has("--native") || Has("--connection-type") ||
-            Values("--tunnel").Length != 1 || Values("--udid").Length > 1))
+            Values("--tunnel").Length != 1))
             throw new ArgumentException("Specify a single --tunnel without --native, --rsd or --connection-type.");
-        if ((Has("--rsd") || Has("--tunnel")) && (Has("--offline") || Values("--udid").Length > 1 || Values("--rsd").Length > 1))
+        if ((Has("--rsd") || Has("--tunnel")) && (Has("--offline") || Values("--rsd").Length > 1))
             throw new ArgumentException("Choose a single online device and transport.");
         var parameters = spec.Where(s => !s.StartsWith("--")).ToArray();
         if (positional.Count < parameters.Count(p => !p.StartsWith('[')) || (positional.Count > parameters.Length && parameters.LastOrDefault()?.TrimEnd(']').EndsWith("...", StringComparison.Ordinal) != true))
