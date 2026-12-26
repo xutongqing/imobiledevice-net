@@ -9,6 +9,7 @@ import tempfile
 import time
 from pathlib import Path
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from release_bundle import PACKAGES, digest, validate
@@ -115,47 +116,88 @@ def verify_assets(assets, expected):
     return set(expected) - {asset["name"] for asset in assets}
 
 
+def get_or_create_release(repo, version, sha):
+    tag = "v" + version
+    prerelease = "-" in version
+    endpoint = f"repos/{repo}/releases"
+    releases = json.loads(output("gh", "api", endpoint + "?per_page=100"))
+    matches = [item for item in releases if item["tag_name"] == tag]
+    if len(matches) > 1:
+        raise ValueError(f"Multiple releases match {tag}")
+    if matches:
+        release = matches[0]
+    else:
+        # The releases list can lag behind a successful write. Use the POST
+        # response and address the draft by ID until it is published.
+        payload = dict(tag_name=tag, name=f"iMobileDevice.NET {tag}", target_commitish=sha,
+                       body=release_notes(version, sha, repo), draft=True, prerelease=prerelease)
+        release = json.loads(subprocess.check_output(
+            ["gh", "api", endpoint, "--method", "POST", "--input", "-"],
+            input=json.dumps(payload), text=True))
+        if not release["draft"]:
+            raise ValueError("Expected GitHub to create a draft")
+    if release["tag_name"] != tag or release["prerelease"] != prerelease:
+        raise ValueError(f"Release {release['id']} does not match {tag} (prerelease={prerelease})")
+    print(f"Verified release {release['id']} for {tag}, draft={release['draft']}", flush=True)
+    return release
+
+
+def upload_asset(endpoint, path):
+    query = urlencode({"name": path.name})
+    with path.open("rb") as stream:
+        request = Request(f"https://uploads.github.com/{endpoint}/assets?{query}", data=stream)
+        request.add_unredirected_header("Authorization", "Bearer " + os.environ["GH_TOKEN"])
+        request.add_header("Content-Type", "application/octet-stream")
+        request.add_header("Content-Length", str(path.stat().st_size))
+        with urlopen(request, timeout=300) as response:
+            return json.load(response)
+
+
+def verify_tag(repo, tag):
+    remote = output("gh", "api", f"repos/{repo}/git/ref/tags/{tag}", "--jq", ".object.sha")
+    if remote != output("git", "rev-parse", "refs/tags/" + tag):
+        raise ValueError(f"Remote tag {tag} has changed")
+
+
 def publish():
     repo, sha = os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"]
     version = os.environ["IMOBILEDEVICE_VERSION"]
     tag = "v" + version
     if os.environ["GITHUB_EVENT_NAME"] != "push" or os.environ["GITHUB_REF"] != "refs/tags/" + tag:
         raise ValueError("Publishing requires a matching release tag push")
-    if output("git", "rev-parse", tag + "^{commit}") != sha or output("git", "rev-parse", "HEAD") != sha:
+    promote(repo, version, sha)
+
+
+def promote(repo, version, sha):
+    tag = "v" + version
+    if output("git", "rev-parse", "refs/tags/" + tag + "^{commit}") != sha or output("git", "rev-parse", "HEAD") != sha:
         raise ValueError("Tag and checked out commit differ")
     subprocess.run(["git", "merge-base", "--is-ancestor", sha, "origin/main"], check=True)
+    verify_tag(repo, tag)
     root = Path("release")
     validate(root, version, repo, sha)
     expected = {path.name: "sha256:" + digest(path) for path in root.iterdir()}
-    endpoint = f"repos/{repo}/releases"
-
-    def find_release():
-        releases = json.loads(output("gh", "api", endpoint + "?per_page=100"))
-        return next((r for r in releases if r["tag_name"] == tag), None)
-
-    release = find_release()
-    if not release:
-        notes = Path("release-notes.md")
-        notes.write_text(release_notes(version, sha, repo), encoding="utf-8")
-        flags = ["--prerelease"] if "-" in version else []
-        subprocess.run(["gh", "release", "create", tag, "--draft", "--verify-tag",
-                        "--title", f"iMobileDevice.NET {tag}", "--notes-file", str(notes), *flags],
-                       check=True)
-        release = find_release()
-    if not release or release["prerelease"] != ("-" in version):
-        raise ValueError("Release state does not match the version")
+    release = get_or_create_release(repo, version, sha)
+    endpoint = f"repos/{repo}/releases/{release['id']}"
     missing = verify_assets(release["assets"], expected)
-    if missing:
-        if not release["draft"]:
-            raise ValueError("Published release is missing assets")
-        subprocess.run(["gh", "release", "upload", tag, *[str(root / f) for f in sorted(missing)]],
-                       check=True)
-    assets = json.loads(output("gh", "api", f"{endpoint}/{release['id']}/assets"))
-    if verify_assets(assets, expected):
+    if missing and not release["draft"]:
+        raise ValueError("Published release is missing assets")
+    for name in sorted(missing):
+        verify_assets([upload_asset(endpoint, root / name)], {name: expected[name]})
+        print(f"Verified upload of {name}", flush=True)
+    for delay in (0, 2, 5, 10):
+        time.sleep(delay)
+        assets = json.loads(output("gh", "api", f"{endpoint}/assets"))
+        if not verify_assets(assets, expected):
+            break
+    else:
         raise ValueError("Incomplete GitHub release")
     publish_packages(root, version, repo)
     if release["draft"]:
-        subprocess.run(["gh", "release", "edit", tag, "--draft=false"], check=True)
+        verify_tag(repo, tag)
+        result = json.loads(output("gh", "api", endpoint, "--method", "PATCH", "-F", "draft=false"))
+        if result["draft"] or result["tag_name"] != tag or result["prerelease"] != release["prerelease"]:
+            raise ValueError(f"Could not confirm publication of {tag}")
     print(f"Published https://github.com/{repo}/releases/tag/{tag}")
 
 

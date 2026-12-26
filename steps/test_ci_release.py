@@ -10,7 +10,8 @@ from unittest.mock import patch
 from zipfile import ZipFile
 
 from ci_plan import select_mode, verified_candidate, version_for
-from publish_release import publish, verify_assets, verify_remote
+from publish_release import (get_or_create_release, publish, upload_asset, verify_assets,
+                             verify_remote, verify_tag)
 from release_platform import check_macos_target
 from release_bundle import PACKAGES, RIDS, check_package, digest, validate
 
@@ -76,6 +77,50 @@ class ReleaseTests(unittest.TestCase):
     def test_manual_run_never_publishes(self):
         with self.assertRaisesRegex(ValueError, "tag push"):
             publish()
+
+    @patch("publish_release.release_notes", return_value="notes")
+    @patch("publish_release.subprocess.check_output")
+    def test_new_draft_uses_create_response_without_relisting(self, api, notes):
+        draft = dict(id=123, tag_name="v1.2.3-beta.1", draft=True, prerelease=True, assets=[])
+        api.side_effect = ["[]", json.dumps(draft)]
+        self.assertEqual(draft, get_or_create_release("org/repo", "1.2.3-beta.1", "abc"))
+        self.assertEqual(2, api.call_count)
+        args, kwargs = api.call_args
+        self.assertIn("POST", args[0])
+        self.assertEqual(dict(tag_name=draft["tag_name"], name="iMobileDevice.NET v1.2.3-beta.1",
+                              target_commitish="abc", body="notes", draft=True, prerelease=True),
+                         json.loads(kwargs["input"]))
+
+    @patch("publish_release.output")
+    def test_resume_keeps_exact_draft_and_rejects_ambiguous_or_wrong_state(self, get):
+        draft = dict(id=17, tag_name="v1.2.3", draft=True, prerelease=False, assets=[])
+        get.return_value = json.dumps([draft])
+        self.assertEqual(draft, get_or_create_release("org/repo", "1.2.3", "abc"))
+        for items in ([draft, draft], [dict(draft, prerelease=True)]):
+            get.return_value = json.dumps(items)
+            with self.assertRaises(ValueError):
+                get_or_create_release("org/repo", "1.2.3", "abc")
+        get.side_effect = ["new", "old"]
+        with self.assertRaisesRegex(ValueError, "has changed"):
+            verify_tag("org/repo", "v1.2.3")
+
+    @patch.dict(os.environ, GH_TOKEN="mock")
+    @patch("publish_release.urlopen")
+    def test_upload_streams_to_exact_draft_without_forwarding_token(self, urlopen):
+        def upload(request, timeout):
+            self.assertEqual("https://uploads.github.com/repos/org/repo/releases/17/assets?name=test.zip",
+                             request.full_url)
+            self.assertEqual("POST", request.get_method())
+            self.assertNotIn("Authorization", request.headers)
+            self.assertEqual("Bearer mock", request.get_header("Authorization"))
+            self.assertEqual("4", request.get_header("Content-length"))
+            self.assertEqual(b"test", request.data.read())
+            return io.BytesIO(b'{"name":"test.zip"}')
+        urlopen.side_effect = upload
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.zip"
+            path.write_bytes(b"test")
+            self.assertEqual({"name": "test.zip"}, upload_asset("repos/org/repo/releases/17", path))
 
     def test_verify_metadata(self):
         with tempfile.TemporaryDirectory() as tmp:
