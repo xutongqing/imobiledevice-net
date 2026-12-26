@@ -1,6 +1,6 @@
 # imobiledevice-net
 
-[![Build Native Libraries & NuGet Package](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml/badge.svg)](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml)
+[![Device CI](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml/badge.svg)](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml)
 
 在 Windows、macOS 和 Linux 上使用 .NET / C# 与 iOS 设备通信的开源库，基于 `libimobiledevice-win32/imobiledevice-net` 演进维护。
 
@@ -186,7 +186,7 @@ dotnet run -c Release --project iMobileDevice.Tools -- apps afc com.example.app 
 
 - **完整同步上游 1.4.0**：补齐 `BtPacketLogger`、`OsTrace`、`ReverseProxy` 三个新模块，以及 `iDevice`、`Lockdown`、`MobileImageMounter`（含 iOS 17+ Personalized DDI 查询 API）、`Afc`、`DebugServer`、`PropertyListService`、`Service`、`libplist`、`libirecovery`、`libusbmuxd` 新增接口。
 - **ABI 与安全性修复**：修复 64 位 `size_t*` / `UIntPtr` 宽度、函数指针按值传递、空指针结尾字符串数组封送、可变参数托管封装、异步回调委托 GC 固定，以及 `LockdownServiceDescriptor.identifier`、`AfcError.SslError`、`NotificationProxyNotifications` 常量补齐。
-- **跨平台原生构建与打包**：GitHub Actions 工作流 [`.github/workflows/build-native-and-pack.yml`](.github/workflows/build-native-and-pack.yml) 自动从上游编译并验证三平台原生动态库与全部 CLI 工具（`idevice_id`、`ideviceinfo`、`idevicebackup2`、`ideviceimagemounter`、`idevicedevmodectl` 等），统一打包至 `iMobileDevice-net.*.nupkg` 的 `runtimes/<rid>/native/`（支持 `win-x64`、`linux-x64`、`osx-arm64`）。
+- **跨平台原生构建与打包**：GitHub Actions 工作流 [`.github/workflows/build-native-and-pack.yml`](.github/workflows/build-native-and-pack.yml) 在合并前从上游编译并验证三平台原生动态库与全部 CLI 工具（`idevice_id`、`ideviceinfo`、`idevicebackup2`、`ideviceimagemounter`、`idevicedevmodectl` 等），打包时统一放入 `iMobileDevice-net.*.nupkg` 的 `runtimes/<rid>/native/`（支持 `win-x64`、`linux-x64`、`osx-arm64`）。
 
 ### 示例：枚举设备并读取名称
 
@@ -272,16 +272,29 @@ DOTNET_ROLL_FORWARD=Major IMOBILEDEVICE_RUN_DEVICE_E2E=1 \
 
 ## 四、获取预编译 NuGet 包与原生产物
 
-纯 C# 项目从同一工作流的 `imobiledevice-managed-nupkg` 制品获取独立的 `iMobileDevice.Managed` 包（`net8.0`）。将制品解压到本地 NuGet 源后，按实际版本安装：
+[Device CI](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml) 按事件选择检查范围。也可在 **Actions → Device CI → Run workflow** 手动选择模式，默认运行 `verify`。
+
+| 模式 | 自动触发 | 检查范围 |
+| --- | --- | --- |
+| `quick` | 普通分支推送和合并后的 `main` 推送 | Linux 编译解决方案并运行生成器、Managed 离线回归测试 |
+| `verify` | 指向 `main` 的 PR、合并队列，或单独推送 `codex/verify-*` | Linux x64、Windows x64、macOS ARM64 各编译一次，运行离线回归、上游原生库与 CLI 构建、原生冒烟测试、NuGet 文件路径检查。Linux 还检查两个托管工具的启动 |
+| `package` | 推送 `v*` 版本标签 | 在三平台检查基础上生成 NuGet 包，验证实际安装、独立消费及归档内容，上传制品供下载。不会自动发布到 NuGet.org |
+
+合并前请检查 `build-linux-x64`、`build-win-x64` 和 `build-osx-arm64` 三项结果。使用 PR 时直接推送普通功能分支即可。若不走 PR，可将候选提交推送到专用的 `codex/verify-*` 分支，确认通过后快进合并同一提交。需要强制阻止未验证的合并时，可在 GitHub 的 `main` 分支规则中要求上述三项检查。
+
+同一仓库的分支、提交与已打开的目标为 `main` 的 PR 一致时，推送工作流只做调度检查，编译交给 PR。新提交会取消同一分支或同一 PR 过时的自动运行。标签、手动运行和合并队列互不取消。缓存按系统、架构和依赖配置隔离，只复用 NuGet 依赖。各平台在本次运行中复用已编译的程序集。普通检查不上传包。
+
+纯 C# 项目可从 `package` 运行的 `imobiledevice-managed-nupkg` 制品获取独立的 `iMobileDevice.Managed` 包（`net8.0`）。将制品解压到本地 NuGet 源后，按实际版本安装。
 
 ```bash
 dotnet add package iMobileDevice.Managed --version <包版本> --source <本地包源目录>
 ```
 
-普通 CI 构建使用 `0.1.0-ci.<run>.<attempt>`，版本标签 `vX.Y.Z` 构建使用 `X.Y.Z`。工作流验证新项目仅从临时包源安装并运行，再上传制品。[Managed 实施路线图](docs/managed-roadmap.md) · [pymobiledevice3 逐项对照](docs/managed-parity.md)
+手动在分支打包的 Managed 版本为 `0.1.0-ci.<run>.<attempt>`，版本标签 `vX.Y.Z` 对应 `X.Y.Z`。[Managed 实施路线图](docs/managed-roadmap.md) · [pymobiledevice3 逐项对照](docs/managed-parity.md)
 
-推送到 `main` 或 `codex/verify-*`、向 `main` 提交拉取请求或推送 `v*` 标签，都会触发 [GitHub Actions 构建和测试](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml)。验证通过后，可在对应运行记录中下载以下制品。
+可下载的制品包括以下各项。
 
+- `imobiledevice-remote-pairing-nupkg` 提供 RemotePairing 扩展包。
 - `imobiledevice-tools-nupkg` 提供设备管理工具 `imobiledevice`。
 - `imobiledevice-collect-nupkg` 提供 .NET 8 命令行工具 `imobile-collect`，支持采集、校验及离线时间线。
 - `imobiledevice-managed-nupkg`：零原生依赖的纯 C# `iMobileDevice.Managed` NuGet 包
