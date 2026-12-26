@@ -27,7 +27,7 @@ def release_notes(version, sha, repo):
                    + output("git", "log", "-20", "--no-merges", "--format=- %s (%h)",
                             f"{previous}..{sha}").replace("@", "@\u200b"))
     else:
-        changes = """首次提供三个平台的自包含命令行工具和五个 NuGet 包。
+        changes = """首次提供 Windows x64、Linux x64 的自包含命令行工具和五个 NuGet 包。
 
 - 支持 USB 与 Wi-Fi 设备识别、配对、文件管理和应用管理。
 - 提供屏幕采集、开发者服务、备份和离线数据处理接口。
@@ -44,11 +44,10 @@ def release_notes(version, sha, repo):
 | --- | --- |
 | Windows x64 | `win-x64.zip` |
 | Linux x64 | `linux-x64.zip` |
-| macOS 15 及以上，Apple Silicon | `osx-arm64.zip` |
 
 校验 `SHA256SUMS.txt` 后解压整个 ZIP。两个命令行工具自带 .NET 运行时。
 运行 `imobiledevice/imobiledevice --help` 或 `imobile-collect/imobile-collect --help`，Windows 使用对应的 .exe 文件。
-macOS 版本未经 Apple 公证。设备驱动、USB 服务和 FFmpeg 等要求见[使用说明]({url}/blob/{sha}/docs/downloads.md)。
+设备驱动、USB 服务和 FFmpeg 等要求见[使用说明]({url}/blob/{sha}/docs/downloads.md)。
 
 .NET 开发者可以直接下载附件中的 NuGet 包。将包放在 ./feed 后运行
 `dotnet add package iMobileDevice.Managed --version {version} --source ./feed`。

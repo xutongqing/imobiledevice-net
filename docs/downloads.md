@@ -6,9 +6,10 @@
 | --- | --- | --- |
 | Windows x64 | `win-x64.zip` | `.\imobiledevice\imobiledevice.exe --help`、`.\imobile-collect\imobile-collect.exe --help` |
 | Linux x64 | `linux-x64.zip` | `./imobiledevice/imobiledevice --help`、`./imobile-collect/imobile-collect --help` |
-| macOS 15 及以上，Apple Silicon | `osx-arm64.zip` | `./imobiledevice/imobiledevice --help`、`./imobile-collect/imobile-collect --help` |
 
-可用 PowerShell 的 `Get-FileHash .\win-x64.zip -Algorithm SHA256`、Linux 的 `sha256sum linux-x64.zip` 或 macOS 的 `shasum -a 256 osx-arm64.zip` 与同版 `SHA256SUMS.txt` 比对。Linux、macOS 建议用 `unzip` 保留执行权限。macOS 发行包未做 Apple 公证，系统可能要求确认来源。
+可用 PowerShell 的 `Get-FileHash .\win-x64.zip -Algorithm SHA256` 或 Linux 的 `sha256sum linux-x64.zip` 与同版 `SHA256SUMS.txt` 比对。Linux 建议用 `unzip` 保留执行权限。
+
+如需测试 macOS 15 及以上的 Apple Silicon 设备，可在 Actions 手动选择 `package` 并勾选 `include_macos`。该测试包未做 Apple 公证，不在本次预发布附件内。
 
 `bin/` 下另有上游设备工具。Windows 通过 Apple Mobile Device Service 连接手机，Linux 需要 usbmuxd 以及系统的 OpenSSL、libusb、libxml2、curl 等运行库，macOS 使用系统设备服务。首次连接需要解锁并信任电脑。录像和格式转换等功能可能还需 FFmpeg。详情见[项目说明](https://github.com/xutongqing/imobiledevice-net#readme)。
 

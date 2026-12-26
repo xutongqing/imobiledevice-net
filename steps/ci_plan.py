@@ -87,11 +87,13 @@ def select_mode(event, ref, inputs, covered=has_main_pr):
     raise ValueError(f"Unexpected event {event!r} on {ref!r}")
 
 
-def platforms(mode):
+def platforms(mode, include_macos=False):
     # GitHub evaluates the job condition before expanding its matrix.
     if mode not in ("verify", "package"):
         return X64_PLATFORMS[:1]
-    return X64_PLATFORMS + [{"runner": "macos-26", "rid": "osx-arm64"}]
+    if include_macos:
+        return X64_PLATFORMS + [{"runner": "macos-26", "rid": "osx-arm64"}]
+    return X64_PLATFORMS
 
 
 if __name__ == "__main__":
@@ -104,9 +106,14 @@ if __name__ == "__main__":
         candidate = verified_candidate(os.environ["GITHUB_REPOSITORY"], os.environ["GITHUB_SHA"], version)
         if candidate:
             print(f"Reusing verified release artifacts from run {candidate}")
-    print(f"CI mode: {mode}")
+    include_mac = (os.environ["GITHUB_EVENT_NAME"] == "workflow_dispatch" and
+                   (payload.get("inputs") or {}).get("include_macos") == "true")
+    matrix = platforms(mode, include_mac)
+    rids = ",".join(p["rid"] for p in matrix)
+    print(f"CI mode: {mode} ({rids})")
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
         print(f"version={version}", file=output)
         print(f"candidate={candidate}", file=output)
         print(f"mode={mode}", file=output)
-        print(f"platforms={json.dumps(platforms(mode))}", file=output)
+        print(f"rids={rids}", file=output)
+        print(f"platforms={json.dumps(matrix)}", file=output)

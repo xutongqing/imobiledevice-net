@@ -9,7 +9,7 @@
 | 项目 | 定位 | 依赖 | 亮点能力 |
 | --- | --- | --- | --- |
 | **[`iMobileDevice.Managed`](iMobileDevice.Managed/)** | **纯 C# 托管协议层（`net8.0`，推荐用于新功能与 iOS 17+/18）** | **零原生库、零外部 NuGet、无需 root / 虚拟网卡驱动** | 纯托管 `Plist`（XML + `bplist00`）、`Usbmuxd`、`Lockdown`（配对 + 证书绑定 `SslStream` TLS）、`AFC` 文件系统、以及 **iOS 17.4+/18 `CoreDeviceProxy` + 用户态 IPv6/TCP 隧道 + HTTP/2 `RemoteXPC` + `RSD` + `DVT` 真机截屏、进程列表与 CPU / 内存采样** |
-| **[`iMobileDevice-net`](iMobileDevice-net/)** | **完整上游 C 库 P/Invoke 绑定（`net45` / `netstandard2.0` / `netcoreapp3.0`）** | 随 NuGet 分发原生动态库 | 完整同步上游 `libimobiledevice 1.4.0` + `libplist` + `libusbmuxd` + `libirecovery` + `libideviceactivation`（覆盖全部 28 个公开头文件、332 个 API，新增 `BtPacketLogger`、`OsTrace`、`ReverseProxy`），GitHub Actions 自动构建 **Windows (`win-x64`) + Linux (`linux-x64`) + macOS (`osx-arm64`)** 原生库与 CLI 工具 |
+| **[`iMobileDevice-net`](iMobileDevice-net/)** | **完整上游 C 库 P/Invoke 绑定（`net45` / `netstandard2.0` / `netcoreapp3.0`）** | 随 NuGet 分发原生动态库 | 完整同步上游 `libimobiledevice 1.4.0` + `libplist` + `libusbmuxd` + `libirecovery` + `libideviceactivation`（覆盖全部 28 个公开头文件、332 个 API，新增 `BtPacketLogger`、`OsTrace`、`ReverseProxy`），GitHub Actions 构建 **Windows (`win-x64`) + Linux (`linux-x64`) 以及可选的 macOS (`osx-arm64`)** 原生库与 CLI 工具 |
 
 > **运行前提说明**：无论是纯 C# 的 `iMobileDevice.Managed` 还是原生绑定的 `iMobileDevice-net`，常规 USB 通信仍依赖宿主机的设备守护服务：
 > - **macOS**：系统内置 `/var/run/usbmuxd`（开箱即用）
@@ -186,7 +186,7 @@ dotnet run -c Release --project iMobileDevice.Tools -- apps afc com.example.app 
 
 - **完整同步上游 1.4.0**：补齐 `BtPacketLogger`、`OsTrace`、`ReverseProxy` 三个新模块，以及 `iDevice`、`Lockdown`、`MobileImageMounter`（含 iOS 17+ Personalized DDI 查询 API）、`Afc`、`DebugServer`、`PropertyListService`、`Service`、`libplist`、`libirecovery`、`libusbmuxd` 新增接口。
 - **ABI 与安全性修复**：修复 64 位 `size_t*` / `UIntPtr` 宽度、函数指针按值传递、空指针结尾字符串数组封送、可变参数托管封装、异步回调委托 GC 固定，以及 `LockdownServiceDescriptor.identifier`、`AfcError.SslError`、`NotificationProxyNotifications` 常量补齐。
-- **跨平台原生构建与打包**：GitHub Actions 工作流 [`.github/workflows/build-native-and-pack.yml`](.github/workflows/build-native-and-pack.yml) 在合并前从上游编译并验证三平台原生动态库与全部 CLI 工具（`idevice_id`、`ideviceinfo`、`idevicebackup2`、`ideviceimagemounter`、`idevicedevmodectl` 等），打包时统一放入 `iMobileDevice-net.*.nupkg` 的 `runtimes/<rid>/native/`（支持 `win-x64`、`linux-x64`、`osx-arm64`）。
+- **跨平台原生构建与打包**：GitHub Actions 工作流 [`.github/workflows/build-native-and-pack.yml`](.github/workflows/build-native-and-pack.yml) 在合并前从上游编译并验证 Windows、Linux 原生动态库与全部 CLI 工具（`idevice_id`、`ideviceinfo`、`idevicebackup2`、`ideviceimagemounter`、`idevicedevmodectl` 等），打包时统一放入 `iMobileDevice-net.*.nupkg` 的 `runtimes/<rid>/native/`（支持 `win-x64`、`linux-x64`，手动构建可追加 `osx-arm64`）。
 
 ### 示例：枚举设备并读取名称
 
@@ -272,19 +272,19 @@ DOTNET_ROLL_FORWARD=Major IMOBILEDEVICE_RUN_DEVICE_E2E=1 \
 
 ## 四、获取预编译 NuGet 包与原生产物
 
-[GitHub Releases](https://github.com/xutongqing/imobiledevice-net/releases) 提供 Windows x64、Linux x64 和 macOS ARM64 的自包含工具、五个 NuGet 包及 SHA-256 校验文件。可直接下载附件，也可在获得访问权限后通过 [GitHub Packages](https://github.com/xutongqing?tab=packages&repo_name=imobiledevice-net) 安装。[下载与使用说明](docs/downloads.md)
+[GitHub Releases](https://github.com/xutongqing/imobiledevice-net/releases) 提供 Windows x64 和 Linux x64 的自包含工具、五个 NuGet 包及 SHA-256 校验文件。可直接下载附件，也可在获得访问权限后通过 [GitHub Packages](https://github.com/xutongqing?tab=packages&repo_name=imobiledevice-net) 安装。[下载与使用说明](docs/downloads.md)
 
 [Device CI](https://github.com/xutongqing/imobiledevice-net/actions/workflows/build-native-and-pack.yml) 按事件选择检查范围。也可在 **Actions → Device CI → Run workflow** 手动选择模式，默认运行 `verify`。
 
 | 模式 | 自动触发 | 检查范围 |
 | --- | --- | --- |
 | `quick` | 普通分支推送和合并后的 `main` 推送 | Linux 编译解决方案并运行生成器、Managed 离线回归测试 |
-| `verify` | 指向 `main` 的 PR、合并队列，或单独推送 `codex/verify-*` | Linux x64、Windows x64、macOS ARM64 各编译一次，运行离线回归、上游原生库与 CLI 构建、原生冒烟测试、NuGet 文件路径检查。Linux 还检查两个托管工具的启动 |
-| `package` | 推送 `codex/verify-release-*` 候选分支或 `v*` 版本标签 | 三平台验证、工具解压运行、NuGet 安装与独立消费、SHA-256 校验。只有匹配版本的标签推送能发布到 GitHub |
+| `verify` | 指向 `main` 的 PR、合并队列，或单独推送 `codex/verify-*` | Linux x64 和 Windows x64 各编译一次，运行离线回归、上游原生库与 CLI 构建、原生冒烟测试、NuGet 文件路径检查。Linux 还检查两个托管工具的启动 |
+| `package` | 推送 `codex/verify-release-*` 候选分支或 `v*` 版本标签 | 双平台验证、工具解压运行、NuGet 安装与独立消费、SHA-256 校验。只有匹配版本的标签推送能发布到 GitHub |
 
-macOS ARM64 在 macOS 26 运行器上验证与打包。原生库和 OpenSSL 均按 macOS 15.0 部署目标编译，打包时校验最低系统版本。
+手动运行 `verify` 或 `package` 时可勾选 `include_macos`，追加 macOS 26 ARM64 运行器。自动检查和标签发布仅要求 Windows 与 Linux。原生库和 OpenSSL 均按 macOS 15.0 部署目标编译，打包时校验最低系统版本。
 
-合并前请检查 `build-linux-x64`、`build-win-x64` 和 `build-osx-arm64` 三项结果。使用 PR 时直接推送普通功能分支即可。若不走 PR，可将候选提交推送到专用的 `codex/verify-*` 分支，确认通过后快进合并同一提交。需要强制阻止未验证的合并时，可在 GitHub 的 `main` 分支规则中要求上述三项检查。
+合并前请检查 `build-linux-x64` 和 `build-win-x64` 两项结果。使用 PR 时直接推送普通功能分支即可。若不走 PR，可将候选提交推送到专用的 `codex/verify-*` 分支，确认通过后快进合并同一提交。需要强制阻止未验证的合并时，可在 GitHub 的 `main` 分支规则中要求上述两项检查。
 
 同一仓库的分支、提交与已打开的目标为 `main` 的 PR 一致时，推送工作流只做调度检查，编译交给 PR。新提交会取消同一分支或同一 PR 过时的自动运行。标签、手动运行和合并队列互不取消。缓存按系统、架构和依赖配置隔离，只复用 NuGet 依赖。各平台在本次运行中复用已编译的程序集。普通检查不上传包。
 
@@ -297,7 +297,7 @@ dotnet add package iMobileDevice.Managed --version <包版本> --source <本地�
 ### 发布版本
 
 1. 在 [Directory.Build.props](Directory.Build.props) 中设置共享的 `VersionPrefix` 和 `VersionSuffix`，稳定版清空后缀。手动选择 `package` 只生成带 `ci.<run>.<attempt>` 后缀的测试包。
-2. 将候选提交推送到 `codex/verify-release-*`，检查三平台结果及 `release-<version>` 制品。通过后将该提交快进合入 `main`。
+2. 将候选提交推送到 `codex/verify-release-*`，检查 Windows、Linux 结果及 `release-<version>` 制品。通过后将该提交快进合入 `main`。
 3. 为已合入的提交推送匹配的 `v<version>` 标签。工作流优先复用同仓库、同提交、相同版本的成功候选制品，没有可用制品时完整构建。标签与版本不符时停止发布。
 4. 发布任务重新检查文件和校验值，上传草稿附件，向 GitHub Packages 推送五个包，逐个回读比对后发布 Release。带后缀的版本标记为预发布。同名文件内容不一致会停止，不会覆盖。失败后可重跑失败的任务。此流程不会向 NuGet.org 推送。
 
@@ -309,8 +309,8 @@ dotnet add package iMobileDevice.Managed --version <包版本> --source <本地�
 - `imobiledevice-tools-nupkg` 提供设备管理工具 `imobiledevice`。
 - `imobiledevice-collect-nupkg` 提供 .NET 8 命令行工具 `imobile-collect`，支持采集、校验及离线时间线。
 - `imobiledevice-managed-nupkg`：零原生依赖的纯 C# `iMobileDevice.Managed` NuGet 包
-- `imobiledevice-net-nupkg`：内嵌 `win-x64`、`linux-x64`、`osx-arm64` 原生库与 CLI 工具的 `iMobileDevice-net` 包
-- `native-win-x64` / `native-linux-x64` / `native-osx-arm64`：各平台独立动态库与命令行工具
+- `imobiledevice-net-nupkg`：内嵌 `win-x64`、`linux-x64` 原生库与 CLI 工具的 `iMobileDevice-net` 包
+- `native-win-x64` / `native-linux-x64` / `native-osx-arm64`（可选）：各平台独立动态库与命令行工具
 
 ---
 

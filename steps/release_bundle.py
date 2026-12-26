@@ -9,7 +9,9 @@ from zipfile import ZipFile
 
 PACKAGES = ("iMobileDevice.Managed", "iMobileDevice.Managed.RemotePairing",
             "iMobileDevice.Collect", "iMobileDevice.Tools", "iMobileDevice-net")
-RIDS = ("linux-x64", "osx-arm64", "win-x64")
+RIDS = tuple(os.environ.get("IMOBILEDEVICE_RIDS", "linux-x64,win-x64").split(","))
+if RIDS not in (("linux-x64", "win-x64"), ("linux-x64", "win-x64", "osx-arm64")):
+    raise ValueError("Both Linux x64 and Windows x64 are required")
 CHECKSUMS = "SHA256SUMS.txt"
 
 
@@ -40,6 +42,9 @@ def check_package(path, name, version, repo, sha):
         if name == "iMobileDevice-net":
             for tfm in ("net45", "netstandard2.0", "netcoreapp3.0"):
                 archive.getinfo(f"lib/{tfm}/iMobileDevice-net.dll")
+            actual = {item.split("/")[1] for item in archive.namelist() if item.startswith("runtimes/")}
+            if actual != set(RIDS):
+                raise ValueError(f"Unexpected native package platforms: {actual}")
             for rid in RIDS:
                 ext = ".exe" if rid == "win-x64" else ""
                 archive.getinfo(f"runtimes/{rid}/native/idevice_id{ext}")

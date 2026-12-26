@@ -26,12 +26,16 @@ class PlanTests(unittest.TestCase):
                 mode = select_mode(event, ref, inputs, lambda _: False)
                 self.assertEqual(expected, mode)
                 self.assertEqual(["linux-x64"] if expected == "quick" else
-                                 ["linux-x64", "win-x64", "osx-arm64"],
+                                 ["linux-x64", "win-x64"],
                                  [p["rid"] for p in platforms(mode)])
 
-    def test_mac_uses_the_same_runner_for_verification_and_packaging(self):
-        self.assertEqual("macos-26", platforms("package")[-1]["runner"])
-        self.assertEqual("macos-26", platforms("verify")[-1]["runner"])
+    def test_macos_is_opt_in_and_never_replaces_a_required_platform(self):
+        self.assertEqual(["linux-x64"], [p["rid"] for p in platforms("quick", True)])
+        for mode in ("verify", "package"):
+            self.assertEqual(["linux-x64", "win-x64"], [p["rid"] for p in platforms(mode)])
+            selected = platforms(mode, include_macos=True)
+            self.assertEqual(platforms(mode), selected[:2])
+            self.assertEqual({"rid": "osx-arm64", "runner": "macos-26"}, selected[-1])
 
     def test_only_non_main_push_can_defer_to_pr(self):
         for branch in ("topic", "codex/verify-dev"):
